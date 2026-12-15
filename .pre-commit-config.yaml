@@ -1,6 +1,7 @@
 # Every hook repository is pinned to a full commit SHA (04 section 18).
 # The same checks run again in CI, so these hooks are a convenience, not a gate.
 # Update: uv run pre-commit autoupdate --freeze (monthly).
+default_install_hook_types: [pre-commit, commit-msg]
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c  # frozen: v6.0.0
@@ -46,3 +47,8 @@ repos:
         entry: uv run zizmor
         language: system
         files: ^\.github/workflows/.*\.ya?ml$
+      - id: signoff
+        name: DCO sign-off
+        entry: scripts/check_dco.sh --msg-file
+        language: system
+        stages: [commit-msg]
