@@ -1,0 +1,11 @@
+# Recordings and score files are hashed and diffed. Keep LF on every OS.
+* text=auto eol=lf
+.evalpin/** text eol=lf
+**/.evalpin/** text eol=lf
+tests/vectors/** text eol=lf
+*.jsonl text eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf
+*.j2 text eol=lf
+*.png binary
+*.gif binary
