@@ -27,7 +27,7 @@ from pydantic import (
     ValidationInfo,
     field_validator,
 )
-from pydantic_core import PydanticCustomError
+from pydantic_core import ErrorDetails, PydanticCustomError
 
 from evalpin.errors import CliUsageError, ConfigError, ConfigIssue
 from evalpin.urls import base_url_problem, is_loopback_host, scheme_and_host
@@ -41,6 +41,8 @@ DEFAULT_MAX_CALLS: Final = 1000
 DEFAULT_TIMEOUT_S: Final = 60
 
 _PROVIDER_TAGS: Final = frozenset({"fake", "openai-compatible"})
+_GRADER_TAGS: Final = frozenset({"exact", "contains"})
+_NEED_EXPECTED: Final = frozenset({"exact", "contains"})
 
 
 class _Model(BaseModel):
@@ -152,7 +154,22 @@ class ExactGraderConfig(_Model):
     gate: Gate | None = None
 
 
-GraderConfig = ExactGraderConfig
+class ContainsOptions(_Model):
+    """Options of the ``contains`` grader."""
+
+    casefold: bool = False
+
+
+class ContainsGraderConfig(_Model):
+    """The ``contains`` grader."""
+
+    id: str = Field(pattern=GRADER_ID_PATTERN)
+    type: Literal["contains"]
+    options: ContainsOptions = ContainsOptions()
+    gate: Gate | None = None
+
+
+GraderConfig = Annotated[ExactGraderConfig | ContainsGraderConfig, Field(discriminator="type")]
 
 
 class SuiteConfig(_Model):
@@ -420,6 +437,13 @@ def format_loc(loc: tuple[int | str, ...]) -> str:
             continue
         if k >= 2 and loc[k - 2] == "providers" and element in _PROVIDER_TAGS:
             continue
+        if (
+            k >= 2
+            and loc[k - 2] == "graders"
+            and type(loc[k - 1]) is int
+            and element in _GRADER_TAGS
+        ):
+            continue
         text = str(element)
         parts.append(text if not parts else f".{text}")
     return "".join(parts)
@@ -593,6 +617,17 @@ def _check_suite(
     return _SuiteCheck(issues, files_ok)
 
 
+def _schema_issue(display: str, err: ErrorDetails) -> ConfigIssue:
+    """Build the issue of one schema error. A bad grader type is an error of its ``type`` field."""
+    path, problem = format_loc(err["loc"]), err["msg"]
+    if err["loc"][-2:-1] == ("graders",):
+        if err["type"] == "union_tag_invalid":
+            path, problem = f"{path}.type", "Input should be 'exact' or 'contains'"
+        elif err["type"] == "union_tag_not_found":
+            path, problem = f"{path}.type", "Field required"
+    return _issue(display, path, problem)
+
+
 def _load_checked(path: Path) -> tuple[LoadedConfig, list[ConfigIssue], list[_SuiteCheck]]:
     """Parse the config and run every rule. YAML and schema errors raise at once."""
     display = one_line(str(path))
@@ -609,9 +644,7 @@ def _load_checked(path: Path) -> tuple[LoadedConfig, list[ConfigIssue], list[_Su
     try:
         config = Config.model_validate(data, context=_LOADER_REPORTS)
     except ValidationError as exc:
-        raise ConfigError(
-            [_issue(display, format_loc(err["loc"]), err["msg"]) for err in exc.errors()]
-        ) from exc
+        raise ConfigError([_schema_issue(display, err) for err in exc.errors()]) from exc
     loaded = LoadedConfig(file=path, root=path.parent, config=config)
     seen_names: set[str] = set()
     checks = [
@@ -785,8 +818,13 @@ def _parse_case_line(line: str, n: int) -> tuple[Case | None, list[ConfigIssue]]
         return None, issues
 
 
-def load_cases(path: Path, display: str, *, require_expected: bool) -> tuple[Case, ...]:
-    """Load a cases file (one JSON object on each line). Raise ``ConfigError`` with all issues."""
+def load_cases(
+    path: Path, display: str, *, require_expected: bool, grader_type: str = "exact"
+) -> tuple[Case, ...]:
+    """Load a cases file (one JSON object on each line). Raise ``ConfigError`` with all issues.
+
+    ``grader_type`` is the grader that needs ``expected``. Only the error text uses it.
+    """
     text = read_text(path, display)
     issues: list[ConfigIssue] = []
     cases: list[Case] = []
@@ -809,7 +847,9 @@ def load_cases(path: Path, display: str, *, require_expected: bool) -> tuple[Cas
             issues.append(ConfigIssue(file=display, path=f"line {n}: id", problem=message))
         seen_ids.add(case.id.lower())
         if require_expected and case.expected is None:
-            message = f'case {_quote(case.id)} has no "expected". The exact grader needs it.'
+            message = (
+                f'case {_quote(case.id)} has no "expected". The {grader_type} grader needs it.'
+            )
             issues.append(ConfigIssue(file=display, path=f"line {n}: expected", problem=message))
         cases.append(case)
     if not issues and not cases:
@@ -864,7 +904,7 @@ def load_project(path: Path, *, suites: Sequence[str] = ()) -> Project:
         issues.extend(check.issues)
         if not check.files_ok or suite.name not in selected:
             continue
-        needs_expected = any(grader.type == "exact" for grader in suite.graders)
+        need_expected = [g.type for g in suite.graders if g.type in _NEED_EXPECTED]
         prompt_display = one_line(suite.prompt)
         prompt: PromptTemplate | None = None
         cases: tuple[Case, ...] = ()
@@ -876,7 +916,8 @@ def load_project(path: Path, *, suites: Sequence[str] = ()) -> Project:
             cases = load_cases(
                 loaded.resolve(suite.cases),
                 one_line(suite.cases),
-                require_expected=needs_expected,
+                require_expected=bool(need_expected),
+                grader_type=need_expected[0] if need_expected else "",
             )
         except ConfigError as exc:
             issues.extend(exc.issues)
