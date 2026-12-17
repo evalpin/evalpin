@@ -40,6 +40,11 @@ DEFAULT_FAKE_REPLY: Final = "fake reply"
 DEFAULT_MAX_CALLS: Final = 1000
 DEFAULT_TIMEOUT_S: Final = 60
 
+_ENV_NAME: Final = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_ENV_NAME_PROBLEM: Final = (
+    "must be the name of an environment variable: letters, digits, and _, with no digit first. "
+    "Do not put the key itself here. The value is not shown, because it can be a key."
+)
 _PROVIDER_TAGS: Final = frozenset({"fake", "openai-compatible"})
 
 
@@ -93,6 +98,14 @@ class OpenAICompatibleProviderConfig(_Model):
     base_url: str
     api_key_env: str
     prices: dict[str, ModelPrice] = {}
+
+    @field_validator("api_key_env")
+    @classmethod
+    def _is_a_variable_name(cls, value: str) -> str:
+        """Reject a value that is not a variable name. It can be the key, so do not show it."""
+        if not _ENV_NAME.fullmatch(value):
+            raise PydanticCustomError("env_name", _ENV_NAME_PROBLEM)
+        return value
 
 
 ProviderConfig = Annotated[

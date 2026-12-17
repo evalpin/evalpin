@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import cast
 
 import pytest
+from pydantic import ValidationError
 
 import evalpin
 from evalpin.keys import request_key
@@ -27,6 +28,7 @@ from evalpin.recordings import (
     Recording,
     RecordingDataError,
     RecordingReadError,
+    RecordingVersionError,
     Stale,
     classify,
     find_orphans,
@@ -395,15 +397,8 @@ def bad_variants() -> list[tuple[str, bytes]]:
         ("infinity", good.replace("0.0000086", "Infinity").encode()),
         ("bad-request-key-pattern", good.replace(REAL_KEY, "sha256:XYZ").encode()),
         ("uppercase-hex-key", good.replace(REAL_KEY, "sha256:" + "A" * 64).encode()),
-        ("format-version-2", good.replace('"format_version": 1', '"format_version": 2').encode()),
-        (
-            "format-version-true",
-            good.replace('"format_version": 1', '"format_version": true').encode(),
-        ),
-        (
-            "format-version-float",
-            good.replace('"format_version": 1', '"format_version": 1.0').encode(),
-        ),
+        ("no-format-version", good.replace('  "format_version": 1,\n', "").encode()),
+        ("version-2-but-not-json", b'{"format_version": 2'),
         ("unknown-key", good.replace('"cost_usd"', '"extra": 1,\n  "cost_usd"').encode()),
         (
             "missing-key",
@@ -450,6 +445,63 @@ def test_read_recording_raises_read_error_with_reason(
         read_recording(path)
     assert info.value.reason.startswith("unreadable: ")
     assert "\n" not in info.value.reason
+
+
+def with_version(version: str) -> str:
+    return EXPECTED_EXAMPLE.replace('"format_version": 1', f'"format_version": {version}')
+
+
+# The last ones have content that version 1 does not permit. So a strict parse before the
+# version check would call them damaged, and ``record`` would replace them.
+OTHER_VERSIONS = [
+    pytest.param(with_version("2"), "2", id="newer"),
+    pytest.param(with_version("0"), "0", id="zero"),
+    pytest.param(with_version("true"), "true", id="bool"),
+    pytest.param(with_version("1.0"), "1.0", id="float"),
+    pytest.param(with_version('"1"'), '"1"', id="text"),
+    pytest.param(with_version("null"), "null", id="null"),
+    pytest.param(with_version('"a\\n\\u001b[31m"'), '"a\\n\\u001b[31m"', id="control"),
+    pytest.param(with_version('"' + "x" * 500 + '"'), '"' + "x" * 39 + "...", id="long"),
+    pytest.param(with_version("[2]"), "of a wrong type", id="list"),
+    pytest.param('{"format_version": 2, "trials": [], "new": NaN}', "2", id="new-shape"),
+    pytest.param("\ufeff" + with_version("2"), "2", id="bom"),
+]
+
+
+@pytest.mark.parametrize(("text", "shown"), OTHER_VERSIONS)
+def test_another_format_version_is_a_usage_error_and_the_file_stays(
+    tmp_path: Path, text: str, shown: str
+) -> None:
+    path = tmp_path / "q-001.json"
+    path.write_bytes(text.encode("utf-8"))
+    message = (
+        f"error: {path}: the recording has format_version {shown}, "
+        "and this evalpin reads format_version 1. "
+        "Use the evalpin version that wrote the file, or delete the file and record again."
+    )
+    with pytest.raises(RecordingVersionError) as info:
+        classify(path, REAL_KEY)
+    assert str(info.value) == message
+    assert info.value.exit_code == 2
+    with pytest.raises(RecordingVersionError) as info:
+        write_recording(path, example_with_usage())
+    assert str(info.value) == message
+    assert path.read_bytes() == text.encode("utf-8")
+    assert list(tmp_path.iterdir()) == [path]
+
+
+@pytest.mark.parametrize("version", [True, 1.0, 2])
+def test_the_model_accepts_only_the_integer_1(version: object) -> None:
+    data = example_with_usage().model_dump()
+    with pytest.raises(ValidationError):
+        Recording.model_validate({**data, "format_version": version})
+
+
+def test_write_replaces_a_damaged_recording(tmp_path: Path) -> None:
+    path = tmp_path / "q-001.json"
+    path.write_bytes(b"<<<<<<< HEAD\n")
+    write_recording(path, example_with_usage())
+    assert read_recording(path) == example_with_usage()
 
 
 def test_directory_in_place_of_file_gives_stale_unreadable(tmp_path: Path) -> None:

@@ -4,6 +4,7 @@ A recording is a committed file. ``check`` replays it with no network. So a writ
 and the bytes of a recording are the same for the same input (02 section 7.5).
 """
 
+import contextlib
 import json
 import os
 import re
@@ -27,7 +28,7 @@ from pydantic_core import PydanticCustomError
 
 import evalpin
 from evalpin import paths
-from evalpin.errors import KeyMaterialError
+from evalpin.errors import KeyMaterialError, UsageError
 from evalpin.keys import KEY_VERSION, request_key
 from evalpin.messages import ProviderResponse
 
@@ -35,11 +36,20 @@ FORMAT_VERSION: Final = 1
 EDITED_BY_HAND: Final = "file edited by hand"
 REQUEST_CHANGED: Final = "request changed"
 KEY_VERSION_CHANGED: Final = "key_version changed; all recordings are stale; see CHANGELOG"
+_VERSION_TEXT_LIMIT: Final = 40
 _LONE_SURROGATE: Final = re.compile("[\ud800-\udfff]")
 
 
 class RecordingDataError(ValueError):
     """The provider response cannot be stored. The message is one line."""
+
+
+class RecordingVersionError(UsageError):
+    """The recording has a ``format_version`` that this evalpin does not know.
+
+    This is not a ``RecordingReadError``. A damaged recording is stale, and ``record`` replaces
+    it. A recording that another version of evalpin wrote must stay.
+    """
 
 
 class _Model(BaseModel):
@@ -150,7 +160,13 @@ def recording_bytes(recording: Recording) -> bytes:
 
 
 def write_recording(path: Path, recording: Recording) -> None:
-    """Write the recording atomically."""
+    """Write the recording atomically.
+
+    A file with another ``format_version`` is never replaced, also when it appeared during the
+    run: ``RecordingVersionError`` goes to the caller.
+    """
+    with contextlib.suppress(FileNotFoundError, RecordingReadError):
+        read_recording(path)
     paths.atomic_write_bytes(path, recording_bytes(recording))
 
 
@@ -208,8 +224,40 @@ def _unreadable(detail: str) -> RecordingReadError:
     return RecordingReadError(f"unreadable: {_one_line(detail)}")
 
 
+def _check_version(path: Path, text: str) -> None:
+    """Raise ``RecordingVersionError`` if the file names another version.
+
+    The rules are those of the score file. This runs before the strict parse, because the file
+    of another version can have unknown keys. A file that is not JSON, or has no version, is
+    damaged: the strict parse reports it.
+    """
+    try:
+        loaded = json.loads(text)
+    except (ValueError, RecursionError):
+        return
+    if not isinstance(loaded, dict) or "format_version" not in loaded:
+        return
+    version = loaded["format_version"]
+    if type(version) is int and version == FORMAT_VERSION:
+        return
+    # json.dumps escapes control characters. The text can come from a fork, so it has a limit.
+    shown = "of a wrong type" if isinstance(version, dict | list) else json.dumps(version)
+    if len(shown) > _VERSION_TEXT_LIMIT:
+        shown = shown[:_VERSION_TEXT_LIMIT] + "..."
+    raise RecordingVersionError(
+        f"the recording has format_version {shown}, "
+        f"and this evalpin reads format_version {FORMAT_VERSION}",
+        where=str(path),
+        fix="Use the evalpin version that wrote the file, or delete the file and record again.",
+    )
+
+
 def read_recording(path: Path) -> Recording:
-    """Read and validate a recording. ``FileNotFoundError`` is not caught."""
+    """Read and validate a recording. ``FileNotFoundError`` is not caught.
+
+    Raise ``RecordingVersionError`` for another ``format_version``, and ``RecordingReadError``
+    for any other problem.
+    """
     try:
         raw = _read_bytes(path)
     except FileNotFoundError:
@@ -218,6 +266,7 @@ def read_recording(path: Path) -> Recording:
         raise _unreadable(f"{type(exc).__name__}: {exc.strerror or exc}") from exc
     try:
         text = raw.decode("utf-8-sig")
+        _check_version(path, text)
         loaded = json.loads(
             text,
             object_pairs_hook=_no_duplicates,
@@ -259,7 +308,10 @@ type Status = Fresh | Stale | Missing
 
 
 def classify(path: Path, expected_key: str) -> Status:
-    """Return the status of the recording at ``path`` for the request key ``expected_key``."""
+    """Return the status of the recording at ``path`` for the request key ``expected_key``.
+
+    A recording with another ``format_version`` has no status: ``RecordingVersionError``.
+    """
     try:
         recording = read_recording(path)
     except FileNotFoundError:

@@ -155,6 +155,39 @@ def test_symbolic_link_exits_2_and_the_target_stays(
     assert tree(outside) == before
 
 
+@pytest.mark.parametrize("command", ["check", "record"])
+def test_recording_of_another_version_exits_2_and_stays(project: Path, command: str) -> None:
+    # q-001 has no recording, so a run that does not stop first would call the provider for it.
+    folder = project / ".evalpin" / "recordings" / "qa"
+    folder.mkdir(parents=True)
+    (folder / "q-002.json").write_text('{"format_version": 2, "new": 0.5}\n', encoding="utf-8")
+    before = tree(project)
+    result = evalpin(project, command)
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert "q-002.json: the recording has format_version 2, " in result.stderr
+    assert tree(project) == before
+
+
+@pytest.mark.parametrize("command", ["check", "record"])
+def test_key_in_place_of_the_variable_name_exits_2_and_is_not_shown(
+    project: Path, command: str
+) -> None:
+    provider = (
+        "providers:\n  live:\n    type: openai-compatible\n"
+        "    base_url: https://api.example.com/v1\n    api_key_env: sk-canary-0123\n"
+    )
+    (project / "evalpin.yaml").write_text(
+        CONFIG.replace("providers:\n", provider), encoding="utf-8"
+    )
+    result = evalpin(project, command)
+    assert result.returncode == 2
+    assert "providers.live.api_key_env: must be the name of an environment variable" in (
+        result.stderr
+    )
+    assert "canary" not in result.stdout + result.stderr
+
+
 def test_template_include_exits_2(project: Path) -> None:
     (project / "prompt.yaml").write_text(
         "messages:\n  - {role: user, content: '{% include \"evalpin.yaml\" %}'}\n",
