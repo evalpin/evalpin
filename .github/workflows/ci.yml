@@ -106,9 +106,8 @@ jobs:
       - run: uv run pytest tests/integration
 
   example-check:
-    # Installs the tool from the commit, as a user does (05 section 6.4).
-    # Until the check command and examples/quickstart exist, it runs --version.
-    # Then: evalpin check --config examples/quickstart/evalpin.yaml (fetch-depth 0 gives origin/<base>).
+    # Installs the tool from the commit, as a user does, and runs check on the committed example.
+    # It needs no API key. fetch-depth 0 gives origin/<base>.
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -126,6 +125,7 @@ jobs:
           save-cache: ${{ github.ref == 'refs/heads/main' }}
       - run: uv tool install .
       - run: evalpin --version
+      - run: evalpin check --config examples/quickstart/evalpin.yaml
 
   dco:
     if: github.event_name == 'pull_request'
