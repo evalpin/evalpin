@@ -1,0 +1,54 @@
+{
+  "cost_usd": 0,
+  "evalpin_version": "0.0.0",
+  "format_version": 1,
+  "key_material": {
+    "base_url": null,
+    "fake": {
+      "default_reply": "I do not know.",
+      "rules": [
+        {
+          "match": "capital of France",
+          "reply": "Paris"
+        },
+        {
+          "match": "days are in a week",
+          "reply": "7"
+        },
+        {
+          "match": "blue and yellow",
+          "reply": "green"
+        },
+        {
+          "match": "closest to the sun",
+          "reply": "Venus"
+        }
+      ]
+    },
+    "key_version": 1,
+    "kind": "completion",
+    "messages": [
+      {
+        "content": "Answer briefly.",
+        "role": "system"
+      },
+      {
+        "content": "How many days are in a week?",
+        "role": "user"
+      }
+    ],
+    "model": "demo-model",
+    "params": {},
+    "provider_type": "fake"
+  },
+  "request_key": "sha256:1c38b553009205177091a504e2fd1796ef963b62f354612400399c814347a206",
+  "response": {
+    "finish_reason": "stop",
+    "model": "demo-model",
+    "text": "7"
+  },
+  "usage": {
+    "input_tokens": 9,
+    "output_tokens": 1
+  }
+}

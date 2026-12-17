@@ -1,0 +1,5 @@
+messages:
+  - role: system
+    content: Answer briefly.
+  - role: user
+    content: "{{ question }}"

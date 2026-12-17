@@ -1,0 +1,31 @@
+# A small example project. It needs no API key and no network.
+version: 1
+
+providers:
+  demo:
+    # The fake provider gives scripted replies. The first rule that matches the prompt wins.
+    type: fake
+    rules:
+      - match: capital of France
+        reply: Paris
+      - match: days are in a week
+        reply: "7"
+      - match: blue and yellow
+        reply: green
+      # This reply is wrong on purpose. So the score is 3 of 4, or 0.7500.
+      - match: closest to the sun
+        reply: Venus
+    default_reply: I do not know.
+
+suites:
+  - name: qa
+    provider: demo
+    model: demo-model
+    prompt: prompts/qa.yaml
+    cases: cases/qa.jsonl
+    graders:
+      - id: exact-answer
+        type: exact
+        # `evalpin check` exits with 1 if the score is below this value.
+        gate:
+          min: 0.7

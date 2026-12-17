@@ -1,0 +1,18 @@
+{
+  "evalpin_version": "0.0.0",
+  "format_version": 1,
+  "suites": {
+    "qa": {
+      "metrics": {
+        "exact-answer": {
+          "case_count": 4,
+          "gate": {
+            "min_e4": 7000
+          },
+          "grader_fingerprint": "sha256:21468f42b541ae9167c3db020e66b704e5da96f646e60e2fba9c7deb902bd710",
+          "score_e4": 7500
+        }
+      }
+    }
+  }
+}
