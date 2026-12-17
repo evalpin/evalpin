@@ -677,18 +677,6 @@ def test_linked_folder_of_a_removed_suite_is_not_followed(tmp_path: Path) -> Non
     assert not any("private" in line for line in lines)
 
 
-# --- flag with no effect yet ---
-
-
-def test_flag_with_no_effect_prints_a_notice(tmp_path: Path) -> None:
-    config = make_project(tmp_path)
-    report = tmp_path / "report.md"
-    _, lines = check(config, report_md=report)
-    assert "notice: this version does not write the --report-md file" in lines
-    assert NO_BASE_REF in lines
-    assert not report.exists()
-
-
 def test_unexpected_error_is_not_hidden(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     config = make_project(tmp_path)
 

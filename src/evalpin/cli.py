@@ -58,13 +58,19 @@ def _console(*, stderr: bool) -> Console:
     return _PlainConsole(markup=False, highlight=False, emoji=False, soft_wrap=True, stderr=stderr)
 
 
-def _safe_text(text: str) -> str:
-    """Return the text that may leave the process: redacted, and always encodable as UTF-8.
+def _safe_text(text: str, encoding: str = "utf-8") -> str:
+    """Return the text that may leave the process: redacted, and always encodable.
 
-    A lone surrogate (a path from git with bytes that are not UTF-8) becomes a visible
-    ``\\udcxx``, so the strict stdout never raises UnicodeEncodeError.
+    A character that the encoding does not have becomes a visible escape, so the strict stdout
+    never raises UnicodeEncodeError. Examples: a lone surrogate (a path from git with bytes that
+    are not UTF-8) is ``\\udcxx``, and ``\u00e9`` is ``\\xe9`` on an ASCII stdout.
     """
-    return errors.redact(text).encode("utf-8", "backslashreplace").decode("utf-8")
+    safe = errors.redact(text)
+    try:
+        safe.encode(encoding)
+    except UnicodeEncodeError:
+        return safe.encode(encoding, "backslashreplace").decode(encoding)
+    return safe
 
 
 def _write_stdout(text: str) -> None:
@@ -279,7 +285,8 @@ class _SafeStream:
         if not text:
             return
         try:
-            self._stream.write(_safe_text(text))
+            # A stream with no encoding, such as StringIO, takes every text.
+            self._stream.write(_safe_text(text, self._stream.encoding or "utf-8"))
         except OSError as exc:
             self._keep(exc)
             raise
