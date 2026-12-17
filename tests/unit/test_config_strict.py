@@ -21,6 +21,7 @@ from pydantic import ValidationError
 
 from evalpin import keys, urls
 from evalpin.config import (
+    ExactGraderConfig,
     Gate,
     load_cases,
     load_config,
@@ -361,6 +362,7 @@ def test_a5_true_and_false_stay_booleans(tmp_path: Path) -> None:
     options = "        options: {strip: False, casefold: TRUE, collapse_whitespace: true}\n"
     config_path = write_project(tmp_path, BASE.replace(TYPE_EXACT_LINE, TYPE_EXACT_LINE + options))
     grader = load_config(config_path).config.suites[0].graders[0]
+    assert isinstance(grader, ExactGraderConfig)
     assert (grader.options.strip, grader.options.casefold) == (False, True)
     assert grader.options.collapse_whitespace is True
 

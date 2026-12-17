@@ -104,6 +104,29 @@ def test_failed_gate_exits_1(project: Path) -> None:
     assert "  exact-answer 0.6667 < min 0.9000 FAIL\n" in result.stdout
 
 
+def test_contains_grader_next_to_an_exact_grader(project: Path) -> None:
+    config = CONFIG.replace('reply: "4"', 'reply: "The answer is 4."').replace(
+        "gate: {min: 0.9}}\n",
+        "gate: {min: 0.5}}\n      - {id: has-answer, type: contains, gate: {min: 1}}\n",
+    )
+    (project / "evalpin.yaml").write_text(config, encoding="utf-8")
+    recorded = evalpin(project, "record")
+    assert recorded.returncode == 0
+    assert recorded.stdout.endswith("qa/exact-answer 0.5000\nqa/has-answer 1.0000\n")
+    result = evalpin(project, "check")
+    assert result.returncode == 0
+    assert "  has-answer 1.0000 >= min 1.0000 PASS\n" in result.stdout
+
+    # A new option changes the fingerprint, so the score file is stale. No new call is necessary.
+    (project / "evalpin.yaml").write_text(
+        config.replace("type: contains,", "type: contains, options: {casefold: true},"),
+        encoding="utf-8",
+    )
+    assert evalpin(project, "check").returncode == 3
+    assert "calls: 0, " in evalpin(project, "record").stdout
+    assert evalpin(project, "check").returncode == 0
+
+
 def test_usage_error_exits_2(project: Path) -> None:
     result = evalpin(project, "check", "--suite", "nope")
     assert result.returncode == 2

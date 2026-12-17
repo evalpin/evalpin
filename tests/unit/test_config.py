@@ -15,6 +15,9 @@ from evalpin.config import (
     DEFAULT_FAKE_REPLY,
     DEFAULT_MAX_CALLS,
     DEFAULT_TIMEOUT_S,
+    ContainsGraderConfig,
+    ContainsOptions,
+    ExactGraderConfig,
     FakeProviderConfig,
     OpenAICompatibleProviderConfig,
     format_loc,
@@ -202,6 +205,7 @@ def test_minimal_config_gets_documented_defaults(tmp_path: Path) -> None:
     assert config.live.max_calls == 1000
     assert config.live.timeout_s == 60
     grader = config.suites[0].graders[0]
+    assert isinstance(grader, ExactGraderConfig)
     assert grader.options.strip is True
     assert grader.options.casefold is False
     assert grader.options.collapse_whitespace is False
@@ -513,11 +517,41 @@ def test_negative_price_is_rejected(tmp_path: Path) -> None:
     assert issue.path == "providers.demo.prices.gpt.input_per_mtok"
 
 
-@pytest.mark.parametrize("grader_type", ["contains", "llm-rubric", "regex"])
-def test_grader_type_other_than_exact(tmp_path: Path, grader_type: str) -> None:
+@pytest.mark.parametrize("grader_type", ["llm-rubric", "regex", "Exact", "1", "[exact]"])
+def test_unknown_grader_type(tmp_path: Path, grader_type: str) -> None:
     text = mutated("type: exact", f"type: {grader_type}")
     issue = single_issue(load_error(write_project(tmp_path, text)))
     assert issue.path == "suites[0].graders[0].type"
+    assert issue.problem == "Input should be 'exact' or 'contains'"
+
+
+def test_grader_that_is_not_a_mapping(tmp_path: Path) -> None:
+    text = mutated("      - id: g1\n        type: exact\n", "      - exact\n")
+    issue = single_issue(load_error(write_project(tmp_path, text)))
+    assert issue.path == "suites[0].graders[0]"
+
+
+def test_missing_grader_type(tmp_path: Path) -> None:
+    issue = single_issue(load_error(write_project(tmp_path, mutated("        type: exact\n", ""))))
+    assert issue.path == "suites[0].graders[0].type"
+    assert issue.problem == "Field required"
+
+
+def test_contains_grader_with_its_defaults_and_its_option(tmp_path: Path) -> None:
+    text = mutated("type: exact", "type: contains")
+    grader = load_config(write_project(tmp_path, text)).config.suites[0].graders[0]
+    assert isinstance(grader, ContainsGraderConfig)
+    assert grader.options == ContainsOptions(casefold=False)
+    text = mutated("type: exact", "type: contains\n        options: {casefold: true}")
+    grader = load_config(write_project(tmp_path, text)).config.suites[0].graders[0]
+    assert grader.options == ContainsOptions(casefold=True)
+
+
+@pytest.mark.parametrize("option", ["strip", "collapse_whitespace", "case_sensitive"])
+def test_contains_refuses_the_options_of_other_graders(tmp_path: Path, option: str) -> None:
+    text = mutated("type: exact", f"type: contains\n        options: {{{option}: true}}")
+    issue = single_issue(load_error(write_project(tmp_path, text)))
+    assert issue.path == f"suites[0].graders[0].options.{option}"
 
 
 @pytest.mark.parametrize(
@@ -718,6 +752,12 @@ def test_error_lines_and_str() -> None:
     ("loc", "expected"),
     [
         (("suites", 0, "graders", 1, "id"), "suites[0].graders[1].id"),
+        (("suites", 0, "graders", 1, "contains", "id"), "suites[0].graders[1].id"),
+        (
+            ("suites", 0, "graders", 1, "exact", "options", "exact"),
+            "suites[0].graders[1].options.exact",
+        ),
+        (("suites", 0, "params", "graders", "exact"), "suites[0].params.graders.exact"),
         (("providers", "demo", "fake", "rules", 0, "match"), "providers.demo.rules[0].match"),
         (
             ("providers", "oa", "openai-compatible", "base_url"),

@@ -4,19 +4,20 @@ Graders never import a provider or a network module. ``check`` uses only graders
 ``deterministic``.
 """
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from fractions import Fraction
-from typing import ClassVar, Final, Literal, Protocol
+from typing import Any, ClassVar, Final, Literal, Protocol
 
 from pydantic import JsonValue
 
 from evalpin.config import Case, GraderConfig
-from evalpin.graders.deterministic import ExactGrader
+from evalpin.graders.deterministic import ContainsGrader, ExactGrader
 
 __all__ = [
     "GRADERS",
     "CaseResult",
+    "ContainsGrader",
     "DeterministicGrader",
     "ExactGrader",
     "build_grader",
@@ -47,7 +48,11 @@ class DeterministicGrader(Protocol):
         ...
 
 
-GRADERS: Final[Mapping[str, type[ExactGrader]]] = {"exact": ExactGrader}
+# The config model of each type has the options model of its grader, so the second argument fits.
+GRADERS: Final[Mapping[str, Callable[[str, Any], DeterministicGrader]]] = {
+    "contains": ContainsGrader,
+    "exact": ExactGrader,
+}
 
 
 def build_grader(config: GraderConfig) -> DeterministicGrader:
