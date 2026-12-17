@@ -28,7 +28,10 @@ classifiers = [
   "Topic :: Software Development :: Testing",
   "Typing :: Typed",
 ]
-dependencies = []
+dependencies = [
+  "rich>=15",
+  "typer>=0.29.3,<0.30",  # cli.py imports a private module of typer
+]
 
 [project.scripts]
 evalpin = "evalpin.__main__:main"
