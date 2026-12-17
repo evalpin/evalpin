@@ -141,7 +141,20 @@ def test_the_key_examples(tmp_path: Path) -> None:
     vector = next(item for item in vectors if item["name"] == "fake-init")
     assert EXAMPLES["canonical"] == vector["canonical_json"] + "\n"
     assert recording["request_key"] == vector["request_key"]
-    assert set(table_after("### Key material")) == set(material)
+    assert set(table_after("### Key material")) == set(material) | {"object_params"}
+
+
+def test_the_object_params_example(tmp_path: Path) -> None:
+    found = re.search(r"`(metadata: .*)` gives `(.*)`\.", TEXT)
+    assert found is not None
+    path = write_project(tmp_path)
+    text = path.read_text(encoding="utf-8")
+    assert text.count("    params:\n") == 1
+    text = text.replace("    params:\n", f"    params:\n      {found[1]}\n")
+    path.write_text(text, encoding="utf-8")
+    loaded = config.load_config(path).config
+    material = build_key_material(loaded.suites[0], loaded.providers["demo"], [])
+    assert f",{found[2]}," in canonical_bytes(material).decode()
 
 
 def test_the_fingerprint_example(tmp_path: Path) -> None:

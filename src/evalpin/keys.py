@@ -5,14 +5,13 @@ here changes keys. So it is a breaking change and needs a new ``KEY_VERSION`` (0
 """
 
 import hashlib
-import json
 import re
 from collections.abc import Mapping, Sequence
-from typing import Final
+from typing import Any, Final
 
 from evalpin.config import FakeProviderConfig, ProviderConfig, SuiteConfig
 from evalpin.errors import KeyMaterialError
-from evalpin.messages import JsonValue, Message
+from evalpin.messages import JsonValue, Message, json_text
 from evalpin.render import normalize
 from evalpin.urls import normalize_base_url as _normalize_base_url
 
@@ -33,6 +32,7 @@ def build_key_material(
     suite: SuiteConfig, provider: ProviderConfig, messages: Sequence[Message]
 ) -> dict[str, JsonValue]:
     """Build the key material of one model call (02 section 8.1)."""
+    object_params = _object_params(suite.params)
     material: dict[str, JsonValue] = {
         "key_version": KEY_VERSION,
         "kind": "completion",
@@ -42,6 +42,8 @@ def build_key_material(
         "params": dict(suite.params),
         "messages": [{"role": m.role, "content": m.content} for m in messages],
     }
+    if object_params:
+        material["object_params"] = object_params
     if isinstance(provider, FakeProviderConfig):
         material["fake"] = {
             "default_reply": provider.default_reply,
@@ -52,16 +54,32 @@ def build_key_material(
     return material
 
 
+def sent_params(params: Mapping[str, JsonValue]) -> dict[str, JsonValue]:
+    """Return the params as evalpin sends them: normalized, with the keys in the given order."""
+    return _prepare_dict(params)
+
+
+def _has_object(value: JsonValue) -> bool:
+    return isinstance(value, dict) or (isinstance(value, list) and any(map(_has_object, value)))
+
+
+def _object_params(params: Mapping[str, JsonValue]) -> dict[str, JsonValue]:
+    """Return the sent JSON text of each param that contains an object.
+
+    The canonical JSON sorts the keys of an object. But a model can follow the order in which it
+    gets them, for example the properties of a JSON schema. A text keeps this order in the key.
+    """
+    try:
+        sent = sent_params(params)
+        return {name: json_text(value) for name, value in sent.items() if _has_object(value)}
+    except RecursionError as exc:
+        raise KeyMaterialError("the key material is nested too deeply") from exc
+
+
 def canonical_bytes(material: JsonValue) -> bytes:
     """Return the canonical JSON v1 of the material as UTF-8 bytes."""
     try:
-        return json.dumps(
-            _prepare(material),
-            ensure_ascii=False,
-            separators=(",", ":"),
-            sort_keys=True,
-            allow_nan=False,
-        ).encode("utf-8")
+        return json_text(_prepare(material), sort_keys=True).encode("utf-8")
     except RecursionError as exc:
         raise KeyMaterialError("the key material is nested too deeply") from exc
 
@@ -83,7 +101,7 @@ def _prepare_str(text: str) -> str:
     return normalize(text)
 
 
-def _prepare_dict(value: dict[object, object]) -> dict[str, JsonValue]:
+def _prepare_dict(value: Mapping[Any, object]) -> dict[str, JsonValue]:
     result: dict[str, JsonValue] = {}
     for key, item in value.items():
         if not isinstance(key, str):

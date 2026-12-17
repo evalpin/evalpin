@@ -203,6 +203,51 @@ def test_fake_default_reply_is_in_the_material() -> None:
     assert material["fake"] == {"default_reply": "fake reply", "rules": []}
 
 
+# object_params: the send order of each param that contains an object
+
+
+@pytest.mark.parametrize(
+    ("params", "expected"),
+    [
+        ({}, None),
+        ({"temperature": 0, "stop": ["a", ["b"], []], "seed": None, "user": "{}"}, None),
+        ({"metadata": {}}, {"metadata": "{}"}),
+        ({"stop": "a", "metadata": {"b": 1, "a": True}}, {"metadata": '{"b":1,"a":true}'}),
+        ({"extras": [1, [{"b": 1.0, "a": -0.0}]]}, {"extras": '[1,[{"b":1,"a":0}]]'}),
+        ({"z": {"y": "\r\n\t\u007f"}, "e\u0301": {"/": 1e-05}},
+         {"z": '{"y":"\\n\\t\u007f"}', "\u00e9": '{"/":1e-05}'}),
+    ],
+)  # fmt: skip
+def test_object_params(params: dict[str, JsonValue], expected: dict[str, str] | None) -> None:
+    for provider in (make_openai(), make_fake()):
+        material = build_key_material(make_suite(params=params), provider, messages_a())
+        assert material.get("object_params") == expected
+        assert ("object_params" in material) == (expected is not None)
+
+
+def test_object_params_refuse_what_canonical_json_refuses() -> None:
+    deep: JsonValue = {}
+    for _ in range(100_000):
+        deep = [deep]
+    values: list[JsonValue] = [
+        {"x": float("nan")},
+        {"e\u0301": 1, "\u00e9": 2},
+        {"x": "\ud800"},
+        deep,
+    ]
+    for value in values:
+        suite = make_suite()
+        suite.params["metadata"] = value
+        with pytest.raises(KeyMaterialError):
+            build_key_material(suite, make_openai(), messages_a())
+
+
+def test_only_the_order_inside_a_param_changes_the_key() -> None:
+    base = key_a(suite=make_suite(params={"metadata": {"a": 1, "b": 2}, "seed": 1}))
+    assert key_a(suite=make_suite(params={"seed": 1, "metadata": {"a": 1, "b": 2}})) == base
+    assert key_a(suite=make_suite(params={"metadata": {"b": 2, "a": 1}, "seed": 1})) != base
+
+
 # stale table: key unchanged
 
 

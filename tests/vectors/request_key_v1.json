@@ -431,6 +431,154 @@
       },
       "name": "cr-in-object-key",
       "request_key": "sha256:e5cc9c6338a911b6e815f6f5c10606bb4e74d9eb496fa94714f390e648cb0dce"
+    },
+    {
+      "canonical_json": "{\"base_url\":\"https://api.openai.com/v1\",\"key_version\":1,\"kind\":\"completion\",\"messages\":[{\"content\":\"hi\",\"role\":\"user\"}],\"model\":\"gpt-6-luna\",\"object_params\":{\"response_format\":\"{\\\"type\\\":\\\"json_schema\\\",\\\"json_schema\\\":{\\\"name\\\":\\\"reply\\\",\\\"schema\\\":{\\\"type\\\":\\\"object\\\",\\\"properties\\\":{\\\"reasoning\\\":{\\\"type\\\":\\\"string\\\"},\\\"answer\\\":{\\\"type\\\":\\\"string\\\"}}}}}\"},\"params\":{\"max_tokens\":300,\"response_format\":{\"json_schema\":{\"name\":\"reply\",\"schema\":{\"properties\":{\"answer\":{\"type\":\"string\"},\"reasoning\":{\"type\":\"string\"}},\"type\":\"object\"}},\"type\":\"json_schema\"}},\"provider_type\":\"openai-compatible\"}",
+      "key_material": {
+        "base_url": "https://api.openai.com/v1",
+        "key_version": 1,
+        "kind": "completion",
+        "messages": [
+          {
+            "content": "hi",
+            "role": "user"
+          }
+        ],
+        "model": "gpt-6-luna",
+        "object_params": {
+          "response_format": "{\"type\":\"json_schema\",\"json_schema\":{\"name\":\"reply\",\"schema\":{\"type\":\"object\",\"properties\":{\"reasoning\":{\"type\":\"string\"},\"answer\":{\"type\":\"string\"}}}}}"
+        },
+        "params": {
+          "max_tokens": 300,
+          "response_format": {
+            "type": "json_schema",
+            "json_schema": {
+              "name": "reply",
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "reasoning": {
+                    "type": "string"
+                  },
+                  "answer": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "provider_type": "openai-compatible"
+      },
+      "name": "object-params-reasoning-first",
+      "request_key": "sha256:2a6c23401ccbe8d46bd4a6d0c81bd84f3608d98037a70def5786401b42e8ee12"
+    },
+    {
+      "canonical_json": "{\"base_url\":\"https://api.openai.com/v1\",\"key_version\":1,\"kind\":\"completion\",\"messages\":[{\"content\":\"hi\",\"role\":\"user\"}],\"model\":\"gpt-6-luna\",\"object_params\":{\"response_format\":\"{\\\"type\\\":\\\"json_schema\\\",\\\"json_schema\\\":{\\\"name\\\":\\\"reply\\\",\\\"schema\\\":{\\\"type\\\":\\\"object\\\",\\\"properties\\\":{\\\"answer\\\":{\\\"type\\\":\\\"string\\\"},\\\"reasoning\\\":{\\\"type\\\":\\\"string\\\"}}}}}\"},\"params\":{\"max_tokens\":300,\"response_format\":{\"json_schema\":{\"name\":\"reply\",\"schema\":{\"properties\":{\"answer\":{\"type\":\"string\"},\"reasoning\":{\"type\":\"string\"}},\"type\":\"object\"}},\"type\":\"json_schema\"}},\"provider_type\":\"openai-compatible\"}",
+      "key_material": {
+        "base_url": "https://api.openai.com/v1",
+        "key_version": 1,
+        "kind": "completion",
+        "messages": [
+          {
+            "content": "hi",
+            "role": "user"
+          }
+        ],
+        "model": "gpt-6-luna",
+        "object_params": {
+          "response_format": "{\"type\":\"json_schema\",\"json_schema\":{\"name\":\"reply\",\"schema\":{\"type\":\"object\",\"properties\":{\"answer\":{\"type\":\"string\"},\"reasoning\":{\"type\":\"string\"}}}}}"
+        },
+        "params": {
+          "max_tokens": 300,
+          "response_format": {
+            "type": "json_schema",
+            "json_schema": {
+              "name": "reply",
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "answer": {
+                    "type": "string"
+                  },
+                  "reasoning": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "provider_type": "openai-compatible"
+      },
+      "name": "object-params-answer-first",
+      "request_key": "sha256:a8d36cb9ae2cd33b5130cdd1419dab7417ae05d9b26ac27e3bf19a677351bc58"
+    },
+    {
+      "canonical_json": "{\"base_url\":\"https://api.openai.com/v1\",\"key_version\":1,\"kind\":\"completion\",\"messages\":[{\"content\":\"hi\",\"role\":\"user\"}],\"model\":\"gpt-6-luna\",\"object_params\":{\"extras\":\"[\\\"x\\\",[{\\\"z\\\":1,\\\"caf\u00e9\\\":\\\"p\\\\nq\\\",\\\"b\\\":null}]]\",\"metadata\":\"{}\"},\"params\":{\"extras\":[\"x\",[{\"b\":null,\"caf\u00e9\":\"p\\nq\",\"z\":1}]],\"metadata\":{},\"stop\":[\"a\",\"b\"],\"temperature\":0.5},\"provider_type\":\"openai-compatible\"}",
+      "key_material": {
+        "base_url": "https://api.openai.com/v1",
+        "key_version": 1,
+        "kind": "completion",
+        "messages": [
+          {
+            "content": "hi",
+            "role": "user"
+          }
+        ],
+        "model": "gpt-6-luna",
+        "object_params": {
+          "extras": "[\"x\",[{\"z\":1,\"caf\u00e9\":\"p\\nq\",\"b\":null}]]",
+          "metadata": "{}"
+        },
+        "params": {
+          "stop": [
+            "a",
+            "b"
+          ],
+          "extras": [
+            "x",
+            [
+              {
+                "z": 1.0,
+                "cafe\u0301": "p\r\nq",
+                "b": null
+              }
+            ]
+          ],
+          "metadata": {},
+          "temperature": 0.5
+        },
+        "provider_type": "openai-compatible"
+      },
+      "name": "object-params-in-list-normalized",
+      "request_key": "sha256:b71970144d7bdd6f8190f73cc17194f612ae6826fa5f85c3cc7e16cd1a3b70a9"
+    },
+    {
+      "canonical_json": "{\"base_url\":\"https://api.openai.com/v1\",\"key_version\":1,\"kind\":\"completion\",\"messages\":[{\"content\":\"hi\",\"role\":\"user\"}],\"model\":\"gpt-6-luna\",\"object_params\":{\"metadata\":\"{\\\"a\\\":\\\"\\\\\u0144\\\"}\"},\"params\":{\"metadata\":{\"a\":\"\\n\u0301\"}},\"provider_type\":\"openai-compatible\"}",
+      "key_material": {
+        "base_url": "https://api.openai.com/v1",
+        "key_version": 1,
+        "kind": "completion",
+        "messages": [
+          {
+            "content": "hi",
+            "role": "user"
+          }
+        ],
+        "model": "gpt-6-luna",
+        "object_params": {
+          "metadata": "{\"a\":\"\\n\u0301\"}"
+        },
+        "params": {
+          "metadata": {
+            "a": "\n\u0301"
+          }
+        },
+        "provider_type": "openai-compatible"
+      },
+      "name": "object-params-accent-after-escape",
+      "request_key": "sha256:44649560fc644d9a6e604345b6fc03480de83d35cdc0ccb4fff9affc46f6c675"
     }
   ]
 }

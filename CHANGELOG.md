@@ -26,6 +26,9 @@ There is no release yet. The current `key_version` is 1.
   the reply).
 - The output shows `***` in place of the API key, and `record` does not write a recording that
   holds the key.
+- The request key includes the order of the keys inside a param, for example the order of the
+  properties in the JSON schema of `response_format`. A model can follow this order. Recordings of
+  an earlier commit that have a param with an object are stale. Run `evalpin record` for them.
 - `examples/quickstart/`, a small project that needs no API key.
 - `check --report-md PATH` writes a Markdown report with a row for each metric and the lists of
   stale, missing, and changed recordings. On GitHub Actions, `check` also adds it to the job summary.

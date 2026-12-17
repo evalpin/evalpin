@@ -22,7 +22,7 @@ from urllib.parse import urlsplit
 import httpx
 from pydantic import SecretStr
 
-from evalpin.messages import JsonValue, ProviderRequest, ProviderResponse, Usage
+from evalpin.messages import JsonValue, ProviderRequest, ProviderResponse, Usage, json_text
 from evalpin.providers import (
     AuthError,
     BadRequest,
@@ -205,7 +205,7 @@ class OpenAICompatibleProvider:
             **request.params,
         }
         try:
-            text = json.dumps(body, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+            text = json_text(body)  # the request key uses the same function
         except ValueError:
             raise ValueError("params must hold only finite JSON numbers") from None
         return text.encode("utf-8")
