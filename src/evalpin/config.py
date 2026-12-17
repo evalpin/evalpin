@@ -6,6 +6,7 @@ checks a few rules that involve more than one field. Every problem becomes a
 """
 
 import json
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
@@ -313,3 +314,204 @@ def load_config(path: Path) -> LoadedConfig:
     if issues:
         raise ConfigError(issues)
     return loaded
+
+
+CASE_ID_PATTERN: Final = r"^[a-z0-9][a-z0-9_-]{0,79}$"
+
+
+class Case(_Model):
+    """One case of a cases file."""
+
+    id: str = Field(pattern=CASE_ID_PATTERN)
+    vars: dict[str, JsonValue]
+    expected: str | None = None
+
+
+class PromptMessage(_Model):
+    """One message of a prompt template. ``content`` is a Jinja template."""
+
+    role: Literal["system", "user", "assistant"]
+    content: str
+
+
+class PromptTemplate(_Model):
+    """The content of a prompt template file."""
+
+    messages: list[PromptMessage] = Field(min_length=1)
+
+
+def load_prompt(path: Path, display: str) -> PromptTemplate:
+    """Load a prompt template file. Raise ``ConfigError`` with all the issues found."""
+    data = load_yaml(read_text(path, display), display)
+    try:
+        return PromptTemplate.model_validate(data)
+    except ValidationError as exc:
+        raise ConfigError(
+            [
+                ConfigIssue(file=display, path=format_loc(err["loc"]), problem=err["msg"])
+                for err in exc.errors()
+            ]
+        ) from exc
+
+
+class _DuplicateKeyError(Exception):
+    def __init__(self, key: str) -> None:
+        super().__init__(key)
+        self.key = key
+
+
+class _BadConstantError(Exception):
+    def __init__(self, name: str) -> None:
+        super().__init__(name)
+        self.name = name
+
+
+def _reject_duplicate_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise _DuplicateKeyError(key)
+        result[key] = value
+    return result
+
+
+def _reject_constant(name: str) -> object:
+    raise _BadConstantError(name)
+
+
+def _parse_finite_float(text: str) -> float:
+    value = float(text)
+    if not math.isfinite(value):
+        raise _BadConstantError(text)
+    return value
+
+
+def _has_lone_surrogate(value: object) -> bool:
+    """Return True when a string of the parsed JSON (key or value) holds U+D800..U+DFFF."""
+    if isinstance(value, str):
+        return any("\ud800" <= ch <= "\udfff" for ch in value)
+    if isinstance(value, list):
+        return any(_has_lone_surrogate(item) for item in value)
+    if isinstance(value, dict):
+        return any(_has_lone_surrogate(k) or _has_lone_surrogate(v) for k, v in value.items())
+    return False
+
+
+def _parse_case_line(line: str, n: int) -> tuple[Case | None, list[ConfigIssue]]:
+    """Parse one non-blank line of a cases file. Return the case, or the issues of the line."""
+    where = f"line {n}"
+    try:
+        obj = json.loads(
+            line,
+            object_pairs_hook=_reject_duplicate_keys,
+            parse_constant=_reject_constant,
+            parse_float=_parse_finite_float,
+        )
+    except json.JSONDecodeError as exc:
+        message = (
+            f"not valid JSON: {exc.msg} (column {exc.colno}). Write one JSON object on each line."
+        )
+        return None, [ConfigIssue(file="", path=where, problem=message)]
+    except _DuplicateKeyError as exc:
+        message = f"duplicate key {_quote(exc.key)}. Use each key once."
+        return None, [ConfigIssue(file="", path=where, problem=message)]
+    except _BadConstantError as exc:
+        message = f"{_quote(exc.name)} is not valid JSON. Write a finite number."
+        return None, [ConfigIssue(file="", path=where, problem=message)]
+    except RecursionError:
+        message = "the line is nested too deeply. Use fewer nested levels."
+        return None, [ConfigIssue(file="", path=where, problem=message)]
+    if _has_lone_surrogate(obj):
+        message = (
+            "the line has a lone surrogate (an escape such as \\ud800). Write valid Unicode text."
+        )
+        return None, [ConfigIssue(file="", path=where, problem=message)]
+    if not isinstance(obj, dict):
+        message = "a case must be a JSON object."
+        return None, [ConfigIssue(file="", path=where, problem=message)]
+    try:
+        return Case.model_validate(obj), []
+    except ValidationError as exc:
+        issues = []
+        for err in exc.errors():
+            loc = format_loc(err["loc"])
+            path = f"{where}: {loc}" if loc else where
+            issues.append(ConfigIssue(file="", path=path, problem=err["msg"]))
+        return None, issues
+
+
+def load_cases(path: Path, display: str, *, require_expected: bool) -> tuple[Case, ...]:
+    """Load a cases file (one JSON object on each line). Raise ``ConfigError`` with all issues."""
+    text = read_text(path, display)
+    issues: list[ConfigIssue] = []
+    cases: list[Case] = []
+    seen_ids: set[str] = set()
+    for n, raw in enumerate(text.split("\n"), start=1):
+        line = raw.removesuffix("\r")
+        if not line.strip(" \t\r"):
+            continue
+        case, line_issues = _parse_case_line(line, n)
+        issues.extend(
+            ConfigIssue(file=display, path=issue.path, problem=issue.problem)
+            for issue in line_issues
+        )
+        if case is None:
+            continue
+        if case.id.lower() in seen_ids:
+            message = f"duplicate id {_quote(case.id)}. Use a unique id."
+            issues.append(ConfigIssue(file=display, path=f"line {n}: id", problem=message))
+        seen_ids.add(case.id.lower())
+        if require_expected and case.expected is None:
+            message = f'case {_quote(case.id)} has no "expected". The exact grader needs it.'
+            issues.append(ConfigIssue(file=display, path=f"line {n}: expected", problem=message))
+        cases.append(case)
+    if not issues and not cases:
+        message = "the file has no cases. Add at least one case."
+        issues.append(ConfigIssue(file=display, path="", problem=message))
+    if issues:
+        raise ConfigError(issues)
+    return tuple(cases)
+
+
+@dataclass(frozen=True, slots=True)
+class SuiteFiles:
+    """A suite with its prompt template and its cases."""
+
+    suite: SuiteConfig
+    prompt: PromptTemplate
+    prompt_display: str
+    cases: tuple[Case, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Project:
+    """A valid config and the files of all its suites."""
+
+    loaded: LoadedConfig
+    suites: tuple[SuiteFiles, ...]
+
+
+def load_project(path: Path) -> Project:
+    """Load the config, then the prompt and the cases of each suite. Collect all issues."""
+    loaded = load_config(path)
+    issues: list[ConfigIssue] = []
+    suites: list[SuiteFiles] = []
+    for suite in loaded.config.suites:
+        needs_expected = any(grader.type == "exact" for grader in suite.graders)
+        prompt: PromptTemplate | None = None
+        cases: tuple[Case, ...] = ()
+        try:
+            prompt = load_prompt(loaded.resolve(suite.prompt), suite.prompt)
+        except ConfigError as exc:
+            issues.extend(exc.issues)
+        try:
+            cases = load_cases(
+                loaded.resolve(suite.cases), suite.cases, require_expected=needs_expected
+            )
+        except ConfigError as exc:
+            issues.extend(exc.issues)
+        if prompt is not None and cases:
+            suites.append(SuiteFiles(suite, prompt, suite.prompt, cases))
+    if issues:
+        raise ConfigError(issues)
+    return Project(loaded=loaded, suites=tuple(suites))
