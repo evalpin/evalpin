@@ -253,7 +253,7 @@ def test_read_rejects_a_bad_file_with_a_one_line_message(tmp_path: Path, text: s
     with pytest.raises(ScoreFileError) as info:
         read_score_file(path)
     message = str(info.value)
-    assert message.startswith(f"{path}: ")
+    assert message.startswith(f"error: {path}: the score file cannot be read. ")
     assert "\n" not in message
     assert "\r" not in message
     assert info.value.exit_code == 2
@@ -282,7 +282,7 @@ def test_another_format_version_has_its_own_error(tmp_path: Path, text: str, sho
     with pytest.raises(ScoreFileVersionError) as info:
         read_score_file(path)
     assert str(info.value) == (
-        f"{path}: the score file has format_version {shown}, "
+        f"error: {path}: the score file has format_version {shown}, "
         "and this evalpin reads format_version 1. "
         "Use the evalpin version that wrote the file, or delete the file and record again."
     )
@@ -383,13 +383,13 @@ def test_read_rejects_invalid_utf8(tmp_path: Path) -> None:
     with pytest.raises(ScoreFileError) as info:
         read_score_file(path)
     assert "\n" not in str(info.value)
-    assert str(info.value).startswith(f"{path}: ")
+    assert str(info.value).startswith(f"error: {path}: the score file cannot be read. ")
 
 
 def test_read_a_directory_is_a_score_file_error(tmp_path: Path) -> None:
     with pytest.raises(ScoreFileError) as info:
         read_score_file(tmp_path)
-    assert str(info.value).startswith(f"{tmp_path}: ")
+    assert str(info.value).startswith(f"error: {tmp_path}: the score file cannot be read. ")
     assert "\n" not in str(info.value)
 
 
@@ -424,7 +424,7 @@ def test_read_error_names_the_path_as_given(
     monkeypatch.chdir(tmp_path)
     with pytest.raises(ScoreFileError) as info:
         read_score_file(Path("scores.json"))
-    assert str(info.value).startswith("scores.json: ")
+    assert str(info.value).startswith("error: scores.json: the score file cannot be read. ")
 
 
 def test_from_metrics_groups_by_suite() -> None:

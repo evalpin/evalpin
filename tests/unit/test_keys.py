@@ -15,9 +15,9 @@ from evalpin.config import (
     OpenAICompatibleProviderConfig,
     SuiteConfig,
 )
+from evalpin.errors import KeyMaterialError, UsageError
 from evalpin.keys import (
     KEY_VERSION,
-    KeyMaterialError,
     _prepare,
     build_key_material,
     canonical_bytes,
@@ -155,8 +155,8 @@ def test_normalize_base_url_rejects(url: str) -> None:
         normalize_base_url(url)
 
 
-def test_key_material_error_is_value_error_with_exit_code_2() -> None:
-    assert issubclass(KeyMaterialError, ValueError)
+def test_key_material_error_is_usage_error_with_exit_code_2() -> None:
+    assert issubclass(KeyMaterialError, UsageError)
     assert KeyMaterialError.exit_code == 2
 
 

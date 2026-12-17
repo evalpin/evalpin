@@ -27,7 +27,8 @@ from pydantic_core import PydanticCustomError
 
 import evalpin
 from evalpin import paths
-from evalpin.keys import KeyMaterialError, request_key
+from evalpin.errors import KeyMaterialError
+from evalpin.keys import request_key
 from evalpin.messages import ProviderResponse
 
 FORMAT_VERSION: Final = 1

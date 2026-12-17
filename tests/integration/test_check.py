@@ -1,0 +1,495 @@
+"""Tests of ``run_check`` with recordings of the fake provider (#13).
+
+The expected lines and exit codes come from 02 sections 5.3 and 5.7, written by hand. The
+recordings come from the fake provider. No test opens a socket.
+"""
+
+from __future__ import annotations
+
+import json
+import socket
+from decimal import Decimal
+from typing import TYPE_CHECKING
+
+import pytest
+
+from evalpin import scorefile
+from evalpin.config import load_project
+from evalpin.errors import (
+    CliUsageError,
+    ConfigError,
+    EvalpinError,
+    Findings,
+    KeyMaterialError,
+    exit_code,
+)
+from evalpin.messages import ProviderRequest
+from evalpin.paths import score_file_path
+from evalpin.providers import build_provider
+from evalpin.recordings import make_recording, write_recording
+from evalpin.run_check import RECORD_HINT, evaluate, prepare, run_check
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+NO_BASE_REF = "notice: no base ref; only `min` is checked"
+OK_LINE = "result: exit 0 OK"
+
+
+class NetworkBlockedError(RuntimeError):
+    """Raised when a test tries to use the network."""
+
+
+@pytest.fixture(autouse=True)
+def _block_network(monkeypatch: pytest.MonkeyPatch) -> None:
+    def blocked(*_args: object, **_kwargs: object) -> None:
+        message = "network access is blocked in tests"
+        raise NetworkBlockedError(message)
+
+    monkeypatch.setattr(socket.socket, "connect", blocked)
+    monkeypatch.setattr(socket, "getaddrinfo", blocked)
+
+
+def suite_yaml(name: str, gate: str) -> str:
+    """Return a suite of the config. ``gate`` is the text after ``gate:``, or empty."""
+    gate_line = f"        gate: {gate}\n" if gate else ""
+    return (
+        f"  - name: {name}\n"
+        "    provider: demo\n"
+        "    model: fake-1\n"
+        f"    prompt: prompts/{name}.yaml\n"
+        f"    cases: cases/{name}.jsonl\n"
+        "    graders:\n"
+        "      - id: exact-answer\n"
+        "        type: exact\n" + gate_line
+    )
+
+
+def write_config(root: Path, gates: dict[str, str]) -> Path:
+    """Write the config with one suite for each key of ``gates``."""
+    config = root / "evalpin.yaml"
+    config.write_text(
+        "version: 1\n"
+        "providers:\n"
+        "  demo:\n"
+        "    type: fake\n"
+        "    rules:\n"
+        '      - {match: "2+2", reply: "4"}\n'
+        '      - {match: "3+3", reply: "6"}\n'
+        '      - {match: "5+5", reply: "10"}\n'
+        "    default_reply: unknown\n"
+        "suites:\n" + "".join(suite_yaml(name, gate) for name, gate in gates.items()),
+        encoding="utf-8",
+    )
+    return config
+
+
+def case_line(case_id: str, question: str, expected: str) -> str:
+    return json.dumps({"id": case_id, "vars": {"q": question}, "expected": expected}) + "\n"
+
+
+# The fake provider answers "unknown" for q-004. So 3 of 4 cases are correct: 0.7500.
+FOUR_CASES = (
+    case_line("q-001", "2+2", "4")
+    + case_line("q-002", "3+3", "6")
+    + case_line("q-003", "5+5", "10")
+    + case_line("q-004", "7+7", "14")
+)
+
+
+def write_suite_files(root: Path, name: str, cases: str = FOUR_CASES) -> None:
+    for folder in ("prompts", "cases"):
+        (root / folder).mkdir(exist_ok=True)
+    (root / "prompts" / f"{name}.yaml").write_text(
+        'messages:\n  - role: user\n    content: "Answer briefly. {{ q }}?"\n', encoding="utf-8"
+    )
+    (root / "cases" / f"{name}.jsonl").write_text(cases, encoding="utf-8")
+
+
+def record(config: Path) -> None:
+    """Write every recording with the fake provider, then the score file."""
+    project = load_project(config)
+    for prepared in prepare(project):
+        provider = build_provider(prepared.provider)
+        response = provider.complete(
+            ProviderRequest(
+                model=prepared.suite.model,
+                messages=prepared.messages,
+                params=prepared.suite.params,
+                timeout_s=1,
+            )
+        )
+        write_recording(prepared.path, make_recording(prepared.material, response, Decimal(0)))
+    path = score_file_path(project.loaded.root)
+    new = scorefile.updated(
+        scorefile.read_score_file(path),
+        scorefile.from_metrics(evaluate(project).metrics),
+        config_suites=[suite.name for suite in project.loaded.config.suites],
+    )
+    scorefile.write_if_changed(path, new)
+
+
+def make_project(root: Path, gates: dict[str, str] | None = None) -> Path:
+    """Write a project with fresh recordings. Every suite scores 0.7500."""
+    gates = {"qa": "{min: 0.7}"} if gates is None else gates
+    for name in gates:
+        write_suite_files(root, name)
+    config = write_config(root, gates)
+    record(config)
+    return config
+
+
+def check(
+    config: Path,
+    *suites: str,
+    base_ref: str | None = None,
+    report_md: Path | None = None,
+) -> tuple[Findings, list[str]]:
+    lines: list[str] = []
+    findings = run_check(
+        config=config, suites=suites, base_ref=base_ref, report_md=report_md, emit=lines.append
+    )
+    return findings, lines
+
+
+def tree(root: Path) -> dict[str, bytes]:
+    return {str(p.relative_to(root)): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+
+# --- exit 0 ---
+
+
+def test_fresh_project_passes_and_writes_nothing(tmp_path: Path) -> None:
+    config = make_project(tmp_path)
+    before = tree(tmp_path)
+    findings, lines = check(config)
+    assert findings == Findings()
+    assert exit_code(findings) == 0
+    assert lines == [
+        "suite qa (4 cases)",
+        "  exact-answer 0.7500 >= min 0.7000 PASS",
+        NO_BASE_REF,
+        OK_LINE,
+    ]
+    assert tree(tmp_path) == before
+
+
+def test_score_equal_to_min_passes(tmp_path: Path) -> None:
+    findings, lines = check(make_project(tmp_path, {"qa": "{min: 0.75}"}))
+    assert exit_code(findings) == 0
+    assert "  exact-answer 0.7500 >= min 0.7500 PASS" in lines
+
+
+def test_metric_with_no_gate(tmp_path: Path) -> None:
+    findings, lines = check(make_project(tmp_path, {"qa": ""}))
+    assert exit_code(findings) == 0
+    assert lines[1] == "  exact-answer 0.7500 (no gate)"
+
+
+def test_max_drop_is_shown_as_not_checked(tmp_path: Path) -> None:
+    gates = {"both": "{min: 0.7, max_drop: 0.05}", "drop": "{max_drop: 0.05}"}
+    _, lines = check(make_project(tmp_path, gates))
+    assert lines[1] == ("  exact-answer 0.7500 >= min 0.7000 PASS (max_drop 0.0500 is not checked)")
+    assert lines[3] == "  exact-answer 0.7500 (max_drop 0.0500 is not checked)"
+
+
+# --- exit 1 ---
+
+
+def test_score_below_min_fails(tmp_path: Path) -> None:
+    findings, lines = check(make_project(tmp_path, {"qa": "{min: 0.9}"}))
+    assert findings == Findings(gate_failed=True)
+    assert exit_code(findings) == 1
+    assert "  exact-answer 0.7500 < min 0.9000 FAIL" in lines
+    assert lines[-1] == "result: exit 1 GATE_FAILED (1 below min)"
+
+
+# --- exit 2 ---
+
+
+def test_unknown_suite_is_a_usage_error(tmp_path: Path) -> None:
+    config = make_project(tmp_path, {"qa": "", "tone": ""})
+    with pytest.raises(CliUsageError) as info:
+        check(config, "nope")
+    assert info.value.exit_code == 2
+    assert str(info.value) == 'error: unknown suite "nope". Use one of: qa, tone.'
+
+
+def test_bad_config_is_a_config_error(tmp_path: Path) -> None:
+    config = tmp_path / "evalpin.yaml"
+    config.write_text("version: 2\n", encoding="utf-8")
+    with pytest.raises(EvalpinError) as info:
+        check(config)
+    assert isinstance(info.value, ConfigError)
+    assert info.value.exit_code == 2
+
+
+def test_empty_graders_list_cannot_remove_the_gate(tmp_path: Path) -> None:
+    """The recordings are fresh, and the score file still has the metric with its gate."""
+    config = make_project(tmp_path, {"qa": "{min: 0.9}"})
+    text = config.read_text("utf-8")
+    start = text.index("    graders:\n")
+    config.write_text(text[:start] + "    graders: []\n", encoding="utf-8")
+    with pytest.raises(ConfigError) as info:
+        check(config)
+    assert info.value.exit_code == 2
+    assert info.value.lines() == [
+        f"error: {config}: suites[0].graders: the list is empty. Add at least one grader."
+    ]
+
+
+@pytest.mark.parametrize("wanted", [[], ["qa"]])
+def test_empty_suites_list_is_a_config_error(tmp_path: Path, wanted: list[str]) -> None:
+    config = write_config(tmp_path, {})
+    config.write_text(config.read_text("utf-8").replace("suites:\n", "suites: []\n"), "utf-8")
+    with pytest.raises(ConfigError) as info:
+        check(config, *wanted)
+    assert info.value.exit_code == 2
+    assert info.value.lines() == [
+        f"error: {config}: suites: the list is empty. Add at least one suite."
+    ]
+
+
+def test_render_issues_of_all_suites_print_together(tmp_path: Path) -> None:
+    config = make_project(tmp_path, {"one": "", "two": ""})
+    for name in ("one", "two"):
+        (tmp_path / "prompts" / f"{name}.yaml").write_text(
+            'messages:\n  - role: user\n    content: "{{ nothing }}"\n', encoding="utf-8"
+        )
+        (tmp_path / "cases" / f"{name}.jsonl").write_text(case_line("q-001", "2+2", "4"), "utf-8")
+    with pytest.raises(ConfigError) as info:
+        check(config)
+    assert [issue.file for issue in info.value.issues] == ["prompts/one.yaml", "prompts/two.yaml"]
+
+
+def test_request_with_no_valid_key_names_the_case(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = make_project(tmp_path)
+
+    def no_key(_material: object) -> str:
+        raise KeyMaterialError("nan is not a finite number")
+
+    monkeypatch.setattr("evalpin.run_check.request_key", no_key)
+    with pytest.raises(KeyMaterialError) as info:
+        check(config)
+    assert str(info.value) == (
+        "error: qa/q-001: the request has no valid key. nan is not a finite number."
+    )
+
+
+def test_damaged_score_file_is_a_usage_error(tmp_path: Path) -> None:
+    config = make_project(tmp_path)
+    path = score_file_path(tmp_path)
+    path.write_text("{", encoding="utf-8")
+    with pytest.raises(scorefile.ScoreFileError) as info:
+        check(config)
+    assert info.value.exit_code == 2
+    assert str(info.value).startswith(f"error: {path}: the score file cannot be read. ")
+    assert str(info.value).endswith("or run `evalpin record` to write it again.")
+
+
+def test_score_file_of_another_version_is_a_usage_error_and_stays(tmp_path: Path) -> None:
+    config = make_project(tmp_path)
+    path = score_file_path(tmp_path)
+    path.write_text('{"format_version": 2, "scores": [0.75]}', encoding="utf-8")
+    before = tree(tmp_path)
+    with pytest.raises(scorefile.ScoreFileVersionError) as info:
+        check(config)
+    assert info.value.exit_code == 2
+    assert str(info.value) == (
+        f"error: {path}: the score file has format_version 2, and this evalpin reads "
+        "format_version 1. Use the evalpin version that wrote the file, or delete the file "
+        "and record again."
+    )
+    assert tree(tmp_path) == before
+
+
+# --- exit 3 ---
+
+
+def test_new_case_with_no_recording_is_missing(tmp_path: Path) -> None:
+    config = make_project(tmp_path)
+    cases = tmp_path / "cases" / "qa.jsonl"
+    cases.write_text(FOUR_CASES + case_line("q-005", "1+1", "2"), encoding="utf-8")
+    findings, lines = check(config)
+    assert findings == Findings(stale=True)
+    assert exit_code(findings) == 3
+    assert lines == [
+        "suite qa (5 cases)",
+        "  no scores, because a recording is stale or missing",
+        "MISSING qa/q-005",
+        RECORD_HINT,
+        NO_BASE_REF,
+        "result: exit 3 STALE (0 stale, 1 missing)",
+    ]
+
+
+def test_changed_prompt_makes_every_case_stale(tmp_path: Path) -> None:
+    config = make_project(tmp_path)
+    prompt = tmp_path / "prompts" / "qa.yaml"
+    prompt.write_text(prompt.read_text("utf-8").replace("briefly", "now"), encoding="utf-8")
+    findings, lines = check(config)
+    assert exit_code(findings) == 3
+    assert [line for line in lines if line.startswith("STALE ")] == [
+        f"STALE qa/q-00{n}: request changed" for n in (1, 2, 3, 4)
+    ]
+    assert lines[-1] == "result: exit 3 STALE (4 stale, 0 missing)"
+
+
+def test_hand_edited_recording_is_stale(tmp_path: Path) -> None:
+    config = make_project(tmp_path)
+    path = tmp_path / ".evalpin" / "recordings" / "qa" / "q-001.json"
+    path.write_text(path.read_text("utf-8").replace("2+2", "2+3"), encoding="utf-8")
+    _, lines = check(config)
+    assert "STALE qa/q-001: file edited by hand" in lines
+
+
+def test_text_of_a_bad_recording_cannot_print_a_second_line(tmp_path: Path) -> None:
+    config = make_project(tmp_path)
+    path = tmp_path / ".evalpin" / "recordings" / "qa" / "q-001.json"
+    # Every other field is valid, so the reason names the extra key.
+    data = json.loads(path.read_text("utf-8"))
+    data["a\n" + OK_LINE + "\x1b[2K\u202e"] = 1
+    path.write_text(json.dumps(data), encoding="utf-8")
+    findings, lines = check(config)
+    assert exit_code(findings) == 3
+    assert lines[2] == (
+        f"STALE qa/q-001: unreadable: a {OK_LINE}\\u001b[2K\\u202e: Extra inputs are not permitted"
+    )
+    assert OK_LINE not in lines
+    assert all(line.isprintable() for line in lines)
+
+
+def test_suite_with_one_stale_case_has_no_scores_and_no_gate(tmp_path: Path) -> None:
+    """The stale recording still has a text. A score from it fails ``min`` and must not count."""
+    config = make_project(tmp_path, {"qa": "{min: 0.9}"})
+    cases = tmp_path / "cases" / "qa.jsonl"
+    cases.write_text(FOUR_CASES.replace("2+2", "1+1"), encoding="utf-8")
+    findings, lines = check(config)
+    assert findings == Findings(stale=True)
+    assert lines == [
+        "suite qa (4 cases)",
+        "  no scores, because a recording is stale or missing",
+        "STALE qa/q-001: request changed",
+        RECORD_HINT,
+        NO_BASE_REF,
+        "result: exit 3 STALE (1 stale, 0 missing)",
+    ]
+
+
+def test_score_file_that_does_not_match(tmp_path: Path) -> None:
+    config = make_project(tmp_path)
+    path = score_file_path(tmp_path)
+    path.write_text(path.read_text("utf-8").replace("7500", "9500"), encoding="utf-8")
+    findings, lines = check(config)
+    assert findings == Findings(score_file_mismatch=True)
+    assert exit_code(findings) == 3
+    assert lines[2:] == [
+        "score file does not match the recordings",
+        "  qa/exact-answer: score_e4 is 9500 in the file, 7500 from the recordings",
+        RECORD_HINT,
+        NO_BASE_REF,
+        "result: exit 3 STALE (score file mismatch)",
+    ]
+
+
+def test_missing_score_file_is_a_mismatch(tmp_path: Path) -> None:
+    config = make_project(tmp_path)
+    score_file_path(tmp_path).unlink()
+    findings, lines = check(config)
+    assert exit_code(findings) == 3
+    assert "  the score file does not exist" in lines
+
+
+def test_changed_gate_is_a_mismatch(tmp_path: Path) -> None:
+    make_project(tmp_path)
+    findings, _ = check(write_config(tmp_path, {"qa": "{min: 0.1}"}))
+    assert findings == Findings(score_file_mismatch=True)
+
+
+def test_suite_that_left_the_config_is_a_mismatch(tmp_path: Path) -> None:
+    make_project(tmp_path, {"qa": "", "old": ""})
+    config = write_config(tmp_path, {"qa": ""})
+    findings, lines = check(config)
+    assert findings == Findings(score_file_mismatch=True)
+    assert "  old: in the file, not in the config" in lines
+    assert check(config, "qa")[0] == Findings()
+
+
+# --- precedence and more than one suite ---
+
+
+def test_stale_suite_and_failed_gate_give_exit_3_and_both_print(tmp_path: Path) -> None:
+    config = make_project(tmp_path, {"bad": "{min: 0.9}", "qa": ""})
+    (tmp_path / ".evalpin" / "recordings" / "qa" / "q-002.json").unlink()
+    findings, lines = check(config)
+    assert findings == Findings(stale=True, gate_failed=True)
+    assert exit_code(findings) == 3
+    assert "  exact-answer 0.7500 < min 0.9000 FAIL" in lines
+    assert "MISSING qa/q-002" in lines
+    assert lines[-1] == "result: exit 3 STALE (0 stale, 1 missing, 1 below min)"
+
+
+def test_suite_reads_only_that_suite(tmp_path: Path) -> None:
+    config = make_project(tmp_path, {"qa": "{min: 0.7}", "tone": "{min: 0.9}"})
+    (tmp_path / "cases" / "tone.jsonl").write_text("not json\n", encoding="utf-8")
+    (tmp_path / "prompts" / "tone.yaml").write_text("not: a prompt\n", encoding="utf-8")
+    findings, lines = check(config, "qa")
+    assert findings == Findings()
+    assert not any("tone" in line for line in lines)
+    with pytest.raises(ConfigError):
+        check(config)
+
+
+def test_suites_print_in_config_order(tmp_path: Path) -> None:
+    config = make_project(tmp_path, {"b": "", "a": "", "c": ""})
+    _, lines = check(config, "a", "b", "a")
+    assert [line for line in lines if line.startswith("suite ")] == [
+        "suite b (4 cases)",
+        "suite a (4 cases)",
+    ]
+
+
+# --- flags with no effect yet ---
+
+
+def test_flags_with_no_effect_print_a_notice(tmp_path: Path) -> None:
+    config = make_project(tmp_path)
+    report = tmp_path / "report.md"
+    _, lines = check(config, base_ref="origin/main", report_md=report)
+    assert "notice: this version does not use --base-ref; only `min` is checked" in lines
+    assert "notice: this version does not write the --report-md file" in lines
+    assert NO_BASE_REF not in lines
+    assert not report.exists()
+
+
+def test_unexpected_error_is_not_hidden(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    config = make_project(tmp_path)
+
+    def broken(*_args: object) -> None:
+        raise RuntimeError("broken")
+
+    monkeypatch.setattr("evalpin.run_check.classify", broken)
+    with pytest.raises(RuntimeError, match="broken"):  # the CLI maps it to exit 70
+        check(config)
+
+
+# --- evaluate ---
+
+
+def test_evaluate_gives_the_status_of_each_case(tmp_path: Path) -> None:
+    config = make_project(tmp_path, {"qa": "", "tone": ""})
+    folder = tmp_path / ".evalpin" / "recordings" / "tone"
+    (folder / "q-001.json").unlink()
+    (folder / "q-002.json").replace(folder / "q-003.json")
+    evaluation = evaluate(load_project(config))
+    assert len(evaluation.cases) == 8
+    assert [prepared.label for prepared in evaluation.missing] == ["tone/q-001", "tone/q-002"]
+    assert [(prepared.label, status.reason) for prepared, status in evaluation.stale] == [
+        ("tone/q-003", "request changed")
+    ]
+    assert evaluation.scored_suites == ("qa",)
+    assert [(m.suite, m.grader_id, m.score_e4) for m in evaluation.metrics] == [
+        ("qa", "exact-answer", 7500)
+    ]

@@ -1,4 +1,4 @@
-"""Config loader for ``evalpin.yaml`` with minimal validation (contract C1, EG-018).
+"""Config loader for ``evalpin.yaml`` with minimal validation (#6, #21).
 
 The loader reads the file, parses the YAML, checks the schema with pydantic, and then
 checks a few rules that involve more than one field. Every problem becomes a
@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
-from typing import Annotated, Any, ClassVar, Final, Literal
+from typing import Annotated, Any, Final, Literal
 
 import yaml
 from pydantic import (
@@ -29,6 +29,7 @@ from pydantic import (
 )
 from pydantic_core import PydanticCustomError
 
+from evalpin.errors import CliUsageError, ConfigError, ConfigIssue
 from evalpin.urls import base_url_problem, is_loopback_host, scheme_and_host
 
 CONFIG_VERSION: Final = 1
@@ -40,41 +41,6 @@ DEFAULT_MAX_CALLS: Final = 1000
 DEFAULT_TIMEOUT_S: Final = 60
 
 _PROVIDER_TAGS: Final = frozenset({"fake", "openai-compatible"})
-
-
-@dataclass(frozen=True, slots=True)
-class ConfigIssue:
-    """One problem in a config file."""
-
-    file: str
-    path: str
-    problem: str
-
-    def render(self) -> str:
-        """Return the issue as one line of text for the user."""
-        if self.path:
-            return f"error: {self.file}: {self.path}: {self.problem}"
-        return f"error: {self.file}: {self.problem}"
-
-
-class ConfigError(Exception):
-    """Raised when the config file is not valid. It holds one or more issues."""
-
-    exit_code: ClassVar[int] = 2
-    issues: tuple[ConfigIssue, ...]
-
-    def __init__(self, issues: Sequence[ConfigIssue]) -> None:
-        if not issues:
-            raise ValueError("ConfigError needs at least one issue")
-        super().__init__(tuple(issues))
-        self.issues = tuple(issues)
-
-    def lines(self) -> list[str]:
-        """Return the rendered issues, in order."""
-        return [issue.render() for issue in self.issues]
-
-    def __str__(self) -> str:
-        return "\n".join(self.lines())
 
 
 class _Model(BaseModel):
@@ -255,7 +221,7 @@ _ESCAPES: Final = {"\n": "\\n", "\r": "\\r", "\t": "\\t", "\b": "\\b", "\f": "\\
 _ESCAPED_CATEGORIES: Final = frozenset({"Cc", "Cf", "Cs", "Zl", "Zp"})
 
 
-def _one_line(text: str) -> str:
+def one_line(text: str) -> str:
     """Escape each control, format, surrogate, and line or paragraph separator character."""
     out: list[str] = []
     for ch in text:
@@ -271,12 +237,12 @@ def _one_line(text: str) -> str:
 
 def _quote(text: str) -> str:
     """Quote user text on one line: control characters become escapes."""
-    return _one_line(json.dumps(text, ensure_ascii=False))
+    return one_line(json.dumps(text, ensure_ascii=False))
 
 
 def _issue(file: str, path: str, problem: str) -> ConfigIssue:
     """Build an issue whose path and problem are on one line."""
-    return ConfigIssue(file=file, path=_one_line(path), problem=_one_line(problem))
+    return ConfigIssue(file=file, path=one_line(path), problem=one_line(problem))
 
 
 # Strict YAML loader (#21). Parser gaps are a security risk: the config can come from a fork.
@@ -614,6 +580,10 @@ def _check_suite(
                 for field in ("min", "max_drop")
                 if _too_many_decimals(getattr(grader.gate, field))
             )
+    if not suite.graders:
+        # With no grader there is no score, and check could pass with the gate removed.
+        message = "the list is empty. Add at least one grader."
+        issues.append(_issue(display, f"suites[{i}].graders", message))
     files_ok = True
     for field, relative in (("prompt", suite.prompt), ("cases", suite.cases)):
         path_issue = _check_path(loaded, display, f"suites[{i}].{field}", relative)
@@ -625,7 +595,7 @@ def _check_suite(
 
 def _load_checked(path: Path) -> tuple[LoadedConfig, list[ConfigIssue], list[_SuiteCheck]]:
     """Parse the config and run every rule. YAML and schema errors raise at once."""
-    display = _one_line(str(path))
+    display = one_line(str(path))
     data = load_yaml(read_text(path, display), display)
     if not isinstance(data, dict):
         message = 'the config must be a YAML mapping with the key "version".'
@@ -647,7 +617,10 @@ def _load_checked(path: Path) -> tuple[LoadedConfig, list[ConfigIssue], list[_Su
     checks = [
         _check_suite(loaded, display, i, suite, seen_names) for i, suite in enumerate(config.suites)
     ]
-    return loaded, _check_providers(config, display), checks
+    issues = _check_providers(config, display)
+    if not config.suites:
+        issues.append(_issue(display, "suites", "the list is empty. Add at least one suite."))
+    return loaded, issues, checks
 
 
 def load_config(path: Path) -> LoadedConfig:
@@ -865,16 +838,34 @@ class Project:
     suites: tuple[SuiteFiles, ...]
 
 
-def load_project(path: Path) -> Project:
-    """Load the config, then the prompt and the cases of each suite. Collect all issues."""
+def _select_suites(config: Config, wanted: Sequence[str]) -> frozenset[str]:
+    """Return the names to load: all suites if ``wanted`` is empty."""
+    names = [suite.name for suite in config.suites]
+    if not names:  # the empty list is a config issue, and that message is the useful one
+        return frozenset()
+    for name in wanted:
+        if name not in names:
+            raise CliUsageError(
+                f"unknown suite {_quote(name)}", fix=f"Use one of: {', '.join(names)}."
+            )
+    return frozenset(wanted or names)
+
+
+def load_project(path: Path, *, suites: Sequence[str] = ()) -> Project:
+    """Load the config, then the prompt and the cases of each suite. Collect all issues.
+
+    The rules of the config file apply to every suite. ``suites`` selects the suites whose
+    files are read. Empty means all. The result is always in config order.
+    """
     loaded, issues, checks = _load_checked(path)
-    suites: list[SuiteFiles] = []
+    selected = _select_suites(loaded.config, suites)
+    files: list[SuiteFiles] = []
     for suite, check in zip(loaded.config.suites, checks, strict=True):
         issues.extend(check.issues)
-        if not check.files_ok:
+        if not check.files_ok or suite.name not in selected:
             continue
         needs_expected = any(grader.type == "exact" for grader in suite.graders)
-        prompt_display = _one_line(suite.prompt)
+        prompt_display = one_line(suite.prompt)
         prompt: PromptTemplate | None = None
         cases: tuple[Case, ...] = ()
         try:
@@ -884,13 +875,13 @@ def load_project(path: Path) -> Project:
         try:
             cases = load_cases(
                 loaded.resolve(suite.cases),
-                _one_line(suite.cases),
+                one_line(suite.cases),
                 require_expected=needs_expected,
             )
         except ConfigError as exc:
             issues.extend(exc.issues)
         if prompt is not None and cases:
-            suites.append(SuiteFiles(suite, prompt, prompt_display, cases))
+            files.append(SuiteFiles(suite, prompt, prompt_display, cases))
     if issues:
         raise ConfigError(issues)
-    return Project(loaded=loaded, suites=tuple(suites))
+    return Project(loaded=loaded, suites=tuple(files))

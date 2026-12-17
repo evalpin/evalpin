@@ -15,9 +15,9 @@ from typing import Any
 
 import pytest
 
+from evalpin.errors import KeyMaterialError
 from evalpin.keys import (
     KEY_VERSION,
-    KeyMaterialError,
     canonical_bytes,
     normalize_base_url,
     request_key,
