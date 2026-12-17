@@ -17,9 +17,12 @@ from evalpin.scoring import (
     UNITS_PER_ONE,
     GateUnits,
     MetricScore,
+    NotCompared,
+    apply_gate,
     format_units,
     gate_to_units,
     gate_units,
+    max_drop_gate_fails,
     mean,
     min_gate_fails,
     score_metric,
@@ -350,3 +353,77 @@ def test_format_units_property(units: int) -> None:
 def test_mean_of_0_and_1_scores_is_the_ratio(scores: list[Fraction]) -> None:
     assert mean(scores) == Fraction(sum(scores), len(scores))
     assert to_units(mean(scores)) == oracle(int(sum(scores)), len(scores))
+
+
+# --- max_drop (02 sections 9.2 to 9.4) ---
+
+
+def metric_with(score_e4: int, gate: GateUnits | None, fingerprint: str = "a") -> MetricScore:
+    return MetricScore("qa", "g", score_e4, 20, fingerprint, gate, ())
+
+
+@pytest.mark.parametrize(
+    ("score", "base", "max_drop", "fails"),
+    [
+        (8500, 9000, 300, True),
+        (8500, 9000, 500, False),
+        (8000, 9000, 300, True),
+        (8000, 9000, 500, True),
+        (7143, 8571, 1429, False),
+        (8499, 9000, 500, True),
+        (9000, 9000, 0, False),
+        (8999, 9000, 0, True),
+        (10000, 0, 0, False),
+    ],
+)
+def test_max_drop_gate(score: int, base: int, max_drop: int, fails: bool) -> None:
+    assert max_drop_gate_fails(score, base, GateUnits(max_drop_e4=max_drop)) is fails
+
+
+def test_max_drop_gate_with_no_key_never_fails() -> None:
+    assert not max_drop_gate_fails(0, 10000, None)
+    assert not max_drop_gate_fails(0, 10000, GateUnits(min_e4=1))
+
+
+@given(
+    st.integers(0, 10000),
+    st.integers(0, 10000),
+    st.integers(0, 10000),
+)
+@settings(derandomize=True, database=None)
+def test_max_drop_gate_agrees_with_fractions(score: int, base: int, max_drop: int) -> None:
+    expected = Fraction(base, 10000) - Fraction(score, 10000) > Fraction(max_drop, 10000)
+    assert max_drop_gate_fails(score, base, GateUnits(max_drop_e4=max_drop)) is expected
+
+
+BOTH = GateUnits(min_e4=5000, max_drop_e4=500)
+DROP = GateUnits(max_drop_e4=500)
+MIN = GateUnits(min_e4=5000)
+
+
+@pytest.mark.parametrize(
+    ("score", "gate", "base", "base_fingerprint", "result", "not_compared"),
+    [
+        (9000, BOTH, 9000, "a", "PASS", None),
+        (8000, BOTH, 9000, "a", "FAIL", None),
+        (4900, BOTH, 5000, "a", "FAIL", None),
+        (8000, BOTH, 9000, "b", "PASS", NotCompared.GRADER_CHANGED),
+        (4000, BOTH, 9000, "b", "FAIL", NotCompared.GRADER_CHANGED),
+        (8000, BOTH, None, None, "PASS", NotCompared.NO_BASE_SCORE),
+        (8000, DROP, None, None, "NOT CHECKED", NotCompared.NO_BASE_SCORE),
+        (8000, DROP, 9000, "b", "NOT CHECKED", NotCompared.GRADER_CHANGED),
+        (8000, MIN, None, None, "PASS", NotCompared.NO_BASE_SCORE),
+        (0, None, 9000, "a", "no gate", None),
+    ],
+)
+def test_result_of_a_metric(
+    score: int,
+    gate: GateUnits | None,
+    base: int | None,
+    base_fingerprint: str | None,
+    result: str,
+    not_compared: NotCompared | None,
+) -> None:
+    item = apply_gate(metric_with(score, gate), base_e4=base, base_fingerprint=base_fingerprint)
+    assert (item.result, item.not_compared) == (result, not_compared)
+    assert (item.delta_e4 is None) == (not_compared is not None)

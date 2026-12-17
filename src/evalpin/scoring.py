@@ -6,6 +6,7 @@ All sums are ``Fraction``. The only rounding is the one in ``to_units``, half up
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
+from enum import StrEnum
 from fractions import Fraction
 from typing import Final
 
@@ -113,3 +114,78 @@ def score_metric(
 def min_gate_fails(score_e4: int, gate: GateUnits | None) -> bool:
     """Return True if the gate has a ``min`` and the score is below it."""
     return gate is not None and gate.min_e4 is not None and score_e4 < gate.min_e4
+
+
+def max_drop_gate_fails(score_e4: int, base_e4: int, gate: GateUnits | None) -> bool:
+    """Return True if the score dropped more than ``max_drop``. An equal drop passes."""
+    return (
+        gate is not None and gate.max_drop_e4 is not None and base_e4 - score_e4 > gate.max_drop_e4
+    )
+
+
+class NotCompared(StrEnum):
+    """Why a metric is not compared with the base branch. The value is the printed text."""
+
+    NO_BASE_REF = "no base ref"
+    NO_BASE_SCORE = "no base score"
+    GRADER_CHANGED = "grader changed"
+
+
+@dataclass(frozen=True, slots=True)
+class GatedMetric:
+    """One metric, its base score, and the result of each gate rule (02 section 9.3).
+
+    ``delta_e4`` is set if, and only if, the score is compared with the base score.
+    """
+
+    metric: MetricScore
+    base_e4: int | None
+    not_compared: NotCompared | None
+
+    @property
+    def delta_e4(self) -> int | None:
+        """Return the score minus the base score, or ``None`` if they are not compared."""
+        if self.base_e4 is None or self.not_compared is not None:
+            return None
+        return self.metric.score_e4 - self.base_e4
+
+    @property
+    def below_min(self) -> bool:
+        """Return True if the ``min`` rule fails. It does not need a base score."""
+        return min_gate_fails(self.metric.score_e4, self.metric.gate)
+
+    @property
+    def over_max_drop(self) -> bool:
+        """Return True if the ``max_drop`` rule fails."""
+        if self.base_e4 is None or self.not_compared is not None:
+            return False
+        return max_drop_gate_fails(self.metric.score_e4, self.base_e4, self.metric.gate)
+
+    @property
+    def max_drop_skipped(self) -> bool:
+        """Return True if the config has ``max_drop`` and nothing checks it."""
+        gate = self.metric.gate
+        return gate is not None and gate.max_drop_e4 is not None and self.delta_e4 is None
+
+    @property
+    def result(self) -> str:
+        """Return ``PASS`` only if at least one rule was checked and no rule failed."""
+        gate = self.metric.gate
+        if gate is None:
+            return "no gate"
+        if self.below_min or self.over_max_drop:
+            return "FAIL"
+        if gate.min_e4 is None and self.max_drop_skipped:
+            return "NOT CHECKED"
+        return "PASS"
+
+
+def apply_gate(
+    metric: MetricScore, *, base_e4: int | None, base_fingerprint: str | None
+) -> GatedMetric:
+    """Compare a metric with its entry in the base score file. ``None`` means no entry."""
+    if base_e4 is None or base_fingerprint is None:
+        return GatedMetric(metric, None, NotCompared.NO_BASE_SCORE)
+    if base_fingerprint != metric.grader_fingerprint:
+        return GatedMetric(metric, base_e4, NotCompared.GRADER_CHANGED)
+    return GatedMetric(metric, base_e4, None)

@@ -534,16 +534,15 @@ def test_suites_print_in_config_order(tmp_path: Path) -> None:
     ]
 
 
-# --- flags with no effect yet ---
+# --- flag with no effect yet ---
 
 
-def test_flags_with_no_effect_print_a_notice(tmp_path: Path) -> None:
+def test_flag_with_no_effect_prints_a_notice(tmp_path: Path) -> None:
     config = make_project(tmp_path)
     report = tmp_path / "report.md"
-    _, lines = check(config, base_ref="origin/main", report_md=report)
-    assert "notice: this version does not use --base-ref; only `min` is checked" in lines
+    _, lines = check(config, report_md=report)
     assert "notice: this version does not write the --report-md file" in lines
-    assert NO_BASE_REF not in lines
+    assert NO_BASE_REF in lines
     assert not report.exists()
 
 

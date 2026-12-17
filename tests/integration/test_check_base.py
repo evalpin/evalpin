@@ -1,0 +1,523 @@
+"""Tests of ``check`` against a base branch, with real git repositories (#19).
+
+The expected lines, rows, and exit codes come from 02 sections 5.3, 5.4, 9.3, and 9.4, written
+by hand. No test opens a socket.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+
+from evalpin import scorefile
+from evalpin.config import load_project
+from evalpin.errors import EvalpinError, Findings, error_lines, exit_code
+from evalpin.messages import ProviderResponse, Usage
+from evalpin.paths import score_file_path
+from evalpin.recordings import make_recording, write_recording
+from evalpin.run_check import evaluate, prepare, run_check
+
+SUB = "examples/quickstart"
+NO_BASE_REF = "notice: no base ref; only `min` is checked"
+RECORD_HINT = "Run `evalpin record`, then commit the files in .evalpin/."
+
+
+@pytest.fixture(autouse=True)
+def _isolated_git(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Neither the tests nor the code under test read the git configuration of the user."""
+    home = tmp_path / "home"
+    home.mkdir()
+    for name in list(os.environ):
+        if name.startswith("GIT_"):
+            monkeypatch.delenv(name)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".xdg"))
+
+
+def git(cwd: Path, *argv: str) -> None:
+    identity = ("-c", "user.name=Test", "-c", "user.email=test@example.invalid")
+    subprocess.run(  # noqa: S603
+        ["git", *identity, "-c", "init.defaultBranch=main", *argv],  # noqa: S607
+        cwd=cwd,
+        check=True,
+        capture_output=True,
+    )
+
+
+def suite(gate: str = "{max_drop: 0.05}", grader: str = "exact-answer", options: str = "{}") -> str:
+    """Return the text of the ``graders`` list of one suite."""
+    gate_text = f", gate: {gate}" if gate else ""
+    return f"[{{id: {grader}, type: exact, options: {options}{gate_text}}}]"
+
+
+def write_project(
+    root: Path, suites: dict[str, str], correct: int = 18, total: int = 20, prompt: str = "Say"
+) -> Path:
+    """Write a project and record it. ``correct`` of ``total`` cases pass in every suite.
+
+    ``expected`` is not in the request. So a change of ``correct`` changes only the scores.
+    """
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "prompt.yaml").write_text(
+        f'messages:\n  - role: user\n    content: "{prompt} {{{{ q }}}}"\n', encoding="utf-8"
+    )
+    cases = [
+        {"id": f"c-{n:02d}", "vars": {"q": str(n)}, "expected": "ok" if n < correct else "other"}
+        for n in range(total)
+    ]
+    (root / "cases.jsonl").write_text(
+        "".join(json.dumps(case) + "\n" for case in cases), encoding="utf-8"
+    )
+    config = root / "evalpin.yaml"
+    config.write_text(
+        "version: 1\nproviders:\n  demo: {type: fake, default_reply: ok}\nsuites:\n"
+        + "".join(
+            f"  - name: {name}\n    provider: demo\n    model: fake-1\n    prompt: prompt.yaml\n"
+            f"    cases: cases.jsonl\n    graders: {graders}\n"
+            for name, graders in suites.items()
+        ),
+        encoding="utf-8",
+    )
+    project = load_project(config)
+    response = ProviderResponse(
+        text="ok", finish_reason="stop", model="fake-1", usage=Usage(1, 1), raw={}
+    )
+    for prepared in prepare(project):
+        write_recording(prepared.path, make_recording(prepared.material, response, Decimal(0)))
+    metrics = scorefile.from_metrics(evaluate(project).metrics)
+    path = score_file_path(root)
+    scorefile.write_if_changed(path, scorefile.updated(None, metrics, config_suites=suites))
+    return config
+
+
+def commit_base(repo: Path) -> None:
+    """Commit everything as the base branch, and create ``origin/main`` with no network."""
+    git(repo, "init", "-q")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "base")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+
+
+def check(
+    config: Path,
+    *suites: str,
+    base_ref: str | None = "origin/main",
+    environ: dict[str, str] | None = None,
+) -> tuple[Findings, list[str]]:
+    lines: list[str] = []
+    findings = run_check(
+        config=config,
+        suites=suites,
+        base_ref=base_ref,
+        report_md=None,
+        emit=lines.append,
+        environ=environ,
+    )
+    return findings, lines
+
+
+def usage_error(config: Path, base_ref: str | None = "origin/main") -> str:
+    """Run ``check``. It must raise an error with exit code 2 and print no line."""
+    printed: list[str] = []
+    with pytest.raises(EvalpinError) as info:
+        run_check(config=config, suites=(), base_ref=base_ref, report_md=None, emit=printed.append)
+    assert info.value.exit_code == 2
+    assert printed == []
+    return "\n".join(error_lines(info.value))
+
+
+# --- max_drop ---
+
+
+def test_drop_above_max_drop_fails(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    graders = {"qa": suite("{min: 0.7, max_drop: 0.05}")}
+    write_project(repo, graders, correct=18)
+    commit_base(repo)
+    config = write_project(repo, graders, correct=16)
+    findings, lines = check(config)
+    assert findings == Findings(gate_failed=True)
+    assert exit_code(findings) == 1
+    assert lines == [
+        "suite qa (20 cases)",
+        "  exact-answer   0.8000  base 0.9000  delta -0.1000  min 0.7000  max_drop 0.0500  FAIL",
+        "    drop 0.1000 > max_drop 0.0500 FAIL",
+        "result: exit 1 GATE_FAILED (1 over max_drop)",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("max_drop", "total", "base", "new", "code"),
+    [
+        pytest.param("0.03", 20, 18, 17, 1, id="1-flip-0.03"),
+        pytest.param("0.05", 20, 18, 17, 0, id="1-flip-0.05-equal"),
+        pytest.param("0.03", 20, 18, 16, 1, id="2-flips-0.03"),
+        pytest.param("0.05", 20, 18, 16, 1, id="2-flips-0.05"),
+        pytest.param("0.1429", 7, 6, 5, 0, id="7-cases"),
+        pytest.param("0.1427", 7, 6, 5, 1, id="7-cases-one-unit-less"),
+        pytest.param("0", 20, 18, 18, 0, id="no-change-max-drop-0"),
+        pytest.param("0", 20, 18, 20, 0, id="increase"),
+    ],
+)
+def test_worked_examples(
+    tmp_path: Path, max_drop: str, total: int, base: int, new: int, code: int
+) -> None:
+    repo = tmp_path / "repo"
+    graders = {"qa": suite(f"{{max_drop: {max_drop}}}")}
+    write_project(repo, graders, correct=base, total=total)
+    commit_base(repo)
+    findings, lines = check(write_project(repo, graders, correct=new, total=total))
+    assert exit_code(findings) == code
+    assert lines[1].endswith("FAIL" if code else "PASS")
+
+
+def test_equal_drop_and_increase_show_the_delta(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    write_project(repo, {"qa": suite()}, correct=18)
+    commit_base(repo)
+    rows = []
+    for correct in (17, 18, 19):
+        _, lines = check(write_project(repo, {"qa": suite()}, correct=correct))
+        rows.append(lines[1])
+        assert lines[2:] == ["result: exit 0 OK"]
+    assert rows == [
+        "  exact-answer   0.8500  base 0.9000  delta -0.0500  min -       max_drop 0.0500  PASS",
+        "  exact-answer   0.9000  base 0.9000  delta 0.0000   min -       max_drop 0.0500  PASS",
+        "  exact-answer   0.9500  base 0.9000  delta +0.0500  min -       max_drop 0.0500  PASS",
+    ]
+
+
+def test_both_rules_can_fail_for_one_metric(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    graders = {"qa": suite("{min: 0.85, max_drop: 0.05}")}
+    write_project(repo, graders, correct=18)
+    commit_base(repo)
+    findings, lines = check(write_project(repo, graders, correct=16))
+    assert exit_code(findings) == 1
+    assert lines[2:] == [
+        "    0.8000 < min 0.8500 FAIL",
+        "    drop 0.1000 > max_drop 0.0500 FAIL",
+        "result: exit 1 GATE_FAILED (1 below min, 1 over max_drop)",
+    ]
+
+
+def test_metric_with_no_gate_shows_the_delta(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    write_project(repo, {"qa": suite("")}, correct=18)
+    commit_base(repo)
+    findings, lines = check(write_project(repo, {"qa": suite("")}, correct=2))
+    assert exit_code(findings) == 0
+    assert lines[1] == (
+        "  exact-answer   0.1000  base 0.9000  delta -0.8000  min -       max_drop -       no gate"
+    )
+
+
+def test_the_base_gate_is_not_used(tmp_path: Path) -> None:
+    """The config of the pull request has the gate. Its change shows in the score file diff."""
+    repo = tmp_path / "repo"
+    write_project(repo, {"qa": suite("{max_drop: 0.5}")}, correct=18)
+    commit_base(repo)
+    findings, _ = check(write_project(repo, {"qa": suite("{max_drop: 0.01}")}, correct=17))
+    assert exit_code(findings) == 1
+
+
+# --- no comparison: always visible, and min still applies ---
+
+
+@pytest.mark.parametrize(
+    ("minimum", "code", "result"),
+    [("0.1", 0, "PASS"), ("0.9", 1, "FAIL")],
+)
+def test_changed_grader_skips_max_drop_and_min_applies(
+    tmp_path: Path, minimum: str, code: int, result: str
+) -> None:
+    repo = tmp_path / "repo"
+    gate = f"{{min: {minimum}, max_drop: 0.05}}"
+    write_project(repo, {"qa": suite(gate)}, correct=18)
+    commit_base(repo)
+    config = write_project(repo, {"qa": suite(gate, options="{casefold: true}")}, correct=10)
+    findings, lines = check(config)
+    assert exit_code(findings) == code
+    assert lines[1] == (
+        f"  exact-answer   0.5000  base 0.9000  delta -        min {minimum}000  max_drop 0.0500"
+        f"  {result} (grader changed)"
+    )
+    assert (
+        "warning: qa/exact-answer: grader changed; the scores are not comparable; "
+        "`max_drop` is not checked"
+    ) in lines
+
+
+def test_changed_grader_with_no_max_drop_has_a_warning(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    write_project(repo, {"qa": suite("{min: 0.1}")})
+    commit_base(repo)
+    _, lines = check(write_project(repo, {"qa": suite("{min: 0.1}", options="{strip: false}")}))
+    assert "warning: qa/exact-answer: grader changed; the scores are not comparable" in lines
+
+
+def test_new_suite_and_new_metric_have_no_base_score(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    write_project(repo, {"qa": suite("{min: 0.5, max_drop: 0.05}")})
+    commit_base(repo)
+    both = suite("{min: 0.5, max_drop: 0.05}")[:-1] + ", " + suite("{min: 0.6}", "tone")[1:]
+    config = write_project(repo, {"qa": both, "new": suite("{max_drop: 0.05}")}, correct=2)
+    findings, lines = check(config)
+    assert exit_code(findings) == 1
+    assert lines == [
+        "suite qa (20 cases)",
+        "  exact-answer   0.1000  base 0.9000  delta -0.8000  min 0.5000  max_drop 0.0500  FAIL",
+        "    0.1000 < min 0.5000 FAIL",
+        "    drop 0.8000 > max_drop 0.0500 FAIL",
+        "  tone           0.1000  base -       delta -        min 0.6000  max_drop -       FAIL"
+        " (no base score)",
+        "    0.1000 < min 0.6000 FAIL",
+        "suite new (20 cases)",
+        "  exact-answer   0.1000  base -       delta -        min -       max_drop 0.0500"
+        "  NOT CHECKED (no base score)",
+        "warning: new/exact-answer: no base score; `max_drop` is not checked",
+        "result: exit 1 GATE_FAILED (2 below min, 1 over max_drop)",
+    ]
+
+
+@pytest.mark.parametrize(("minimum", "code"), [("0.5", 0), ("0.95", 1)])
+def test_base_ref_with_no_score_file_has_a_warning(tmp_path: Path, minimum: str, code: int) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "README").write_text("x", encoding="utf-8")
+    commit_base(repo)
+    config = write_project(repo, {"qa": suite(f"{{min: {minimum}, max_drop: 0.05}}")})
+    findings, lines = check(config)
+    assert exit_code(findings) == code
+    assert "(no base score)" in lines[1]
+    assert [line for line in lines if line.startswith("warning: ")] == [
+        "warning: no base score file at .evalpin/scores.json on origin/main; only `min` is checked"
+    ]
+
+
+def test_no_base_ref_has_a_notice_and_runs_no_git(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = write_project(tmp_path / "repo", {"qa": suite()})
+    monkeypatch.setenv("PATH", "")
+    findings, lines = check(config, base_ref=None)
+    assert exit_code(findings) == 0
+    assert lines == [
+        "suite qa (20 cases)",
+        "  exact-answer 0.9000 (max_drop 0.0500 is not checked)",
+        NO_BASE_REF,
+        "result: exit 0 OK",
+    ]
+
+
+def test_removed_suite_and_metric_have_a_notice(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    two = suite("", "a")[:-1] + ", " + suite("", "b")[1:]
+    write_project(repo, {"qa": two, "tone": suite("")})
+    commit_base(repo)
+    config = write_project(repo, {"qa": suite("", "b")})
+    findings, lines = check(config)
+    assert exit_code(findings) == 0
+    assert lines[2:] == [
+        "notice: removed: qa/a",
+        "notice: removed: tone",
+        "result: exit 0 OK",
+    ]
+
+
+def test_suite_flag_compares_only_the_selected_suite(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    suites = {"qa": suite(), "tone": suite(), "old": suite()}
+    write_project(repo, suites, correct=18)
+    commit_base(repo)
+    del suites["old"]
+    suites["tone"] = suite("{max_drop: 1}")
+    config = write_project(repo, suites, correct=10)
+    findings, lines = check(config, "tone")
+    assert exit_code(findings) == 0
+    assert not any("qa" in line or "old" in line for line in lines)
+    assert exit_code(check(config)[0]) == 1
+
+
+def test_stale_suite_and_failed_gate_give_exit_3_and_report_both(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    suites = {"qa": suite(), "tone": suite()}
+    write_project(repo, suites, correct=18)
+    commit_base(repo)
+    config = write_project(repo, suites, correct=10)
+    (repo / ".evalpin" / "recordings" / "tone" / "c-00.json").unlink()
+    findings, lines = check(config)
+    assert exit_code(findings) == 3
+    assert "    drop 0.4000 > max_drop 0.0500 FAIL" in lines
+    assert "MISSING tone/c-00" in lines
+    assert "changed recordings (1): .evalpin/recordings/tone/c-00.json" in lines
+    assert lines[-1] == "result: exit 3 STALE (0 stale, 1 missing, 1 over max_drop)"
+
+
+# --- which ref and which file ---
+
+
+def test_config_in_a_subfolder_uses_the_file_of_that_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "repo"
+    write_project(repo, {"qa": suite()}, correct=1)  # a wrong base file at the top level
+    write_project(repo / SUB, {"qa": suite()}, correct=18)
+    commit_base(repo)
+    config = write_project(repo / SUB, {"qa": suite()}, correct=16, prompt="Tell")
+    runs = [check(config)]
+    monkeypatch.chdir(repo)
+    runs.append(check(Path(SUB) / "evalpin.yaml"))
+    monkeypatch.chdir(repo / SUB)
+    runs.append(check(Path("evalpin.yaml")))
+    for findings, lines in runs:
+        assert exit_code(findings) == 1
+        assert "base 0.9000  delta -0.1000" in lines[1]
+        assert f"{SUB}/.evalpin/recordings/qa/c-00.json, " in lines[3]
+        assert lines[3].startswith("changed recordings (20): ")
+
+
+def test_missing_file_in_a_subfolder_names_the_full_path(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    write_project(repo, {"qa": suite()})
+    commit_base(repo)
+    _, lines = check(write_project(repo / SUB, {"qa": suite()}))
+    assert (
+        f"warning: no base score file at {SUB}/.evalpin/scores.json on origin/main; "
+        "only `min` is checked"
+    ) in lines
+
+
+def test_github_base_ref_gives_the_base_and_the_flag_wins(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "repo"
+    write_project(repo, {"qa": suite()}, correct=18)
+    commit_base(repo)
+    config = write_project(repo, {"qa": suite()}, correct=16)
+    git(repo, "commit", "-q", "-a", "-m", "change")
+    assert exit_code(check(config, base_ref=None, environ={"GITHUB_BASE_REF": "main"})[0]) == 1
+    assert exit_code(check(config, base_ref=None, environ={"GITHUB_BASE_REF": ""})[0]) == 0
+    assert exit_code(check(config, base_ref="HEAD", environ={"GITHUB_BASE_REF": "main"})[0]) == 0
+    monkeypatch.setenv("GITHUB_BASE_REF", "main")  # the default is the process environment
+    assert exit_code(check(config, base_ref=None)[0]) == 1
+
+
+def test_changed_recording_name_cannot_print_a_second_line(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    write_project(repo, {"qa": suite()})
+    folder = repo / ".evalpin" / "recordings" / "qa"
+    (folder / "x\nresult: exit 0 OK\x1b[2K.json").write_text("{}", encoding="utf-8")
+    commit_base(repo)
+    (folder / "x\nresult: exit 0 OK\x1b[2K.json").unlink()
+    _, lines = check(repo / "evalpin.yaml")
+    assert lines[2] == (
+        "changed recordings (1): .evalpin/recordings/qa/x\\nresult: exit 0 OK\\u001b[2K.json"
+    )
+
+
+# --- exit 2: a base that cannot be read is never a pass ---
+
+
+def test_ref_that_does_not_resolve_is_exit_2_with_the_fix(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    config = write_project(repo, {"qa": suite()})
+    git(repo, "init", "-q")
+    assert usage_error(config) == (
+        "error: base ref `origin/main` not found. Use `actions/checkout` with `fetch-depth: 0`,"
+        " or run: git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main"
+    )
+
+
+def test_ref_that_does_not_resolve_wins_over_a_missing_recording(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    config = write_project(repo, {"qa": suite()})
+    commit_base(repo)
+    (repo / ".evalpin" / "recordings" / "qa" / "c-00.json").unlink()
+    assert "base ref `v9` not found" in usage_error(config, "v9")
+
+
+def test_empty_flag_is_exit_2(tmp_path: Path) -> None:
+    """``--base-ref "$BASE"`` with no value must not turn the comparison off."""
+    config = write_project(tmp_path / "repo", {"qa": suite()})
+    assert "is not valid" in usage_error(config, "")
+
+
+def test_no_git_repository_is_exit_2(tmp_path: Path) -> None:
+    config = write_project(tmp_path / "repo", {"qa": suite()})
+    assert "not a git repository" in usage_error(config)
+
+
+def test_no_git_program_is_exit_2(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    config = write_project(tmp_path / "repo", {"qa": suite()})
+    monkeypatch.setenv("PATH", "")
+    assert "git is not installed" in usage_error(config)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        pytest.param(
+            '{"format_version": 2, "new": 0.5}',
+            "error: .evalpin/scores.json on origin/main: the score file has format_version 2, and "
+            "this evalpin reads format_version 1. Use the evalpin version that the base branch "
+            "uses.",
+            id="version",
+        ),
+        pytest.param("<<<<<<< HEAD", "the score file cannot be read", id="conflict-mark"),
+        pytest.param("", "the score file cannot be read", id="empty"),
+        pytest.param('{"format_version": 1}', "the score file cannot be read", id="no-suites"),
+    ],
+)
+def test_base_file_that_cannot_be_read_is_exit_2(tmp_path: Path, text: str, expected: str) -> None:
+    repo = tmp_path / "repo"
+    write_project(repo, {"qa": suite()})
+    score_file_path(repo).write_text(text, encoding="utf-8")
+    commit_base(repo)
+    score_file_path(repo).unlink()
+    error = usage_error(write_project(repo, {"qa": suite()}))
+    assert expected in error
+    assert ".evalpin/scores.json on origin/main" in error
+    assert "base branch" in error
+
+
+# --- the real command ---
+
+
+def evalpin_check(cwd: Path, **env: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(  # noqa: S603
+        [sys.executable, "-m", "evalpin", "check", "--config", f"{SUB}/evalpin.yaml"],
+        cwd=cwd,
+        env={**os.environ, **env},
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+
+
+def test_command_on_a_pull_request_checkout(tmp_path: Path) -> None:
+    """The full loop of CI: a full clone gives exit 1, and a shallow clone gives exit 2."""
+    origin = tmp_path / "origin"
+    write_project(origin / SUB, {"qa": suite()}, correct=18)
+    commit_base(origin)
+    git(origin, "checkout", "-q", "-b", "feature")
+    write_project(origin / SUB, {"qa": suite()}, correct=16)
+    git(origin, "commit", "-q", "-a", "-m", "change")
+    for name, depth in (("full", ()), ("shallow", ("--depth=1",))):
+        git(tmp_path, "clone", "-q", *depth, "--branch", "feature", origin.as_uri(), name)
+
+    full = evalpin_check(tmp_path / "full", GITHUB_BASE_REF="main")
+    assert (full.returncode, full.stderr) == (1, "")
+    assert "    drop 0.1000 > max_drop 0.0500 FAIL\n" in full.stdout
+
+    shallow = evalpin_check(tmp_path / "shallow", GITHUB_BASE_REF="main")
+    assert (shallow.returncode, shallow.stdout) == (2, "")
+    assert "base ref `origin/main` not found" in shallow.stderr
+    assert "git fetch --no-tags --depth=1 origin" in shallow.stderr
