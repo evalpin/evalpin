@@ -29,9 +29,10 @@ from evalpin.errors import (
 from evalpin.graders import build_grader
 from evalpin.keys import build_key_material, request_key
 from evalpin.messages import JsonValue, Message
-from evalpin.recordings import Fresh, Missing, Stale, Status, classify
+from evalpin.recordings import REQUEST_CHANGED, Fresh, Missing, Stale, Status, classify
 from evalpin.render import make_environment, render_suite
 from evalpin.scoring import MetricScore, format_units, min_gate_fails, score_metric
+from evalpin.stale import change_lines, crop, find_changes
 
 RECORD_HINT = "Run `evalpin record`, then commit the files in .evalpin/."
 
@@ -172,6 +173,15 @@ def suite_lines(files: SuiteFiles, evaluation: Evaluation) -> list[str]:
     return lines
 
 
+def _stale_lines(prepared: PreparedCase, status: Stale) -> list[str]:
+    """Return the reason, and for a changed request each changed field with its diff."""
+    lines = [f"STALE {prepared.label}: {crop(status.reason)}"]
+    if status.reason == REQUEST_CHANGED and status.recording is not None:
+        changes = find_changes(status.recording.key_material, prepared.material)
+        lines.extend(change_lines(changes))
+    return lines
+
+
 def _compared_suites(
     project: Project,
     evaluation: Evaluation,
@@ -231,7 +241,8 @@ def run_check(
     lines: list[str] = []
     for files in project.suites:
         lines.extend(suite_lines(files, evaluation))
-    lines.extend(f"STALE {prepared.label}: {status.reason}" for prepared, status in stale)
+    for prepared, status in stale:
+        lines.extend(_stale_lines(prepared, status))
     lines.extend(f"MISSING {prepared.label}" for prepared in missing)
     if differences:
         lines.append(scorefile.MISMATCH)
