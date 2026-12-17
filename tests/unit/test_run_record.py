@@ -241,7 +241,7 @@ def test_repeated_suite_name_counts_once(tmp_path: Path) -> None:
 
 
 # 7
-def test_openai_compatible_provider_in_a_planned_call_is_refused(
+def test_openai_compatible_provider_with_no_spend_cap_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     config = make_project(tmp_path, suites=(("a", 2), ("remote", 2)), extra_provider=True)
@@ -253,12 +253,45 @@ def test_openai_compatible_provider_in_a_planned_call_is_refused(
     with pytest.raises(LiveRulesError) as exc_info:
         go(config, [])
     assert exc_info.value.exit_code == 2
-    assert exc_info.value.what == (
-        'suite "remote": record supports only the fake provider in this version'
-    )
+    assert exc_info.value.what == "a live run needs a spend cap"
+    assert exc_info.value.fix == "Use --max-cost or set live.max_cost_usd."
     assert files_in(tmp_path) == []
     monkeypatch.undo()
     assert go(config, [], suites=("a",)).calls == 2
+
+
+@pytest.mark.parametrize("bad", [Decimal(0), Decimal(-1), Decimal("NaN"), Decimal("Infinity")])
+def test_a_bad_max_cost_is_a_usage_error_before_the_project_is_loaded(
+    tmp_path: Path, bad: Decimal
+) -> None:
+    with pytest.raises(CliUsageError) as exc_info:
+        run_record(
+            config=tmp_path / "missing.yaml",
+            suites=(),
+            max_cost=bad,
+            max_calls=None,
+            environ={},
+            emit=lambda _line: None,
+        )
+    assert exc_info.value.exit_code == 2
+    assert exc_info.value.what == "--max-cost must be more than 0"
+
+
+def test_a_cap_adds_the_estimate_line_and_the_cap_to_the_summary(tmp_path: Path) -> None:
+    config = make_project(tmp_path, suites=(("s1", 2),))
+    lines: list[str] = []
+    run_record(
+        config=config,
+        suites=(),
+        max_cost=Decimal("0.05"),
+        max_calls=None,
+        environ={},
+        emit=lines.append,
+    )
+    assert lines[0] == "estimate: $0.00 worst case, cap: $0.05, within cap"
+    assert lines[-2] == (
+        "calls: 2, cost: $0.00, tokens: 2 in, 2 out, recordings written: 2, cap: $0.05"
+    )
 
 
 # 8 and 9
@@ -404,6 +437,8 @@ def test_key_material_error_becomes_an_evalpin_error(
         (Decimal("1E-7"), "$0.0000001"),
         (Decimal("12"), "$12.00"),
         (Decimal("1E+3"), "$1000.00"),
+        (Decimal("1E+30"), f"$1{'0' * 30}.00"),
+        (Decimal("9" * 29 + ".125"), f"${'9' * 29}.125"),
     ],
 )
 def test_usd_format(value: Decimal, text: str) -> None:
@@ -448,9 +483,16 @@ def test_any_other_exception_still_emits_one_summary_and_closes(
 def test_a_write_error_is_a_usage_error_with_one_summary(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The target becomes a folder after the write probe, so the second write fails."""
     config = make_project(tmp_path, suites=(("s1", 3),))
-    (tmp_path / ".evalpin/recordings/s1/c2.json").mkdir(parents=True)
-    stub = StubProvider()
+
+    class Blocker(StubProvider):
+        def complete(self, request: ProviderRequest) -> ProviderResponse:
+            if self.calls == 1:
+                recording_path(tmp_path, "s1", "c2").mkdir()
+            return super().complete(request)
+
+    stub = Blocker()
     monkeypatch.setattr(evalpin.providers, "build_provider", lambda _c, **_kw: stub)
     lines: list[str] = []
     with pytest.raises(UsageError) as exc_info:

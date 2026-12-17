@@ -4,14 +4,19 @@ Only this module imports ``evalpin.providers``, and only inside a function body
 (03 section 5.4).
 """
 
-from collections.abc import Callable, Mapping, Sequence
+import errno
+import os
+import tempfile
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from evalpin import scorefile
 from evalpin.config import (
-    FakeProviderConfig,
+    ModelPrice,
+    OpenAICompatibleProviderConfig,
     Project,
     ProviderConfig,
     SuiteFiles,
@@ -24,23 +29,34 @@ from evalpin.errors import (
     LiveRulesError,
     ProviderFailure,
     UsageError,
+    ensure_no_secret,
+    register_secret,
 )
 from evalpin.graders import build_grader
 from evalpin.keys import build_key_material, request_key
-from evalpin.ledger import Ledger
-from evalpin.messages import JsonValue, ProviderRequest
+from evalpin.ledger import (
+    Ledger,
+    StopReason,
+    output_token_bound,
+    usage_cost,
+    worst_case_cost,
+)
+from evalpin.messages import JsonValue, ProviderRequest, ProviderResponse, Usage
 from evalpin.paths import recording_path, score_file_path
 from evalpin.recordings import (
     Fresh,
     RecordingDataError,
     classify,
     make_recording,
+    recording_bytes,
     write_recording,
 )
 from evalpin.render import make_environment, render_suite
 from evalpin.scoring import MetricScore, format_units, score_metric
 
-_CENT = Decimal("0.01")
+# The provider refused the request, so it bills nothing (02 section 11.1 rule 4).
+_FREE_STATUSES = frozenset({400, 401, 403, 404, 429})
+_ZERO_PRICE = ModelPrice.model_construct(input_per_mtok=Decimal(0), output_per_mtok=Decimal(0))
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,17 +89,152 @@ class _Plan:
 
 
 def _usd(value: Decimal) -> str:
-    """Format money: two decimals when that is exact, else the plain normalized decimal."""
-    if value == value.quantize(_CENT):
-        return f"${value.quantize(_CENT):f}"
-    return f"${value.normalize():f}"
+    """Format money: at least two decimals, and more only when they are not zero.
+
+    The text is exact for every size. ``quantize`` raises for a value of 27 or more digits.
+    """
+    whole, _, part = f"{value:f}".partition(".")
+    return f"${whole}.{part.rstrip('0').ljust(2, '0')}"
 
 
 def _summary(ledger: Ledger, tokens_in: int, tokens_out: int, written: int) -> str:
-    return (
+    text = (
         f"calls: {ledger.attempts}, cost: {_usd(ledger.spent_usd)}, "
         f"tokens: {tokens_in} in, {tokens_out} out, recordings written: {written}"
     )
+    if ledger.max_cost_usd is not None:
+        text += f", cap: {_usd(ledger.max_cost_usd)}"
+    return text
+
+
+def _failed_attempt_cost(exc: Exception, worst: Decimal, price: ModelPrice) -> Decimal:
+    """Cost of one failed attempt (03 section 5.3): what the provider can have charged."""
+    import evalpin.providers as providers  # lazy import: see 03 section 5.4
+
+    if isinstance(exc, providers.MalformedResponse):
+        return usage_cost(exc.usage, price) if exc.usage is not None else worst
+    if isinstance(exc, providers.ProviderError) and exc.status_code in _FREE_STATUSES:
+        return Decimal(0)
+    return worst
+
+
+def _key_problem(config: OpenAICompatibleProviderConfig, environ: Mapping[str, str]) -> str | None:
+    """Return why the API key cannot be used, naming the variable but never the value."""
+    from evalpin.providers.openai_compat import key_host_problem  # lazy import: 03 section 5.4
+
+    host_problem = key_host_problem(config.base_url, environ)
+    if host_problem is not None:
+        return host_problem
+    name = config.api_key_env
+    value = environ.get(name)
+    if not value:
+        return f"The environment variable {name} is not set or is empty."
+    if not all(0x21 <= ord(char) <= 0x7E for char in value):
+        return f"The environment variable {name} must hold printable ASCII characters only."
+    return None
+
+
+def _register_keys(configs: Iterable[ProviderConfig], environ: Mapping[str, str]) -> None:
+    """Register the key of each live provider, so that no output of the run shows it."""
+    for config in configs:
+        if isinstance(config, OpenAICompatibleProviderConfig):
+            register_secret(environ.get(config.api_key_env, ""))
+
+
+def _refuse_keys_in_requests(planned: Sequence[_PlannedCall]) -> None:
+    """Raise if a recording would hold an API key with every reply, so that no call is paid.
+
+    The check uses the bytes of the recording with an empty reply, and its path. They hold the
+    key material and the names of the fields. The check before each write covers the reply.
+    """
+    empty = ProviderResponse(text="", usage=Usage(0, 0), finish_reason=None, model=None, raw={})
+    for call in planned:
+        recording = make_recording(call.material, empty, Decimal(0))
+        text = recording_bytes(recording).decode("utf-8")
+        ensure_no_secret(f"{call.display}\n{text}", where=call.display)
+
+
+def _cannot_write(what: str, exc: OSError) -> UsageError:
+    return UsageError(
+        f"cannot write the {what}",
+        why=exc.strerror or type(exc).__name__,
+        fix="Check the permissions and the free space of the folder.",
+    )
+
+
+def _probe_write(path: Path, what: str) -> None:
+    """Raise if the file cannot be written. Create its folder, and leave no file."""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryFile(dir=path.parent):
+            pass
+        if path.is_dir():
+            raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR))
+    except OSError as exc:
+        raise _cannot_write(what, exc) from None
+
+
+def _live_rules(
+    planned: Sequence[_PlannedCall], cap: Decimal | None, environ: Mapping[str, str]
+) -> None:
+    """Check the live rules for every planned live call. The first problem raises."""
+    for call in planned:
+        config = call.provider_config
+        if not isinstance(config, OpenAICompatibleProviderConfig):
+            continue
+        where = f'suite "{call.suite}"'
+        if cap is None:
+            raise LiveRulesError(
+                "a live run needs a spend cap",
+                where=where,
+                fix="Use --max-cost or set live.max_cost_usd.",
+            )
+        if output_token_bound(call.request.params) is None:
+            raise LiveRulesError(
+                "a live call needs max_tokens or max_completion_tokens in params",
+                where=where,
+                why="evalpin cannot bound the cost of a call with no output limit",
+                fix="Set max_tokens or max_completion_tokens in params of the suite.",
+            )
+        if call.request.model not in config.prices:
+            raise LiveRulesError(
+                f'the provider "{call.provider_id}" has no price for the model '
+                f'"{call.request.model}"',
+                where=where,
+                fix=f'Add the model to prices of the provider "{call.provider_id}".',
+            )
+        problem = _key_problem(config, environ)
+        if problem is not None:
+            raise LiveRulesError(
+                f'the API key of the provider "{call.provider_id}" cannot be used',
+                where=where,
+                why=problem,
+                fix="Fix the provider settings or the environment.",
+            )
+
+
+def _price_of(call: _PlannedCall) -> ModelPrice:
+    config = call.provider_config
+    if isinstance(config, OpenAICompatibleProviderConfig):
+        return config.prices[call.request.model]
+    return _ZERO_PRICE
+
+
+def _worst_case(call: _PlannedCall) -> Decimal:
+    if isinstance(call.provider_config, OpenAICompatibleProviderConfig):
+        return worst_case_cost(call.request, _price_of(call))
+    return Decimal(0)
+
+
+def _announce_providers(planned: Sequence[_PlannedCall], emit: Callable[[str], None]) -> None:
+    seen: set[str] = set()
+    for call in planned:
+        config = call.provider_config
+        if not isinstance(config, OpenAICompatibleProviderConfig) or call.provider_id in seen:
+            continue
+        seen.add(call.provider_id)
+        host = (urlsplit(config.base_url).hostname or "").lower()
+        emit(f"provider {call.provider_id}: host {host}, key from {config.api_key_env}")
 
 
 def _select(project_names: Sequence[str], suites: Sequence[str]) -> list[str]:
@@ -99,11 +250,20 @@ def _select(project_names: Sequence[str], suites: Sequence[str]) -> list[str]:
     return [name for name in project_names if name in wanted]
 
 
-def _plan(config: Path, suites: Sequence[str]) -> _Plan:
+def _plan(config: Path, suites: Sequence[str], environ: Mapping[str, str]) -> _Plan:
     project = load_project(config)
     config_data = project.loaded.config
     names = [files.suite.name for files in project.suites]
     selected = set(_select(names, suites))
+    # Before any prompt is rendered, because an error can show the text of a prompt.
+    _register_keys(
+        (
+            config_data.providers[files.suite.provider]
+            for files in project.suites
+            if files.suite.name in selected
+        ),
+        environ,
+    )
     request_keys: dict[tuple[str, str], str] = {}
     planned: list[_PlannedCall] = []
     for files in project.suites:
@@ -195,10 +355,13 @@ def _score(plan: _Plan) -> list[MetricScore]:
     return metrics
 
 
+def _score_file_name(plan: _Plan) -> str:
+    root = plan.project.loaded.root
+    return f"score file {score_file_path(root).relative_to(root).as_posix()}"
+
+
 def _finish(plan: _Plan, old: scorefile.ScoreFile | None, emit: Callable[[str], None]) -> None:
     """Write the score file if a compared field changed, then emit one line for each score."""
-    root = plan.project.loaded.root
-    path = score_file_path(root)
     metrics = _score(plan)
     new = scorefile.updated(
         old,
@@ -206,13 +369,9 @@ def _finish(plan: _Plan, old: scorefile.ScoreFile | None, emit: Callable[[str], 
         config_suites=[files.suite.name for files in plan.project.suites],
     )
     try:
-        scorefile.write_if_changed(path, new)
+        scorefile.write_if_changed(score_file_path(plan.project.loaded.root), new)
     except OSError as exc:
-        raise UsageError(
-            f"cannot write the score file {path.relative_to(root).as_posix()}",
-            why=exc.strerror or type(exc).__name__,
-            fix="Check the permissions and the free space of the folder.",
-        ) from None
+        raise _cannot_write(_score_file_name(plan), exc) from None
     for metric in metrics:
         emit(f"{metric.suite}/{metric.grader_id} {format_units(metric.score_e4)}")
 
@@ -230,26 +389,41 @@ def run_record(
 
     A run that stops (exit 4 or 5) does not write the score file.
     """
-    # EG-036 applies the spend cap.
-    del max_cost
+    if max_cost is not None and not (max_cost.is_finite() and max_cost > 0):
+        raise CliUsageError("--max-cost must be more than 0", fix="Use a number above 0.")
     if max_calls is not None and max_calls < 1:
         raise CliUsageError("--max-calls must be at least 1", fix="Use a number of 1 or more.")
-    plan = _plan(config, suites)
+    plan = _plan(config, suites, environ)
     planned = plan.calls
-    for call in planned:
-        if not isinstance(call.provider_config, FakeProviderConfig):
-            raise LiveRulesError(
-                f'suite "{call.suite}": record supports only the fake provider in this version',
-                fix="Use a fake provider.",
-            )
+    live = plan.project.loaded.config.live
+    cap = max_cost if max_cost is not None else live.max_cost_usd
+    _live_rules(planned, cap, environ)
+    _refuse_keys_in_requests(planned)
     old_scores = _read_old_scores(plan)
-    config_max_calls = plan.project.loaded.config.live.max_calls
-    ledger = Ledger(max_calls=max_calls if max_calls is not None else config_max_calls)
+    ledger = Ledger(
+        max_calls=max_calls if max_calls is not None else live.max_calls, max_cost_usd=cap
+    )
     tokens_in = tokens_out = written = 0
     if not planned:
         emit(_summary(ledger, 0, 0, 0))
         _finish(plan, old_scores, emit)
         return RecordResult(calls=0, cost_usd=ledger.spent_usd, recordings_written=0)
+
+    worst_cases = [_worst_case(call) for call in planned]
+    _announce_providers(planned, emit)
+    if cap is not None:
+        estimate = sum(worst_cases, Decimal(0))
+        verdict = "above cap" if estimate > cap else "within cap"
+        emit(f"estimate: {_usd(estimate)} worst case, cap: {_usd(cap)}, {verdict}")
+        if estimate > cap:
+            raise BudgetExceeded(
+                "the worst-case estimate is above the spend cap",
+                why=f"the planned calls can cost up to {_usd(estimate)}; the cap is {_usd(cap)}",
+                fix="Raise --max-cost or record fewer suites.",
+            )
+    for call in planned:
+        _probe_write(call.path, f"recording {call.display}")
+    _probe_write(score_file_path(plan.project.loaded.root), _score_file_name(plan))
 
     import evalpin.providers as providers  # lazy import: see 03 section 5.4
 
@@ -261,25 +435,44 @@ def run_record(
                     built[call.provider_id] = providers.build_provider(
                         call.provider_config, environ=environ
                     )
-            for call in planned:
+            for call, worst in zip(planned, worst_cases, strict=True):
                 where = f"{call.suite}/{call.case_id}"
-                if ledger.stop_reason() is not None:
+                stop = ledger.stop_reason(worst)
+                if stop is StopReason.CALL_CAP:
                     raise BudgetExceeded(
                         "the call cap is reached",
                         why=f"the run made {ledger.attempts} of {ledger.max_calls} calls",
                         fix="Run record again to continue. Use --max-calls to raise the cap.",
                     )
+                if stop is StopReason.SPEND_CAP:
+                    cap_text = _usd(cap) if cap is not None else "no cap"
+                    raise BudgetExceeded(
+                        "the spend cap is reached",
+                        why=(
+                            f"spent {_usd(ledger.spent_usd)} of {cap_text}; "
+                            f"the next call can cost up to {_usd(worst)}"
+                        ),
+                        fix="Run record again with a higher --max-cost to continue.",
+                    )
                 ledger.count_attempt()
+                price = _price_of(call)
                 try:
                     response = built[call.provider_id].complete(call.request)
                 except providers.ProviderError as exc:
+                    ledger.add_cost(_failed_attempt_cost(exc, worst, price))
                     raise ProviderFailure(
                         f"{where}: the provider call failed",
                         cause=exc,
                         why=str(exc),
                         fix="Run record again to continue with the missing cases.",
                     ) from None
-                cost = Decimal(0)  # The fake provider has no price. EG-036 adds real costs.
+                except BaseException:
+                    # Ctrl-C or a bug: the request can have gone out, so the ledger
+                    # adds the worst case and never shows less than the possible bill.
+                    ledger.add_cost(worst)
+                    raise
+                usage = response.usage
+                cost = usage_cost(usage, price) if usage is not None else worst
                 ledger.add_cost(cost)
                 try:
                     recording = make_recording(call.material, response, cost)
@@ -290,16 +483,13 @@ def run_record(
                         why=str(exc),
                         fix="Run record again to continue with the missing cases.",
                     ) from None
+                # A reply can hold the key. Then the file is not written (exit 2).
+                ensure_no_secret(recording_bytes(recording).decode("utf-8"), where=call.display)
                 try:
                     write_recording(call.path, recording)
                 except OSError as exc:
-                    raise UsageError(
-                        f"cannot write the recording {call.display}",
-                        why=exc.strerror or type(exc).__name__,
-                        fix="Check the permissions and the free space of the folder.",
-                    ) from None
+                    raise _cannot_write(f"recording {call.display}", exc) from None
                 written += 1
-                usage = response.usage
                 if usage is None:
                     emit(f"{where} completion ok no usage, {_usd(cost)}")
                 else:
