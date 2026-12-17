@@ -91,6 +91,18 @@ def test_a_score_edited_by_hand_is_written_again_with_no_call(tmp_path: Path) ->
     assert path.read_bytes() == before
 
 
+def test_a_deleted_score_file_is_written_again_with_no_call(tmp_path: Path) -> None:
+    config = make_project(tmp_path, "qa")
+    go(config, [])
+    path = score_file_path(tmp_path)
+    before = path.read_bytes()
+    path.unlink()
+    lines: list[str] = []
+    assert go(config, lines).calls == 0
+    assert lines == [_NO_CALLS, "qa/exact-answer 0.7500"]
+    assert path.read_bytes() == before
+
+
 def test_suite_keeps_the_other_entries_and_a_removed_suite_goes(tmp_path: Path) -> None:
     config = make_project(tmp_path, "a", "b")
     go(config, [])
