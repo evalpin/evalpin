@@ -228,6 +228,78 @@ and a workflow that makes new recordings.
 - A small number of cases gives a coarse score. With 4 cases, one wrong reply changes the score by
   0.25.
 
+## Alternatives and when to use them
+
+Recording and replaying model calls is not a new idea, and one of these tools can be better for you.
+evalpin fits if your prompts are in files, each test case is one model call, and a simple text
+comparison is sufficient. Its check needs no key and no account.
+
+Each fact below comes from the linked page. Tools change, so read the page before you decide. If a
+fact is wrong, please [open an issue](https://github.com/evalpin/evalpin/issues).
+
+### vcrpy
+
+[vcrpy](https://github.com/kevin1024/vcrpy) records the HTTP calls of Python code and replays them in
+tests. In the [record mode `none`](https://vcrpy.readthedocs.io/en/latest/usage.html#record-modes), it
+makes no new HTTP request. By default, it
+[does not compare the request body](https://vcrpy.readthedocs.io/en/latest/configuration.html#request-matching).
+
+We tried this with vcrpy 9.4.2. A request with a changed prompt got the old reply. With `body` in
+`match_on`, it got an error. (Checked on 2026-12-17.)
+
+**Use vcrpy instead when** you test the Python code that makes the HTTP calls, for example an agent
+that makes many calls for one task.
+
+### Your own gate
+
+A test that reads committed replies and compares a score with a minimum can be a short script.
+
+**Use your own gate instead when** it already works, or when one minimum score is sufficient. evalpin
+adds the parts that need more work: the reason why a recording is stale, the comparison with the base
+branch, and a spend cap for new recordings.
+
+### promptfoo
+
+[promptfoo](https://github.com/promptfoo/promptfoo) compares prompts and models side by side. It has
+[many providers](https://www.promptfoo.dev/docs/providers/),
+[many types of checks](https://www.promptfoo.dev/docs/configuration/expected-outputs/) (some use a
+model), a [web viewer](https://www.promptfoo.dev/docs/usage/web-ui/), and
+[red teaming](https://www.promptfoo.dev/docs/red-team/). It can also
+[check saved outputs](https://www.promptfoo.dev/docs/providers/echo/) with no external API call.
+
+Its [GitHub Action](https://github.com/promptfoo/promptfoo-action) can fail below a pass percentage.
+The action evaluates the current checkout and does not run separate evaluations of the base and the
+head. The [cache](https://www.promptfoo.dev/docs/configuration/caching/) keeps replies for 14 days by
+default. That page describes no mode that fails if a reply is not in the cache. (Checked on
+2026-12-17.)
+
+**Use promptfoo instead when** you want to compare models, to grade replies with a model, or to do red
+teaming.
+
+### Langfuse
+
+[Langfuse](https://github.com/langfuse/langfuse) is an open-source platform for observability and
+evaluation. Its [GitHub Action](https://langfuse.com/docs/evaluation/experiments/experiments-ci-cd)
+runs your experiment script, can comment on the pull request, and fails the job when the script reports
+a regression. The same page shows how to compare with an approved baseline file in your repository. The
+action needs the keys of a Langfuse instance. You can use the cloud, or host the core features yourself
+[for free](https://langfuse.com/pricing-self-host). (Checked on 2026-12-17.)
+
+**Use Langfuse instead when** you already use it, or when you want evaluations and observability on
+one platform. Use it also when the test must run your complete application.
+
+### Braintrust
+
+[Braintrust](https://www.braintrust.dev/pricing) is a platform for evaluations and traces, and it has a
+plan for USD 0 per month. Its [GitHub Action](https://docs.braintrust.dev/evaluate/run-in-ci) runs your
+evaluations and comments on the pull request. With `fail_on_regression: true`, it fails if a score is
+worse than in a baseline experiment. The action needs a Braintrust API key. By default, it
+[sends model calls through a proxy](https://github.com/braintrustdata/eval-action/blob/main/action.yml)
+that caches repeated calls. (Checked on 2026-12-17.)
+
+**Use Braintrust instead when** you already use it, or when you want to compare experiments on a
+platform. Use it also when you write your evaluations in TypeScript or Go.
+
 ## More
 
 - [Changelog](CHANGELOG.md)
