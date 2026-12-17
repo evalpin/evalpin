@@ -1,19 +1,21 @@
 # evalpin
 
 A pull-request gate for LLM changes. evalpin replays pinned recordings with zero provider calls.
-It fails a pull request when a recording is stale, or when a score is below the minimum that you
-set. `evalpin check` needs no API key and no account.
+It fails a pull request when a recording is stale or when a score is too low. A score is too low
+when it is below your minimum, or when it dropped too much from the base branch. `evalpin check`
+needs no API key and no account.
 
 > **Status: early development. There is no release yet.** The package is not on PyPI, and the file
 > formats can still change. Read the [limits](#limits) before you use it as a gate.
 
 ## How it works
 
-1. You write a prompt, some test cases, and a minimum score.
+1. You write a prompt, some test cases, and a gate: a minimum score, a maximum drop, or both.
 2. `evalpin record` calls the model one time for each case. You commit the recordings and the
    scores in `.evalpin/`.
 3. `evalpin check` runs in CI. It compares each recording with the request that your files give
-   now, and it calculates the scores again from the recordings. It makes no network call.
+   now, and it calculates the scores again from the recordings. Then it compares the scores with
+   the gate and with the base branch. It makes no network call.
 4. If you change the prompt, the model, or a case, the recordings are stale. The check fails until
    you run `evalpin record` again and commit the result.
 
@@ -105,6 +107,38 @@ result: exit 0 OK
 CI runs the commands of steps 2 to 4 from this file on each pull request, and it compares the exit
 codes and the output.
 
+## Compare with the base branch
+
+A gate in `evalpin.yaml` has one or two rules:
+
+```yaml
+gate:
+  min: 0.4        # fail if the score is below 0.4
+  max_drop: 0.1   # fail if the score is more than 0.1 below the score on the base branch
+```
+
+`max_drop` needs a base branch. In a pull request on GitHub, evalpin reads its name from
+`GITHUB_BASE_REF`. On your computer, use `evalpin check --base-ref origin/main`. evalpin reads the
+file `.evalpin/scores.json` of that branch with `git`.
+
+In this example, a change of the provider settings made one more reply wrong. The score dropped from
+0.75 to 0.50, and the check exits with 1:
+
+```text
+suite qa (4 cases)
+  exact-answer   0.5000  base 0.7500  delta -0.2500  min 0.4000  max_drop 0.1000  FAIL
+    drop 0.2500 > max_drop 0.1000 FAIL
+changed recordings (4): .evalpin/recordings/qa/q-1.json, .evalpin/recordings/qa/q-2.json, .evalpin/recordings/qa/q-3.json, .evalpin/recordings/qa/q-4.json
+result: exit 1 GATE_FAILED (1 over max_drop)
+```
+
+- A drop that is equal to `max_drop` passes.
+- If there is no base branch, or the base branch has no score for this grader, evalpin cannot check
+  `max_drop`. It prints a notice or a warning, and `min` still applies.
+- If the options of a grader change, the two scores are not comparable. evalpin prints a warning
+  and does not check `max_drop`.
+- If evalpin cannot find the base branch in the clone, it exits with 2.
+
 ## Use a real model
 
 Change the provider in `evalpin.yaml`, and set a spend cap:
@@ -138,8 +172,9 @@ run `evalpin record`.
 
 ## Run the check in CI
 
-This job has three steps, and it needs no secret. There is no release yet, so it installs evalpin
-from a commit of this repository.
+This job has three steps, and it needs no secret. `fetch-depth: 0` gets the base branch, which
+`max_drop` needs. There is no release yet, so the job installs evalpin from a commit of this
+repository.
 
 ```yaml
 name: evalpin
@@ -158,7 +193,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.15"
-      - run: uvx --from git+https://github.com/evalpin/evalpin@568c34e2e52dd240447831333fdca0148275e04d evalpin check
+      - run: uvx --from git+https://github.com/evalpin/evalpin@7d38d30247da1e87ac60b8b114a10a3d11e63b04 evalpin check
 ```
 
 ## Exit codes
@@ -166,8 +201,8 @@ jobs:
 | Code | Meaning |
 |------|---------|
 | 0 | The check passed, or `record` finished. |
-| 1 | A score is below `min`. |
-| 2 | The config, a file, or the command line is not correct. |
+| 1 | A score is below `min`, or it dropped more than `max_drop` from the base branch. |
+| 2 | The config, a file, or the command line is not correct, or the base branch is not in the clone. |
 | 3 | A recording is stale or missing, or the score file does not match the recordings. |
 | 4 | `record` stopped at the spend cap or at the call cap. |
 | 5 | The provider failed during `record`. |
@@ -175,10 +210,13 @@ jobs:
 
 ## Limits
 
-- `check` compares a score only with the fixed `min` of its gate. It does not compare a score with
-  the base branch yet. `--base-ref`, `--report-md`, and `max_drop` exist, but they only print a
-  notice.
-- `exact` is the only grader.
+- **A pull request can weaken its own gate, and `check` still passes.** It can lower `min`, raise
+  `max_drop`, or remove the gate, the grader, or the suite. Read each change of `evalpin.yaml`
+  before you merge. A warning for such a change is planned
+  ([#59](https://github.com/evalpin/evalpin/issues/59)).
+- `--report-md` exists, but it only prints a notice.
+- There are two graders. `exact` compares the full reply with the expected text of the case, and
+  `contains` looks for the expected text in the reply. No grader uses a model.
 - `record` was tested only with the `fake` provider and with a local test server. It was not tested
   with a real provider yet.
 - Recordings have no signature. If a pull request changes the text of a recorded reply, `check`
