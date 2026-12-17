@@ -819,11 +819,18 @@ def _parse_case_line(line: str, n: int) -> tuple[Case | None, list[ConfigIssue]]
 
 
 def load_cases(
-    path: Path, display: str, *, require_expected: bool, grader_type: str = "exact"
+    path: Path,
+    display: str,
+    *,
+    require_expected: bool,
+    grader_type: str = "exact",
+    refuse_empty_expected: bool = False,
 ) -> tuple[Case, ...]:
     """Load a cases file (one JSON object on each line). Raise ``ConfigError`` with all issues.
 
     ``grader_type`` is the grader that needs ``expected``. Only the error text uses it.
+    ``refuse_empty_expected`` is for a suite with a ``contains`` grader: an empty text is in
+    every output, so the case could never fail.
     """
     text = read_text(path, display)
     issues: list[ConfigIssue] = []
@@ -849,6 +856,12 @@ def load_cases(
         if require_expected and case.expected is None:
             message = (
                 f'case {_quote(case.id)} has no "expected". The {grader_type} grader needs it.'
+            )
+            issues.append(ConfigIssue(file=display, path=f"line {n}: expected", problem=message))
+        if refuse_empty_expected and case.expected == "":
+            message = (
+                f'case {_quote(case.id)} has an empty "expected". Every output contains an empty '
+                "text, so the contains grader always gives 1. Write the text to find."
             )
             issues.append(ConfigIssue(file=display, path=f"line {n}: expected", problem=message))
         cases.append(case)
@@ -918,6 +931,7 @@ def load_project(path: Path, *, suites: Sequence[str] = ()) -> Project:
                 one_line(suite.cases),
                 require_expected=bool(need_expected),
                 grader_type=need_expected[0] if need_expected else "",
+                refuse_empty_expected="contains" in need_expected,
             )
         except ConfigError as exc:
             issues.extend(exc.issues)

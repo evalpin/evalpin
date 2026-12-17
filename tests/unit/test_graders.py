@@ -204,7 +204,7 @@ def test_golden_9_1_contains_gives_1() -> None:
         ("The capital is PARIS.", "Paris", 0),
         ("comparison", "paris", 1),  # a substring, not a word
         ("", "Paris", 0),
-        ("Paris", "", 1),  # "" is a substring of every text
+        ("Paris", "", 1),  # "" is in every text, so the config refuses it
         ("a  b", "a b", 0),  # whitespace counts
         ("Paris", " Paris ", 0),
         ("in Paris now", " Paris ", 1),
@@ -296,3 +296,39 @@ def test_acceptance_case_without_expected_names_the_case_id_and_the_grader(
         'error: cases/c.jsonl: line 1: expected: case "q-007" has no "expected". '
         f"The {grader_type} grader needs it."
     ]
+
+
+def project_with_an_empty_expected(root: Path, *grader_types: str) -> Path:
+    graders = "".join(f"      - {{id: g{i}, type: {t}}}\n" for i, t in enumerate(grader_types))
+    (root / "evalpin.yaml").write_text(
+        "version: 1\nproviders:\n  demo: {type: fake}\nsuites:\n"
+        "  - name: qa\n    provider: demo\n    model: m1\n    prompt: p.yaml\n"
+        f"    cases: c.jsonl\n    graders:\n{graders}",
+        encoding="utf-8",
+    )
+    (root / "p.yaml").write_text("messages:\n  - {role: user, content: hello}\n", encoding="utf-8")
+    (root / "c.jsonl").write_text(
+        '{"id": "q-001", "vars": {}, "expected": "a"}\n\n'
+        '{"id": "q-002", "vars": {}, "expected": ""}\n',
+        encoding="utf-8",
+    )
+    return root / "evalpin.yaml"
+
+
+@pytest.mark.parametrize("types", [("contains",), ("exact", "contains"), ("contains", "exact")])
+def test_contains_refuses_an_empty_expected_with_the_line_number(
+    tmp_path: Path, types: tuple[str, ...]
+) -> None:
+    config = project_with_an_empty_expected(tmp_path, *types)
+    with pytest.raises(ConfigError) as info:
+        load_project(config)
+    assert info.value.exit_code == 2
+    assert info.value.lines() == [
+        'error: c.jsonl: line 3: expected: case "q-002" has an empty "expected". Every output '
+        "contains an empty text, so the contains grader always gives 1. Write the text to find."
+    ]
+
+
+def test_exact_keeps_an_empty_expected(tmp_path: Path) -> None:
+    project = load_project(project_with_an_empty_expected(tmp_path, "exact"))
+    assert project.suites[0].cases[1].expected == ""
