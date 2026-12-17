@@ -155,6 +155,10 @@ def test_workflow_has_pins_and_no_dangerous_trigger(name: str) -> None:
     assert len(jobs_with_secret) == (name == "live-refresh")
 
 
+def test_the_readme_has_the_check_job_of_the_page() -> None:
+    assert workflows()["readme"] == workflows()["check"]
+
+
 def test_one_evalpin_commit_is_in_all_texts() -> None:
     pins = re.findall(r"evalpin/evalpin@(\S+)", TEXT + README)
     assert len(pins) == 6

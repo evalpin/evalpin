@@ -9,6 +9,9 @@ change.
 
 A test runs the examples on this page and compares the field tables with the code.
 
+[How evalpin works](how-it-works.md) explains the terms and what a green check proves. The
+[CI recipe](ci-recipe.md) has a job for GitHub Actions.
+
 - [Files of a project](#files-of-a-project)
 - [Config file](#config-file)
 - [Prompt template](#prompt-template)
@@ -273,7 +276,7 @@ it does for the [request key](#canonical-json).
 ### Graders
 
 A grader gives each case a score from 0 to 1. The score of a grader in a suite is the mean of these
-scores, rounded to 4 decimal places. A half is rounded up.
+scores, rounded to 4 decimal places. A half is rounded up. So one wrong case in 20,000 gives 1.0000.
 
 The key `type` selects the grader: `exact` or `contains`. The two types have the same keys.
 
@@ -328,6 +331,8 @@ refs that is set:
   with the name `origin/<branch>` has no effect.
 - Each other name must have one meaning. If, for example, a tag and a branch have the same name, the
   result is exit 2. The message gives the full names. Use one of them, such as `refs/heads/v1`.
+- In CI, write `origin/main`, not `main`. The clone can have no local branch `main`, and then `main` can be
+  a tag.
 - A full commit id is always that commit.
 - If the base ref is the same commit as HEAD, `check` prints a notice. Then it compares only
   uncommitted changes. A run after a push to the base branch has this condition.
