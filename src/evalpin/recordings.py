@@ -165,7 +165,7 @@ class RecordingReadError(Exception):
 
 def _read_bytes(path: Path) -> bytes:
     """The one place that reads a recording file."""
-    return path.read_bytes()
+    return paths.read_bytes_nofollow(path)
 
 
 def _no_duplicates(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -277,7 +277,11 @@ def classify(path: Path, expected_key: str) -> Status:
 
 
 def find_orphans(suite_dir: Path, case_ids: Collection[str]) -> tuple[Path, ...]:
-    """Return the recording files in ``suite_dir`` whose case id is not in ``case_ids``."""
+    """Return the recording files in ``suite_dir`` whose case id is not in ``case_ids``.
+
+    A symbolic link in the path raises ``ConfigError`` (exit 2).
+    """
+    paths.refuse_symlinks(suite_dir)
     try:
         with os.scandir(suite_dir) as entries:
             names = [

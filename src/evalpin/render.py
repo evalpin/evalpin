@@ -4,11 +4,15 @@ The rendered messages feed the request key. So the output must be the same on ev
 and on every machine: the text is normalized to LF and NFC exactly once, here.
 """
 
+import functools
 import math
 import unicodedata
+from collections.abc import Callable, Iterator
+from typing import Any, NoReturn
 
 import jinja2
 from jinja2 import StrictUndefined
+from jinja2.runtime import Context
 from jinja2.sandbox import ImmutableSandboxedEnvironment
 
 from evalpin.config import SuiteFiles, _quote
@@ -40,16 +44,94 @@ def _check_printable(value: object) -> object:
             _check_printable(key)
             _check_printable(item)
         return value
-    message = (
-        f"the template prints a Python object of type {type(value).__name__}; "
-        "print a value instead, for example with |list or |join"
-    )
-    raise TypeError(message)
+    raise TypeError(_not_printable(value))
 
 
 def _one_line(text: str) -> str:
     """Put an exception text on one line and remove the final period."""
     return " ".join(text.split()).rstrip(".")
+
+
+class _Opaque:
+    """Stands in for a Python object that has a memory address in its repr.
+
+    The address changes on every run, and so would the request key. ``finalize`` refuses
+    such an object when a template prints it. But ``~``, ``format``, ``string`` and ``join``
+    make text before ``finalize`` runs. So every conversion of this object to text raises.
+    The slots start with an underscore, so the sandbox hides them from a template.
+    """
+
+    __slots__ = ("_value",)
+
+    def __init__(self, value: Any) -> None:
+        self._value = value
+
+    def __repr__(self) -> str:
+        raise TypeError(_not_printable(self))
+
+
+class _Method(_Opaque):
+    """A callable that a template reads. ``_Environment.call`` calls the real object."""
+
+    __slots__ = ()
+
+    def __call__(self, *_args: object, **_kwargs: object) -> NoReturn:
+        # ``is callable`` needs this method. Only the sandbox may call the real object.
+        message = "a template method can be called only in a template"
+        raise TypeError(message)
+
+
+class _Iterator(_Opaque):
+    """The iterator that a filter such as ``map`` or ``reverse`` returns."""
+
+    __slots__ = ()
+
+    def __iter__(self) -> Iterator[Any]:
+        return iter(self._value)
+
+
+def _not_printable(value: object) -> str:
+    real = value._value if isinstance(value, _Opaque) else value
+    return (
+        f"the template prints a Python object of type {type(real).__name__}; "
+        "print a value instead, for example with |list or |join"
+    )
+
+
+def _hide_callable(value: Any) -> Any:
+    """Wrap a callable. ``StrictUndefined`` is callable too. It must stay, so that it raises."""
+    if callable(value) and not isinstance(value, jinja2.Undefined | _Method):
+        return _Method(value)
+    return value
+
+
+def _hide_iterator(func: Callable[..., Any]) -> Callable[..., Any]:
+    """Wrap a filter, so that an iterator it returns cannot become text.
+
+    ``functools.wraps`` copies ``jinja_pass_arg``. Jinja reads it to pass the environment.
+    """
+
+    @functools.wraps(func)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        result = func(*args, **kwargs)
+        return _Iterator(result) if isinstance(result, Iterator) else result
+
+    return wrapper
+
+
+class _Environment(ImmutableSandboxedEnvironment):
+    """The sandbox, without a way to put a memory address into the text."""
+
+    def getattr(self, obj: Any, attribute: str) -> Any:
+        return _hide_callable(super().getattr(obj, attribute))
+
+    def getitem(self, obj: Any, argument: Any) -> Any:
+        return _hide_callable(super().getitem(obj, argument))
+
+    def call(self, context: Context, obj: Any, /, *args: Any, **kwargs: Any) -> Any:
+        # The sandbox must check the real object.
+        real = obj._value if isinstance(obj, _Method) else obj
+        return super().call(context, real, *args, **kwargs)
 
 
 def make_environment() -> ImmutableSandboxedEnvironment:
@@ -60,7 +142,7 @@ def make_environment() -> ImmutableSandboxedEnvironment:
     ``finalize`` accepts only JSON-like values, so that the output never holds an object
     address.
     """
-    return ImmutableSandboxedEnvironment(
+    env = _Environment(
         loader=None,
         undefined=StrictUndefined,
         autoescape=False,
@@ -70,6 +152,15 @@ def make_environment() -> ImmutableSandboxedEnvironment:
         newline_sequence="\n",
         finalize=_check_printable,
     )
+    # ``random`` gives a different text on each run, so the request key would change.
+    # ``lipsum``, ``cycler`` and ``joiner`` are not needed (03 sections 7.1 and 9.4).
+    del env.filters["random"]
+    for name in ("lipsum", "cycler", "joiner"):
+        del env.globals[name]
+    # ``range`` is a function of the sandbox, with an address in its repr.
+    env.globals = {name: _hide_callable(value) for name, value in env.globals.items()}
+    env.filters = {name: _hide_iterator(func) for name, func in env.filters.items()}
+    return env
 
 
 def normalize(text: str) -> str:

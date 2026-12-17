@@ -1,10 +1,14 @@
 """Paths of the data folder and atomic file writes (#9)."""
 
 import contextlib
+import errno
 import os
 import secrets
+import stat
 from pathlib import Path
 from typing import Final
+
+from evalpin.errors import ConfigError, ConfigIssue
 
 DATA_DIR: Final = ".evalpin"
 RECORDINGS_DIR: Final = "recordings"
@@ -20,6 +24,70 @@ def recording_path(root: Path, suite: str, case_id: str) -> Path:
     return recordings_root(root) / suite / f"{case_id}.json"
 
 
+_LINK_PROBLEM: Final = (
+    "is a symbolic link. evalpin does not follow symbolic links under .evalpin/. "
+    "Replace the link with the real file or folder."
+)
+
+
+def _link_error(part: Path) -> ConfigError:
+    return ConfigError([ConfigIssue(part.as_posix(), "", _LINK_PROBLEM)])
+
+
+def refuse_symlinks(path: Path) -> None:
+    """Raise ``ConfigError`` if ``.evalpin`` or a part below it is a symbolic link.
+
+    The check goes from the outside in. A part that does not exist ends the check,
+    because a write may create it. A path with no ``.evalpin`` part is not checked.
+    """
+    parts = path.parts
+    if DATA_DIR not in parts:
+        return
+    start = parts.index(DATA_DIR)
+    for end in range(start + 1, len(parts) + 1):
+        part = Path(*parts[:end])
+        try:
+            info = os.lstat(part)
+        except FileNotFoundError:
+            return
+        if stat.S_ISLNK(info.st_mode):
+            raise _link_error(part)
+
+
+def read_bytes_nofollow(path: Path) -> bytes:
+    """Read a regular file under ``.evalpin/`` and never follow a symbolic link.
+
+    A symbolic link raises ``ConfigError`` (exit 2). Any other file that is not a regular
+    file (a folder, a FIFO, a device) raises ``OSError``, so the caller treats it as an
+    unreadable file. ``O_NONBLOCK`` stops a FIFO from blocking the open call.
+    """
+    refuse_symlinks(path)
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+    )
+    try:
+        fd = os.open(path, flags)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise _link_error(path) from exc
+        raise
+    try:
+        mode = os.fstat(fd).st_mode
+        if stat.S_ISDIR(mode):
+            raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), str(path))
+        if not stat.S_ISREG(mode):
+            raise OSError(errno.EINVAL, "Not a regular file", str(path))
+        chunks: list[bytes] = []
+        while chunk := os.read(fd, 1 << 20):
+            chunks.append(chunk)
+        return b"".join(chunks)
+    finally:
+        os.close(fd)
+
+
 def _write_all(fd: int, data: bytes) -> None:
     view = memoryview(data)
     while view:
@@ -32,6 +100,7 @@ def atomic_write_bytes(path: Path, data: bytes) -> None:
 
     The function writes a temporary file in the same folder and then calls ``os.replace``.
     """
+    refuse_symlinks(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.parent / f".{path.name}.{secrets.token_hex(8)}.tmp"
     fd: int | None = None
