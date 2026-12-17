@@ -178,6 +178,7 @@ class Base:
     path: str = ""
     scores: scorefile.ScoreFile | None = None
     changed: tuple[baseref.ChangedRecording, ...] = ()
+    is_head: bool = False
 
 
 def read_base(config_dir: Path, ref: str | None, suites: Sequence[str] = ()) -> Base:
@@ -189,11 +190,13 @@ def read_base(config_dir: Path, ref: str | None, suites: Sequence[str] = ()) -> 
     """
     if ref is None:
         return Base(ref=None)
-    found = baseref.read_base_score_file(config_dir, ref)
+    commit = baseref.resolve_commit(config_dir, ref)  # one time: all reads use this commit
+    found = baseref.read_base_score_file(config_dir, commit)
     scores = None
     if found.content is not None:
         scores = scorefile.parse_base_score_file(found.content, where=f"{found.path} on {ref}")
-    return Base(ref, found.path, scores, baseref.changed_recordings(config_dir, ref, suites))
+    changed = baseref.changed_recordings(config_dir, commit, suites)
+    return Base(ref, found.path, scores, changed, commit.is_head)
 
 
 def gate_metrics(metrics: Sequence[MetricScore], base: Base) -> tuple[GatedMetric, ...]:
@@ -378,12 +381,12 @@ def _removed(project: Project, base: Base, *, all_suites: bool) -> list[str]:
 
 
 def _base_lines(base: Base, gated: Sequence[GatedMetric]) -> list[str]:
-    """Return a visible line for each comparison with the base branch that does not occur."""
+    """Return a visible line for each comparison with the base that does not or cannot occur."""
     if base.ref is None:
         return [f"notice: {baseref.NO_BASE_REF_NOTICE}"]
+    lines = [f"notice: {baseref.same_commit_notice(base.ref)}"] if base.is_head else []
     if base.scores is None:
-        return [f"warning: {baseref.missing_base_file_warning(base.path, base.ref)}"]
-    lines: list[str] = []
+        return [*lines, f"warning: {baseref.missing_base_file_warning(base.path, base.ref)}"]
     for item in gated:
         label = f"{item.metric.suite}/{item.metric.grader_id}"
         skipped = "; `max_drop` is not checked" if item.max_drop_skipped else ""

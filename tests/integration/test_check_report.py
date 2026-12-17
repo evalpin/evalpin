@@ -76,6 +76,7 @@ def repo(tmp_path: Path) -> Path:
     git(root, "add", "-A")
     git(root, "commit", "-q", "-m", "base")
     git(root, "update-ref", "refs/remotes/origin/main", "HEAD")
+    git(root, "commit", "-q", "--allow-empty", "-m", "pull request")
     return root
 
 

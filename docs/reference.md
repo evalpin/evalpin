@@ -322,6 +322,16 @@ refs that is set:
 2. `origin/` and the value of the environment variable `GITHUB_BASE_REF`. GitHub Actions sets this
    variable for a pull request.
 
+`check` finds the commit of the base ref one time. All comparisons use that commit:
+
+- `origin/<branch>` is only the remote branch `refs/remotes/origin/<branch>`. A tag or a local branch
+  with the name `origin/<branch>` has no effect.
+- Each other name must have one meaning. If, for example, a tag and a branch have the same name, the
+  result is exit 2. The message gives the full names. Use one of them, such as `refs/heads/v1`.
+- A full commit id is always that commit.
+- If the base ref is the same commit as HEAD, `check` prints a notice. Then it compares only
+  uncommitted changes. A run after a push to the base branch has this condition.
+
 `check` does not run `git fetch`. If the ref is not in the clone, the result is exit 2. In GitHub
 Actions, use `fetch-depth: 0` for the checkout.
 
@@ -564,7 +574,7 @@ Causes of exit 2:
 
 - The command line, the config, a prompt template, or a cases file is not correct.
 - A template does not render for a case.
-- The base ref is not found, or `git` fails.
+- The base ref is not found or is ambiguous, or `git` fails.
 - The score file of the project or of the base branch is not valid, or has another `format_version`.
 - A path under `.evalpin/` is a symbolic link.
 - A live run does not have all [necessary items](#live).
