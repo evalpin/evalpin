@@ -57,6 +57,11 @@ dev = [
   "types-pyyaml>=6.0.12.20261215",
   "zizmor>=1.33.1",
 ]
+# Tools that read the release files in release.yml (05 section 7.6). They run only after
+# dist/ is uploaded, and they come from uv.lock with hashes: uv run --locked --only-group release.
+release = [
+  "twine>=7.0.0",
+]
 
 [tool.hatch.build.targets.sdist]
 include = ["src/evalpin", "tests", "LICENSE", "NOTICE", "README.md", "pyproject.toml"]

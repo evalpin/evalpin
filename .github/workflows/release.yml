@@ -1,0 +1,236 @@
+# Release of the package (05 sections 7 and 15.2). A push of a tag vX.Y.Z starts it.
+# Only the owner can push a v* tag (tag ruleset "release tags"). No job uses a secret:
+# PyPI trusted publishing and the attestations use short-lived OIDC tokens.
+#
+# Order: prepare -> build -> attest -> publish (environment pypi, owner approval)
+#        -> verify (install from PyPI) -> github-release (immutable, last).
+# Every setup-uv step sets enable-cache: false. A release never reads a cache that main wrote.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  UV_VERSION: "0.13.15"
+  PYTHON_VERSION: "3.13"
+
+jobs:
+  prepare:
+    # Stops the run before any build or upload if the tag, the versions, or the changelog are wrong.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # origin/main must exist for the "tag is on main" check
+      - name: Check the tag, the versions, and the changelog; write notes.md
+        env:
+          TAG: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+        run: bash scripts/check_release.sh "$TAG" "$SHA"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: notes
+          path: notes.md
+          if-no-files-found: error
+
+  build:
+    # Builds once. Every later job uses these files and never builds again.
+    # No id-token and no write permission: this job cannot sign or publish.
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+          require-checksums: true
+          enable-cache: false # no cache in a release job
+      - run: uv build
+      - name: Write SHA256SUMS
+        run: |
+          mkdir -p checksums
+          cd dist
+          sha256sum -- *.whl *.tar.gz > ../checksums/SHA256SUMS
+          cat ../checksums/SHA256SUMS
+      # Upload the files before any other tool runs (A05-10).
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: checksums
+          path: checksums/SHA256SUMS
+          if-no-files-found: error
+      # The tools below only read dist/. They come from the locked group "release", with hashes.
+      - name: Check that the file names carry the tag version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="${TAG#v}"
+          ls -l dist
+          test -f "dist/evalpin-${version}-py3-none-any.whl"
+          test -f "dist/evalpin-${version}.tar.gz"
+          # uv build also writes dist/.gitignore. upload-artifact skips hidden files.
+          test "$(find dist -maxdepth 1 -type f ! -name '.*' | wc -l)" -eq 2
+      - run: uv sync --locked --only-group release
+      - run: uv run --locked --only-group release twine check --strict dist/*.whl dist/*.tar.gz
+
+  attest:
+    # Signs the build provenance of the wheel and the sdist. Runs no project code.
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write # OIDC token for the Sigstore signing certificate
+      attestations: write # store the attestation in the repository
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: out
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            out/*.whl
+            out/*.tar.gz
+
+  publish:
+    # Environment pypi: the owner is the required reviewer. The approval is a deliberate pause.
+    # Trusted publishing (OIDC). PyPI attestations are on by default.
+    needs: attest
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/project/evalpin/
+    permissions:
+      id-token: write # trusted publishing and PyPI attestations; the only permission
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: out
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: out
+          print-hash: true
+
+  verify:
+    # Installs the published version from PyPI, as a user does (A09-01). Linux only (D-056).
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts
+            examples/quickstart
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+          require-checksums: true
+          enable-cache: false # no cache in a release job
+      - name: Install the version from PyPI (retry for up to 5 minutes for the index delay)
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="${TAG#v}"
+          for attempt in $(seq 1 30); do
+            if uv tool install --no-cache "evalpin==${version}"; then
+              exit 0
+            fi
+            echo "Attempt ${attempt}: evalpin ${version} is not on the index yet. Retry in 10 s."
+            sleep 10
+          done
+          echo "::error::evalpin ${version} did not install from PyPI within 5 minutes."
+          exit 1
+      - name: Check that the installed version equals the tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          expected="evalpin ${TAG#v}"
+          actual="$(evalpin --version)"
+          echo "evalpin --version: ${actual}"
+          test "${actual}" = "${expected}"
+      - name: Run the README commands with the PyPI package
+        run: |
+          if [[ -f scripts/readme_commands.sh ]]; then
+            bash scripts/readme_commands.sh
+          else
+            echo "::warning::scripts/readme_commands.sh does not exist yet (README quickstart issue). Skipped."
+          fi
+
+  github-release:
+    # Last step. Immutable releases lock the assets and the tag after publication.
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # create and publish the release
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: out
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: checksums
+          path: out
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: notes
+          path: notes
+      - name: Verify the checksums of the downloaded files
+        run: cd out && sha256sum --check --strict SHA256SUMS
+      - name: Create the release as a draft with all files, then publish it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          ls -l out
+          # A re-run may find a draft from an earlier attempt. Delete only a draft, and keep the tag.
+          # A published release is immutable: fail and never touch it.
+          if is_draft=$(gh release view "$TAG" --repo "$REPO" --json isDraft --jq .isDraft 2>view_err.txt); then
+            if [[ "$is_draft" == "true" ]]; then
+              gh release delete "$TAG" --yes --repo "$REPO"
+            else
+              echo "::error::Release $TAG already exists and is published. It is immutable and was not changed."
+              exit 1
+            fi
+          elif grep -qi "release not found" view_err.txt; then
+            echo "No release for $TAG yet."
+          else
+            cat view_err.txt >&2
+            echo "::error::Cannot read the release state of $TAG."
+            exit 1
+          fi
+          gh release create "$TAG" --draft --verify-tag --title "$TAG" \
+            --notes-file notes/notes.md --repo "$REPO" out/*
+          gh release edit "$TAG" --draft=false --repo "$REPO"
