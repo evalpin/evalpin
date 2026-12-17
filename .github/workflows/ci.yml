@@ -106,7 +106,8 @@ jobs:
       - run: uv run pytest tests/integration
 
   example-check:
-    # Installs the tool from the commit, as a user does, and runs check on the committed example.
+    # Installs the tool from the commit, as a user does. Then it runs check on the committed
+    # example, and the exact quickstart commands of the README.
     # It needs no API key. fetch-depth 0 gives origin/<base>.
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -126,6 +127,7 @@ jobs:
       - run: uv tool install .
       - run: evalpin --version
       - run: evalpin check --config examples/quickstart/evalpin.yaml
+      - run: bash scripts/readme_commands.sh
 
   dco:
     if: github.event_name == 'pull_request'

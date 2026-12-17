@@ -1,0 +1,26 @@
+# Changelog
+
+This file lists the changes that a user of evalpin can see. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+A change of `key_version` makes every recording stale. Such a change is always listed here under
+**Breaking**, with the steps to record again.
+
+## [Unreleased]
+
+There is no release yet. The current `key_version` is 1.
+
+### Added
+
+- `evalpin check` replays the committed recordings with no network call and no API key. It fails
+  when a recording is stale or missing, or when a score is below `min`. It also fails when the
+  score file does not match the recordings. For a stale recording, it shows what changed.
+- `evalpin record` calls the provider only for stale and missing recordings. Then it writes the
+  recordings and the score file.
+- Providers: `fake` for scripted replies, and `openai-compatible` for an HTTP API.
+- Spend cap for live runs: `live.max_cost_usd` and `--max-cost`. A run whose worst case is above
+  the cap makes no call.
+- Grader: `exact`.
+- The output shows `***` in place of the API key, and `record` does not write a recording that
+  holds the key.
+- `examples/quickstart/`, a small project that needs no API key.
