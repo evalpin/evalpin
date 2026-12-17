@@ -3,9 +3,8 @@
 The server binds to 127.0.0.1 on a free port only. It returns scripted replies and
 records every request, so provider tests never call a real endpoint.
 
-Note for later: a future autouse socket-block fixture (03 section 5.4, layer 4) will
-need the tests that use this server to carry an ``allow_loopback`` marker. The marker
-is not registered yet, so these tests do not use it.
+The fixture ``allow_loopback`` lets the tests of this folder connect to this server. All other
+addresses stay blocked (``_no_network`` in ``tests/conftest.py``).
 """
 
 from __future__ import annotations
@@ -22,6 +21,11 @@ import pytest
 if TYPE_CHECKING:
     from collections.abc import Iterator
     from types import TracebackType
+
+
+@pytest.fixture
+def allow_loopback() -> bool:
+    return True
 
 
 @dataclass(frozen=True)
