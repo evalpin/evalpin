@@ -6,7 +6,7 @@ build-backend = "hatchling.build"
 [project]
 name = "evalpin"
 version = "0.0.0"
-description = "A pull-request gate for LLM changes: replay pinned recordings with zero provider calls, fail on stale recordings and score drops."
+description = "A pull-request gate for LLM changes: replay pinned recordings with zero provider calls, fail on stale recordings and low scores."
 readme = "README.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"

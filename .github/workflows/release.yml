@@ -178,12 +178,7 @@ jobs:
           echo "evalpin --version: ${actual}"
           test "${actual}" = "${expected}"
       - name: Run the README commands with the PyPI package
-        run: |
-          if [[ -f scripts/readme_commands.sh ]]; then
-            bash scripts/readme_commands.sh
-          else
-            echo "::warning::scripts/readme_commands.sh does not exist yet (README quickstart issue). Skipped."
-          fi
+        run: bash scripts/readme_commands.sh
 
   github-release:
     # Last step. Immutable releases lock the assets and the tag after publication.
