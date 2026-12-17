@@ -355,6 +355,23 @@ def test_matching_key_gives_fresh_with_the_recording(tmp_path: Path) -> None:
     assert classify(path, REAL_KEY) == Fresh(example_with_usage())
 
 
+def test_other_key_version_wins_over_the_hand_edit_reason(tmp_path: Path) -> None:
+    path = write_example(tmp_path)
+    edit_text(path, '"key_version": 1', '"key_version": 2')
+    status = classify(path, REAL_KEY)
+    assert isinstance(status, Stale)
+    assert status.reason == "key_version changed; all recordings are stale; see CHANGELOG"
+
+
+@pytest.mark.parametrize("value", ["true", "1.5", '"1"', "null"])
+def test_key_version_that_is_no_integer_is_a_hand_edit(tmp_path: Path, value: str) -> None:
+    path = write_example(tmp_path)
+    edit_text(path, '"key_version": 1', f'"key_version": {value}')
+    status = classify(path, REAL_KEY)
+    assert isinstance(status, Stale)
+    assert status.reason == EDITED_BY_HAND
+
+
 def test_different_expected_key_gives_stale_request_changed(tmp_path: Path) -> None:
     path = write_example(tmp_path)
     status = classify(path, "sha256:" + "3" * 64)

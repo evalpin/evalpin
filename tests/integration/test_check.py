@@ -23,6 +23,7 @@ from evalpin.errors import (
     KeyMaterialError,
     exit_code,
 )
+from evalpin.keys import request_key
 from evalpin.messages import ProviderRequest
 from evalpin.paths import score_file_path
 from evalpin.providers import build_provider
@@ -334,7 +335,86 @@ def test_changed_prompt_makes_every_case_stale(tmp_path: Path) -> None:
     assert [line for line in lines if line.startswith("STALE ")] == [
         f"STALE qa/q-00{n}: request changed" for n in (1, 2, 3, 4)
     ]
+    assert lines[2:6] == [
+        "STALE qa/q-001: request changed",
+        "  changed: messages[0].content",
+        "    - Answer briefly. 2+2?",
+        "    + Answer now. 2+2?",
+    ]
     assert lines[-1] == "result: exit 3 STALE (4 stale, 0 missing)"
+
+
+def test_changed_model_shows_the_old_and_the_new_value(tmp_path: Path) -> None:
+    config = make_project(tmp_path)
+    config.write_text(config.read_text("utf-8").replace("fake-1", "fake-2"), encoding="utf-8")
+    findings, lines = check(config)
+    assert exit_code(findings) == 3
+    expected = []
+    for n in (1, 2, 3, 4):
+        expected += [
+            f"STALE qa/q-00{n}: request changed",
+            "  changed: model",
+            '    - "fake-1"',
+            '    + "fake-2"',
+        ]
+    assert lines[2:-3] == expected
+
+
+def forge(root: Path, changes: dict[str, object]) -> None:
+    """Change the key material of q-001 and write the matching key, as a fork can do."""
+    path = root / ".evalpin" / "recordings" / "qa" / "q-001.json"
+    data = json.loads(path.read_text("utf-8"))
+    data["key_material"].update(changes)
+    data["request_key"] = request_key(data["key_material"])
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
+@pytest.mark.parametrize("version", [0, 2])
+def test_other_key_version_has_its_own_reason_and_no_diff(tmp_path: Path, version: int) -> None:
+    config = make_project(tmp_path)
+    path = tmp_path / ".evalpin" / "recordings" / "qa" / "q-001.json"
+    # The key stays. Other hashing rules give a key that this version cannot calculate.
+    text = path.read_text("utf-8").replace('"key_version": 1', f'"key_version": {version}')
+    path.write_text(text.replace("fake-1", "fake-0"), encoding="utf-8")
+    findings, lines = check(config)
+    assert exit_code(findings) == 3
+    assert lines[2:4] == [
+        "STALE qa/q-001: key_version changed; all recordings are stale; see CHANGELOG",
+        RECORD_HINT,
+    ]
+
+
+def test_forged_recording_cannot_print_its_own_lines_or_long_lines(tmp_path: Path) -> None:
+    config = make_project(tmp_path)
+    evil = "x\r" + OK_LINE + "\x1b[2K\u202e\u2028" + "y" * 5000
+    forge(
+        tmp_path,
+        {
+            "messages": [{"role": "user", "content": "\n".join([OK_LINE, evil] * 500)}],
+            "params": {evil + str(n): evil for n in range(50)},
+            evil: evil,
+        },
+    )
+    findings, lines = check(config)
+    assert exit_code(findings) == 3
+    assert OK_LINE not in lines
+    assert all(line.isprintable() for line in lines)
+    assert max(len(line) for line in lines) <= 212  # 200 and the longest indent with its label
+    assert len([line for line in lines if line.startswith("    ")]) == 20
+    assert len([line for line in lines if line.startswith("  changed: ")]) == 20
+    assert "  ... 32 more changed fields" in lines
+
+
+def test_long_reason_of_a_bad_recording_is_cropped(tmp_path: Path) -> None:
+    config = make_project(tmp_path)
+    path = tmp_path / ".evalpin" / "recordings" / "qa" / "q-001.json"
+    data = json.loads(path.read_text("utf-8"))
+    data["z" * 5000] = 1
+    path.write_text(json.dumps(data), encoding="utf-8")
+    _, lines = check(config)
+    assert lines[2].startswith("STALE qa/q-001: unreadable: zzz")
+    assert lines[2].endswith("z...")
+    assert len(lines[2]) <= 216
 
 
 def test_hand_edited_recording_is_stale(tmp_path: Path) -> None:
@@ -372,6 +452,9 @@ def test_suite_with_one_stale_case_has_no_scores_and_no_gate(tmp_path: Path) -> 
         "suite qa (4 cases)",
         "  no scores, because a recording is stale or missing",
         "STALE qa/q-001: request changed",
+        "  changed: messages[0].content",
+        "    - Answer briefly. 2+2?",
+        "    + Answer briefly. 1+1?",
         RECORD_HINT,
         NO_BASE_REF,
         "result: exit 3 STALE (1 stale, 0 missing)",

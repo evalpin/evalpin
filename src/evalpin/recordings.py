@@ -28,12 +28,13 @@ from pydantic_core import PydanticCustomError
 import evalpin
 from evalpin import paths
 from evalpin.errors import KeyMaterialError
-from evalpin.keys import request_key
+from evalpin.keys import KEY_VERSION, request_key
 from evalpin.messages import ProviderResponse
 
 FORMAT_VERSION: Final = 1
 EDITED_BY_HAND: Final = "file edited by hand"
 REQUEST_CHANGED: Final = "request changed"
+KEY_VERSION_CHANGED: Final = "key_version changed; all recordings are stale; see CHANGELOG"
 _LONE_SURROGATE: Final = re.compile("[\ud800-\udfff]")
 
 
@@ -265,6 +266,10 @@ def classify(path: Path, expected_key: str) -> Status:
         return Missing()
     except RecordingReadError as exc:
         return Stale(exc.reason, None)
+    # Before the hash: other hashing rules give another key, and that is not a hand edit.
+    version = recording.key_material.get("key_version")
+    if type(version) is int and version != KEY_VERSION:
+        return Stale(KEY_VERSION_CHANGED, recording)
     try:
         actual = request_key(recording.key_material)
     except (KeyMaterialError, RecursionError):
