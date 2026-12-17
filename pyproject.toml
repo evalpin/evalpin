@@ -29,6 +29,8 @@ classifiers = [
   "Typing :: Typed",
 ]
 dependencies = [
+  "pydantic>=2.14.4,<3",
+  "pyyaml>=6.0.4,<7",
   "rich>=15",
   "typer>=0.29.3,<0.30",  # cli.py imports a private module of typer
 ]
@@ -49,6 +51,7 @@ dev = [
   "pytest>=9.2.0",
   "pytest-cov>=7.1.0",
   "ruff>=0.17.7",
+  "types-pyyaml>=6.0.12.20261215",
   "zizmor>=1.33.1",
 ]
 
@@ -86,7 +89,7 @@ strict = true
 warn_unreachable = true
 enable_error_code = ["ignore-without-code", "redundant-expr", "truthy-bool"]
 files = ["src", "tests"]
-# The pydantic plugin joins with the first pydantic model (config and data model issues).
+plugins = ["pydantic.mypy"]
 
 # ---------------------------------------------------------------- pytest
 [tool.pytest.ini_options]
