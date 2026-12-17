@@ -1,17 +1,18 @@
 # Reference
 
-This page describes the config file, the other files of a project, the exit codes, and the request
-key. The commands and their flags are in `evalpin --help`, `evalpin check --help`, and
-`evalpin record --help`.
+This page describes the commands, the config file, the other files of a project, the exit codes, and
+the request key.
 
 There is no release yet, so a format can still change. The [changelog](../CHANGELOG.md) lists each
 change.
 
-A test runs the examples on this page and compares the field tables with the code.
+A test runs the examples on this page. It also compares the field tables with the code, and the tables of
+flags with `--help`.
 
 [How evalpin works](how-it-works.md) explains the terms and what a green check proves. The
 [CI recipe](ci-recipe.md) has a job for GitHub Actions.
 
+- [Command line](#command-line)
 - [Files of a project](#files-of-a-project)
 - [Config file](#config-file)
 - [Prompt template](#prompt-template)
@@ -20,6 +21,110 @@ A test runs the examples on this page and compares the field tables with the cod
 - [Score file](#score-file)
 - [Exit codes](#exit-codes)
 - [Request key](#request-key)
+
+## Command line
+
+<!-- commands -->
+| Command | What it does |
+|---------|--------------|
+| `evalpin check` | It compares the recordings with your files, calculates the scores, and applies the gate. It uses no network and no API key. |
+| `evalpin record` | It calls the provider for each stale or missing recording. Then it writes the recordings and the score file. |
+
+<!-- flags: evalpin -->
+| Flag | Default | Meaning |
+|------|---------|---------|
+| `--version` | None | Print the version and stop. |
+| `--help` | None | Print the help and stop. Each command has this flag too. |
+
+Write the full name of a flag. A short form such as `--conf` is an error (exit 2).
+
+### evalpin check
+
+<!-- flags: check -->
+| Flag | Default | Meaning |
+|------|---------|---------|
+| `--config PATH` | `evalpin.yaml` | The config file. All other files of the project are relative to its folder. |
+| `--suite NAME` | All suites | Check only this suite. Repeat the flag for more suites. An unknown name is exit 2. |
+| `--base-ref REF` | `origin/$GITHUB_BASE_REF`, if this variable is set | The branch, tag, or commit to compare with. See [Gate](#gate). |
+| `--report-md PATH` | No file | Write the [report](#report) to this file. The path is relative to the current folder. |
+| `--help` | None | Print the help and stop. |
+
+The output has these parts, in this order:
+
+1. For each suite, the score of each metric and its result. If a recording is stale or missing, the suite
+   has no scores.
+2. Each stale recording with its changes, and each missing recording.
+3. Each difference between the score file and the recordings.
+4. The [notices and warnings](#notices-and-warnings), and the changed recordings.
+5. The result, for example `result: exit 0 OK`. The codes are in [Exit codes](#exit-codes).
+
+Errors go to stderr. All other lines go to stdout.
+
+### Report
+
+The report is Markdown. It has the same facts as the output: the result, a row for each metric, the stale,
+missing, and changed recordings, and the notices and warnings.
+
+- `--report-md` writes it to a file and replaces an existing file. If `check` cannot write the file, it
+  exits with 2. It prints the result first.
+- If the environment variable `GITHUB_STEP_SUMMARY` is set, `check` also appends the report to that file.
+  GitHub Actions sets the variable. If `check` cannot write this file, it prints a warning.
+- If the two files are the same, `check` appends the report one time.
+- If `check` stops with an error, the report shows the error. A wrong flag gives no report.
+- The output lists a maximum of 20 changed recordings. The report lists all of them, to a total size
+  of 500 KiB. Above this size, a line such as `report truncated: 12 more changed recordings` shows how many
+  items are missing.
+
+### Notices and warnings
+
+These lines do not change the exit code. They are in the output and in the report. The last two lines of
+the table are about the report, so they are only in the output, after the result.
+
+<!-- notices -->
+| Line | Cause |
+|------|-------|
+| ``notice: no base ref; only `min` is checked`` | There is no `--base-ref` and no `GITHUB_BASE_REF`. |
+| ``notice: base ref `<ref>` is the same commit as HEAD; only uncommitted changes are compared`` | For example, the run is on the base branch. |
+| ``warning: no base score file at <path> on <ref>; only `min` is checked`` | The base branch does not use evalpin yet, or the project folder has a new name. |
+| ``warning: <suite>/<grader>: no base score; `max_drop` is not checked`` | The suite or the grader is new, or it has a new name. |
+| `warning: <suite>/<grader>: grader changed; the scores are not comparable` | The type or the options of the grader changed. `max_drop` does not apply. |
+| `warning: <suite>/<grader>: the number of cases changed: base <number>, now <number>` | The change added or removed cases. This alone can change the score. |
+| `notice: cases file changed: <path>` | The file is different from the base branch. Look for removed cases and changed `expected` values. |
+| `notice: removed: <name>` | The base score file has this suite or grader, and the config does not. |
+| `notice: <number> of <number> suites checked; not checked (<number>): <names>` | You used `--suite`. |
+| ``notice: replies with a `finish_reason` that is not `stop` (<number>): <names>`` | For example, the output limit cut the reply. |
+| `notice: orphan recordings (<number>): <paths>` | No case uses these recordings. See [Orphan recordings](#orphan-recordings). |
+| `notice: the orphan recordings are not known; a folder cannot be read: <reason>` | For example, you do not have the permission to read a folder in `.evalpin/`. |
+| `warning: cannot write the job summary (GITHUB_STEP_SUMMARY): <reason>` | The result stays the same. |
+| `warning: the report is not complete: internal error: <error>` | evalpin has a bug. The result stays the same. |
+
+A list in a line has a maximum of 20 items. After them, the line has `and <number> more`.
+
+### Orphan recordings
+
+An orphan recording is a file in `.evalpin/recordings/` that no case uses. It stays there when you remove
+or rename a case or a suite. It has no effect on the scores. With `--suite`, `check` looks only in the
+folders of the selected suites.
+
+evalpin does not delete these files. Delete them yourself, for example with `git rm`.
+
+### evalpin record
+
+<!-- flags: record -->
+| Flag | Default | Meaning |
+|------|---------|---------|
+| `--config PATH` | `evalpin.yaml` | The config file. All other files of the project are relative to its folder. |
+| `--suite NAME` | All suites | Record only this suite. Repeat the flag for more suites. An unknown name is exit 2. |
+| `--max-cost USD` | `live.max_cost_usd` | The spend cap of this run, for example `1.50`. More than 0. |
+| `--max-calls N` | `live.max_calls`, or 1000 | The call cap of this run. 1 or more. |
+| `--help` | None | Print the help and stop. |
+
+- `record` does not call the provider for a fresh recording. To get a new reply for the same request, delete
+  the recording first.
+- The two caps are in [Live](#live). A run that reaches a cap stops with exit 4. Run `record` again to
+  continue.
+- The output has a line for each call, then the number of calls, the cost, and the tokens, and then each
+  score. `record` does not apply the gate. Run `evalpin check` after it.
 
 ## Files of a project
 
