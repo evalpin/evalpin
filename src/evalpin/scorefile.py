@@ -7,7 +7,7 @@ number is an integer in units of 0.0001, and the bytes are the same for the same
 import json
 from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
-from typing import Annotated, ClassVar, Final, Literal
+from typing import Annotated, Final, Literal
 
 from pydantic import (
     BaseModel,
@@ -23,6 +23,7 @@ from pydantic_core import PydanticCustomError
 import evalpin
 from evalpin import paths
 from evalpin.config import GRADER_ID_PATTERN, SUITE_NAME_PATTERN
+from evalpin.errors import UsageError
 from evalpin.scoring import MetricScore
 
 FORMAT_VERSION: Final = 1
@@ -30,20 +31,25 @@ MISMATCH: Final = "score file does not match the recordings"
 _VERSION_TEXT_LIMIT: Final = 40
 
 
-class ScoreFileError(Exception):
-    """The score file cannot be read. Temporary: it moves to ``evalpin.errors`` later."""
-
-    exit_code: ClassVar[int] = 2
+class ScoreFileError(UsageError):
+    """The score file cannot be read."""
 
 
-class ScoreFileVersionError(Exception):
+def _cannot_read(path: Path, why: str) -> ScoreFileError:
+    return ScoreFileError(
+        "the score file cannot be read",
+        where=str(path),
+        why=why,
+        fix="Restore the file from git, or run `evalpin record` to write it again.",
+    )
+
+
+class ScoreFileVersionError(UsageError):
     """The score file has a ``format_version`` that this evalpin does not know.
 
     This is not a ``ScoreFileError``. ``record`` can replace a damaged file, but it must not
-    replace a file that another version of evalpin wrote. Temporary, like ``ScoreFileError``.
+    replace a file that another version of evalpin wrote.
     """
-
-    exit_code: ClassVar[int] = 2
 
 
 # The file can come from a fork. Only names that a config can have are accepted, so a name
@@ -154,10 +160,6 @@ def _reject_constant(name: str) -> object:
     raise ValueError(message)
 
 
-def _one_line(detail: str) -> str:
-    return " ".join(detail.split())
-
-
 def _check_version(path: Path, text: str) -> None:
     """Raise ``ScoreFileVersionError`` if the file names another version.
 
@@ -179,9 +181,10 @@ def _check_version(path: Path, text: str) -> None:
     if len(shown) > _VERSION_TEXT_LIMIT:
         shown = shown[:_VERSION_TEXT_LIMIT] + "..."
     raise ScoreFileVersionError(
-        f"{path}: the score file has format_version {shown}, "
-        f"and this evalpin reads format_version {FORMAT_VERSION}. "
-        "Use the evalpin version that wrote the file, or delete the file and record again."
+        f"the score file has format_version {shown}, "
+        f"and this evalpin reads format_version {FORMAT_VERSION}",
+        where=str(path),
+        fix="Use the evalpin version that wrote the file, or delete the file and record again.",
     )
 
 
@@ -191,15 +194,12 @@ def read_score_file(path: Path) -> ScoreFile | None:
     Raise ``ScoreFileVersionError`` for another ``format_version``, and ``ScoreFileError`` for
     any other problem.
     """
-    display = str(path)
     try:
         raw = path.read_bytes()
     except FileNotFoundError:
         return None
     except OSError as exc:
-        raise ScoreFileError(
-            f"{display}: {_one_line(f'{type(exc).__name__}: {exc.strerror or exc}')}"
-        ) from exc
+        raise _cannot_read(path, f"{type(exc).__name__}: {exc.strerror or exc}") from exc
     try:
         text = raw.decode("utf-8-sig")
         _check_version(path, text)
@@ -215,9 +215,9 @@ def read_score_file(path: Path) -> ScoreFile | None:
         first = errors[0] if errors else None
         where = ".".join(str(part) for part in first["loc"]) if first else ""
         detail = f"{where}: {first['msg']}" if first else "invalid score file"
-        raise ScoreFileError(f"{display}: {_one_line(detail)}") from exc
+        raise _cannot_read(path, detail) from exc
     except (ValueError, RecursionError) as exc:  # UnicodeDecodeError and JSONDecodeError
-        raise ScoreFileError(f"{display}: {_one_line(f'{type(exc).__name__}: {exc}')}") from exc
+        raise _cannot_read(path, f"{type(exc).__name__}: {exc}") from exc
 
 
 def _suites_data(suites: Mapping[str, SuiteEntry]) -> dict[str, JsonValue]:

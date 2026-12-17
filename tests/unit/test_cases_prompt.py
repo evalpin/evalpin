@@ -13,11 +13,11 @@ from typing import TYPE_CHECKING
 import pytest
 
 from evalpin.config import (
-    ConfigError,
     load_cases,
     load_project,
     load_prompt,
 )
+from evalpin.errors import ConfigError
 
 if TYPE_CHECKING:
     from pathlib import Path

@@ -10,7 +10,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from evalpin.config import Case, ConfigError, ExactGraderConfig, ExactOptions, load_project
+from evalpin.config import Case, ExactGraderConfig, ExactOptions, load_project
+from evalpin.errors import ConfigError
 from evalpin.graders import GRADERS, CaseResult, build_grader
 from evalpin.graders.deterministic import ExactGrader
 

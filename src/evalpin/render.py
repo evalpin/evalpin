@@ -1,4 +1,4 @@
-"""Render the prompt template for each case in a sandbox and normalize the output (EG-019).
+"""Render the prompt template for each case in a sandbox and normalize the output (#7).
 
 The rendered messages feed the request key. So the output must be the same on every run
 and on every machine: the text is normalized to LF and NFC exactly once, here.
@@ -11,7 +11,8 @@ import jinja2
 from jinja2 import StrictUndefined
 from jinja2.sandbox import ImmutableSandboxedEnvironment
 
-from evalpin.config import ConfigError, ConfigIssue, SuiteFiles, _quote
+from evalpin.config import SuiteFiles, _quote
+from evalpin.errors import ConfigError, ConfigIssue
 from evalpin.messages import Message
 
 

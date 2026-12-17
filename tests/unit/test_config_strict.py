@@ -21,13 +21,13 @@ from pydantic import ValidationError
 
 from evalpin import keys, urls
 from evalpin.config import (
-    ConfigError,
     Gate,
     load_cases,
     load_config,
     load_project,
     load_prompt,
 )
+from evalpin.errors import ConfigError, KeyMaterialError
 from evalpin.scoring import GateUnits, gate_units
 
 CONTROL = re.compile("[\x00-\x1f\x7f\x85\u2028\u2029]")
@@ -775,7 +775,7 @@ def test_c2_normalize_base_url_in_urls_and_in_keys(url: str, expected: str) -> N
 def test_c2_normalize_base_url_rejects_bad_urls(url: str, _problem: str) -> None:
     with pytest.raises(ValueError, match=r"."):
         urls.normalize_base_url(url)
-    with pytest.raises(keys.KeyMaterialError):
+    with pytest.raises(KeyMaterialError):
         keys.normalize_base_url(url)
 
 
@@ -1078,6 +1078,18 @@ def test_c6_both_fields_give_two_lines_in_order(tmp_path: Path) -> None:
 def test_c6_up_to_four_decimal_places_are_allowed(tmp_path: Path, value: str) -> None:
     config_path = write_project(tmp_path, with_gate(f"{{min: {value}, max_drop: {value}}}"))
     assert len(load_project(config_path).suites) == 1
+
+
+def test_empty_graders_list_prints_with_the_other_issues(tmp_path: Path) -> None:
+    text = BASE.replace("provider: demo", "provider: nope")
+    text = text[: text.index("    graders:\n")] + "    graders: []\n"
+    config_path = write_project(tmp_path, text)
+    lines = project_lines(config_path)
+    assert len(lines) == 2
+    assert 'suites[0].provider: unknown provider "nope"' in lines[0]
+    assert lines[1] == (
+        f"error: {config_path}: suites[0].graders: the list is empty. Add at least one grader."
+    )
 
 
 # ---------------------------------------------------------------------------

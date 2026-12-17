@@ -1,4 +1,4 @@
-"""Tests for the config loader (EG-018). Expected values come from the interface spec, not from the code."""
+"""Tests for the config loader (#6). Expected values come from the interface spec, not from the code."""
 
 from __future__ import annotations
 
@@ -15,13 +15,12 @@ from evalpin.config import (
     DEFAULT_FAKE_REPLY,
     DEFAULT_MAX_CALLS,
     DEFAULT_TIMEOUT_S,
-    ConfigError,
-    ConfigIssue,
     FakeProviderConfig,
     OpenAICompatibleProviderConfig,
     format_loc,
     load_config,
 )
+from evalpin.errors import ConfigError, ConfigIssue
 
 MINIMAL = textwrap.dedent(
     """\

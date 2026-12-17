@@ -1,4 +1,4 @@
-"""Tests for prompt rendering (EG-019, part B). Expected values come from the interface spec."""
+"""Tests for prompt rendering (#7). Expected values come from the interface spec."""
 
 from __future__ import annotations
 
@@ -11,12 +11,12 @@ from jinja2.sandbox import ImmutableSandboxedEnvironment
 
 from evalpin.config import (
     Case,
-    ConfigError,
     PromptMessage,
     PromptTemplate,
     SuiteConfig,
     SuiteFiles,
 )
+from evalpin.errors import ConfigError
 from evalpin.messages import Message
 from evalpin.render import _one_line, make_environment, normalize, render_suite
 

@@ -8,9 +8,10 @@ import hashlib
 import json
 import re
 from collections.abc import Mapping, Sequence
-from typing import ClassVar, Final
+from typing import Final
 
 from evalpin.config import FakeProviderConfig, ProviderConfig, SuiteConfig
+from evalpin.errors import KeyMaterialError
 from evalpin.messages import JsonValue, Message
 from evalpin.render import normalize
 from evalpin.urls import normalize_base_url as _normalize_base_url
@@ -18,12 +19,6 @@ from evalpin.urls import normalize_base_url as _normalize_base_url
 KEY_VERSION: Final = 1
 
 _SURROGATE: Final = re.compile("[\ud800-\udfff]")
-
-
-class KeyMaterialError(ValueError):
-    """The key material cannot be hashed. Temporary: it moves to ``evalpin.errors`` later."""
-
-    exit_code: ClassVar[int] = 2
 
 
 def normalize_base_url(url: str) -> str:
