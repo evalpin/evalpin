@@ -112,7 +112,7 @@ def build_provider(
     """Build one provider from its config.
 
     ``openai-compatible`` reads its API key from ``environ`` here. A missing or empty key
-    raises ValueError that names the variable, never a value.
+    raises ValueError that shows neither the key nor the value of ``api_key_env``.
     ``run_record`` calls this inside a function body.
     """
     if isinstance(config, FakeProviderConfig):
@@ -125,7 +125,7 @@ def build_provider(
 
     key = environ.get(config.api_key_env)
     if not key:
-        raise ValueError(f"The environment variable {config.api_key_env} is not set or is empty.")
+        raise ValueError("The environment variable that api_key_env names is not set or is empty.")
     return OpenAICompatibleProvider(
         base_url=config.base_url, api_key=SecretStr(key), environ=environ
     )

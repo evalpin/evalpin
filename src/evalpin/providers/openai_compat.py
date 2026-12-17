@@ -8,6 +8,7 @@ This is the only module that imports httpx (03 section 5.1). The safety rules:
 - No error message holds the API key, the request body, or a header.
 """
 
+import base64
 import json
 import logging
 import math
@@ -135,6 +136,23 @@ class _RawReply:
     cut: bool
     encoding: str | None
     retry_after: str | None
+
+
+def _holds_base64_of(key: str, text: str) -> bool:
+    """Return True if the text holds a piece of the key in base64, at any position of the key.
+
+    A key after other bytes ("Bearer " and the key) has one of 3 alignments. Only the groups
+    of 4 characters that depend on nothing but the key count.
+    """
+    plain = text.replace("-", "+").replace("_", "/")  # the URL-safe alphabet
+    for shift in range(3):
+        data = b"\0" * shift + key.encode()
+        encoded = base64.b64encode(data).decode("ascii")
+        groups = encoded[4 if shift else 0 : len(data) // 3 * 4]
+        size = min(_KEY_PIECE_LENGTH, len(groups))
+        if size and any(groups[i : i + size] in plain for i in range(len(groups) - size + 1)):
+            return True
+    return False
 
 
 class OpenAICompatibleProvider:
@@ -343,6 +361,8 @@ class OpenAICompatibleProvider:
         key = self._api_key.get_secret_value()
         size = _KEY_PIECE_LENGTH
         if any(key[i : i + size] in text for i in range(len(key) - size + 1)):
+            return ""
+        if _holds_base64_of(key, text):
             return ""
         text = text.replace(key, _REDACTED)
         return ": " + text[:_MAX_ERROR_TEXT]

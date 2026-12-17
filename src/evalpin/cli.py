@@ -248,7 +248,26 @@ class _SafeStream:
             self.write(line)
 
     def flush(self) -> None:
-        self._send(len(self._line))
+        """Send the text, but keep an end that can be the first part of a secret.
+
+        The next write can bring the rest. A second flush with the same text sends it, so the
+        flush of Python at exit loses nothing. A safe stream below this one (see `run`) gets
+        all the text, because it makes the same decision.
+        """
+        line, end = self._line, len(self._line)
+        below_is_safe = isinstance(cast("object", self._stream), _SafeStream)
+        if line != self.__dict__.get("_kept") and not below_is_safe:
+            needles = errors._all_needles()
+            # No secret, complete or not, can span the cut. Each step moves the cut to the left.
+            while starts := [
+                start
+                for needle in needles
+                for start in range(max(0, end - len(needle) + 1), end)
+                if needle.startswith(line[start : start + len(needle)])
+            ]:
+                end = min(starts)
+        self._kept = line[end:]
+        self._send(end)
         try:
             self._stream.flush()
         except OSError as exc:

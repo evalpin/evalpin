@@ -19,6 +19,7 @@ from evalpin.errors import (
     LiveRulesError,
     ProviderFailure,
     UsageError,
+    error_lines,
 )
 from evalpin.messages import Usage
 from evalpin.paths import recording_path
@@ -530,7 +531,7 @@ def test_an_allowed_host_passes_the_host_rule(
     with pytest.raises(LiveRulesError) as exc_info:
         go(config, [], environ={"EVALPIN_ALLOWED_HOSTS": "llm.example.com"})
     text = str(exc_info.value)
-    assert "TEST_LLM_KEY" in text
+    assert "providers.llm.api_key_env" in text
     assert "EVALPIN_ALLOWED_HOSTS" not in text
     assert fake_openai_server.requests == []
 
@@ -542,10 +543,10 @@ def test_an_allowed_host_passes_the_host_rule(
         ("no_max_tokens", "max_tokens"),
         ("max_tokens_zero", "max_tokens"),
         ("no_price", "no price"),
-        ("missing_key", "TEST_LLM_KEY"),
-        ("empty_key", "TEST_LLM_KEY"),
-        ("non_ascii_key", "TEST_LLM_KEY"),
-        ("space_key", "TEST_LLM_KEY"),
+        ("missing_key", "providers.llm.api_key_env"),
+        ("empty_key", "providers.llm.api_key_env"),
+        ("non_ascii_key", "providers.llm.api_key_env"),
+        ("space_key", "providers.llm.api_key_env"),
     ],
 )
 def test_each_other_live_rule_stops_the_run_and_never_shows_the_key(
@@ -605,11 +606,27 @@ def test_the_provider_line_comes_before_the_first_progress_line(
     fake_openai_server.enqueue(_reply(), _reply())
     lines: list[str] = []
     go(config, lines, max_cost=D("0.01"))
-    assert lines[0] == "provider llm: host 127.0.0.1, key from TEST_LLM_KEY"
+    assert lines[0] == "provider llm: host 127.0.0.1, key from providers.llm.api_key_env"
     assert lines[1].startswith("estimate: ")
     assert lines[2].startswith("s1/c001 completion ok")
     assert sum(line.startswith("provider ") for line in lines) == 1
     assert KEY not in "\n".join(lines)
+
+
+def test_a_value_pasted_into_api_key_env_is_not_shown(
+    tmp_path: Path, fake_openai_server: FakeOpenAIServer
+) -> None:
+    pasted = "pasted_0123456789"  # looks like the name of a variable
+    config = make_project(tmp_path, fake_openai_server.base_url, api_key_env=pasted)
+    lines: list[str] = []
+    for value in (None, "", "not printable \n"):
+        with pytest.raises(LiveRulesError) as info:
+            go(config, lines, max_cost=D("0.01"), environ={} if value is None else {pasted: value})
+        assert pasted not in "\n".join(error_lines(info.value))
+    fake_openai_server.enqueue(_reply())
+    go(config, lines, max_cost=D("0.01"), environ={pasted: KEY})
+    assert lines
+    assert pasted not in "\n".join(lines)
 
 
 # 10
