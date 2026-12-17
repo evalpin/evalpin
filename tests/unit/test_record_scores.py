@@ -135,7 +135,7 @@ def test_exit_5_writes_no_score_file(tmp_path: Path, monkeypatch: pytest.MonkeyP
     assert info.value.what == "qa/q-1: the provider response cannot be stored"
     assert len(lines) == 1
     assert lines[0].startswith("calls: 1, ")
-    assert not (tmp_path / ".evalpin").exists()
+    assert [p for p in (tmp_path / ".evalpin").rglob("*") if p.is_file()] == []
 
 
 def test_a_bad_score_file_is_written_again_by_a_full_run(tmp_path: Path) -> None:
@@ -214,8 +214,22 @@ def test_a_recording_that_changes_during_the_run_gives_no_score(tmp_path: Path) 
 def test_a_score_file_that_cannot_be_written_is_a_usage_error(tmp_path: Path) -> None:
     config = make_project(tmp_path, "qa")
     score_file_path(tmp_path).mkdir(parents=True)
+    lines: list[str] = []
     with pytest.raises(UsageError) as info:
-        go(config, [])
+        go(config, lines)
     assert info.value.exit_code == 2
+    assert info.value.what == "cannot write the score file .evalpin/scores.json"
+    assert lines == []  # found before the first call
+
+
+def test_a_score_file_that_turns_into_a_folder_keeps_the_recordings(tmp_path: Path) -> None:
+    config = make_project(tmp_path, "qa")
+
+    def emit(line: str) -> None:
+        if line.startswith("calls: "):
+            score_file_path(tmp_path).mkdir()
+
+    with pytest.raises(UsageError) as info:
+        run_record(config=config, suites=(), max_cost=None, max_calls=None, environ={}, emit=emit)
     assert info.value.what == "cannot write the score file .evalpin/scores.json"
     assert recording_path(tmp_path, "qa", "q-4").exists()
