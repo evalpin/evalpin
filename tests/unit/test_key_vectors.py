@@ -1,4 +1,4 @@
-"""Golden vectors for the request key (EG-020).
+"""Golden vectors for the request key (#8).
 
 The expected canonical JSON and SHA-256 values in tests/vectors/request_key_v1.json were
 written by hand from the rules of 02 section 8.1 and hashed with sha256sum. They never came
@@ -56,6 +56,18 @@ def test_enough_vectors_and_unique_names() -> None:
     reject_names = [reject["name"] for reject in REJECTS]
     assert len(set(reject_names)) == len(reject_names)
     assert {"nan", "infinity", "lone-surrogate"} <= set(reject_names)
+
+
+def test_unsorted_input_has_unsorted_keys_and_the_key_of_the_sorted_input() -> None:
+    by_name = {vector["name"]: vector for vector in VECTORS}
+    unsorted = by_name["completion-basic-unsorted-input"]
+    for keys in (
+        list(unsorted["key_material"]),
+        list(unsorted["key_material"]["params"]),
+        list(unsorted["key_material"]["messages"][0]),
+    ):
+        assert keys != sorted(keys)
+    assert unsorted["request_key"] == by_name["completion-basic"]["request_key"]
 
 
 @pytest.mark.parametrize("vector", VECTORS, ids=[v["name"] for v in VECTORS])

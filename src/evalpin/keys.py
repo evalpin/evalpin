@@ -7,7 +7,7 @@ here changes keys. So it is a breaking change and needs a new ``KEY_VERSION`` (0
 import hashlib
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import ClassVar, Final
 
 from evalpin.config import FakeProviderConfig, ProviderConfig, SuiteConfig
@@ -113,3 +113,17 @@ def _prepare(value: object) -> JsonValue:
     if isinstance(value, list | tuple):
         return [_prepare(item) for item in value]
     raise KeyMaterialError(f"type {type(value).__name__} cannot be hashed")
+
+
+FINGERPRINT_VERSION: Final = 1
+
+
+def grader_fingerprint(type_name: str, grader_id: str, options: Mapping[str, JsonValue]) -> str:
+    """Return ``sha256:`` and the digest of the canonical grader data (02 section 8.4)."""
+    material: dict[str, JsonValue] = {
+        "fingerprint_version": FINGERPRINT_VERSION,
+        "id": grader_id,
+        "options": dict(options),
+        "type": type_name,
+    }
+    return "sha256:" + hashlib.sha256(canonical_bytes(material)).hexdigest()

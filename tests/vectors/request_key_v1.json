@@ -45,6 +45,32 @@
       "request_key": "sha256:bc9aa9c989c6fb048619c53143754c7a73539093ad5c288240a26177011e16d1"
     },
     {
+      "canonical_json": "{\"base_url\":\"https://api.openai.com/v1\",\"key_version\":1,\"kind\":\"completion\",\"messages\":[{\"content\":\"You are a support agent. Answer in one sentence.\",\"role\":\"system\"},{\"content\":\"Question: How do I reset my password?\\n\",\"role\":\"user\"}],\"model\":\"gpt-6-luna\",\"params\":{\"max_tokens\":300,\"temperature\":0},\"provider_type\":\"openai-compatible\"}",
+      "key_material": {
+        "provider_type": "openai-compatible",
+        "params": {
+          "temperature": 0,
+          "max_tokens": 300
+        },
+        "model": "gpt-6-luna",
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are a support agent. Answer in one sentence."
+          },
+          {
+            "role": "user",
+            "content": "Question: How do I reset my password?\n"
+          }
+        ],
+        "kind": "completion",
+        "key_version": 1,
+        "base_url": "https://api.openai.com/v1"
+      },
+      "name": "completion-basic-unsorted-input",
+      "request_key": "sha256:bc9aa9c989c6fb048619c53143754c7a73539093ad5c288240a26177011e16d1"
+    },
+    {
       "canonical_json": "{\"base_url\":null,\"fake\":{\"default_reply\":\"unknown\",\"rules\":[{\"match\":\"2+2\",\"reply\":\"4\"}]},\"key_version\":1,\"kind\":\"completion\",\"messages\":[{\"content\":\"Answer briefly. 2+2?\",\"role\":\"user\"}],\"model\":\"fake-1\",\"params\":{\"temperature\":0},\"provider_type\":\"fake\"}",
       "key_material": {
         "base_url": null,
