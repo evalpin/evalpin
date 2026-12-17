@@ -324,7 +324,10 @@ def test_removed_suite_and_metric_have_a_notice(tmp_path: Path) -> None:
     config = write_project(repo, {"qa": suite("", "b")})
     findings, lines = check(config)
     assert exit_code(findings) == 0
-    assert lines[2:] == [
+    assert lines[2].startswith(
+        "notice: orphan recordings (20): .evalpin/recordings/tone/c-00.json,"
+    )
+    assert lines[3:] == [
         "notice: removed: qa/a",
         "notice: removed: tone",
         "result: exit 0 OK",

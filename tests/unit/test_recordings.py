@@ -501,6 +501,15 @@ def test_find_orphans_of_a_file_in_place_of_the_directory_is_empty(tmp_path: Pat
     assert find_orphans(not_a_dir, ["a"]) == ()
 
 
+@pytest.mark.parametrize("part", [".evalpin", ".evalpin/recordings"])
+def test_find_orphans_with_a_file_in_place_of_a_parent_folder_is_empty(
+    tmp_path: Path, part: str
+) -> None:
+    (tmp_path / part).parent.mkdir(exist_ok=True)
+    (tmp_path / part).write_text("x", encoding="utf-8")
+    assert find_orphans(tmp_path / ".evalpin" / "recordings" / "qa", ["a"]) == ()
+
+
 def test_find_orphans_propagates_permission_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

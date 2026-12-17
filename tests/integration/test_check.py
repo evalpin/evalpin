@@ -534,6 +534,140 @@ def test_suites_print_in_config_order(tmp_path: Path) -> None:
     ]
 
 
+# --- orphan recordings ---
+
+
+def recordings_dir(root: Path) -> Path:
+    return root / ".evalpin" / "recordings"
+
+
+def test_orphan_recordings_are_a_notice_with_no_effect_on_the_exit_code(tmp_path: Path) -> None:
+    config = make_project(tmp_path, {"qa": "{min: 0.7}", "old": ""})
+    write_config(tmp_path, {"qa": "{min: 0.7}"})
+    record(config)
+    folder = recordings_dir(tmp_path) / "qa"
+    for name in ("z-9", "a-1"):
+        (folder / f"{name}.json").write_text("not read", encoding="utf-8")
+    (folder / "notes.txt").write_text("x", encoding="utf-8")
+    before = tree(tmp_path)
+    findings, lines = check(config)
+    assert findings == Findings()
+    assert lines == [
+        "suite qa (4 cases)",
+        "  exact-answer 0.7500 >= min 0.7000 PASS",
+        "notice: orphan recordings (6): .evalpin/recordings/qa/a-1.json, "
+        ".evalpin/recordings/qa/z-9.json, .evalpin/recordings/old/q-001.json, "
+        ".evalpin/recordings/old/q-002.json, .evalpin/recordings/old/q-003.json, "
+        ".evalpin/recordings/old/q-004.json",
+        NO_BASE_REF,
+        OK_LINE,
+    ]
+    assert tree(tmp_path) == before
+
+
+def test_renamed_case_gives_one_missing_and_one_orphan(tmp_path: Path) -> None:
+    config = make_project(tmp_path)
+    (tmp_path / "cases" / "qa.jsonl").write_text(
+        FOUR_CASES.replace("q-004", "q-005"), encoding="utf-8"
+    )
+    findings, lines = check(config)
+    assert exit_code(findings) == 3
+    assert lines[2:5] == [
+        "MISSING qa/q-005",
+        RECORD_HINT,
+        "notice: orphan recordings (1): .evalpin/recordings/qa/q-004.json",
+    ]
+
+
+def test_folders_of_removed_suites_are_listed_in_name_order(tmp_path: Path) -> None:
+    config = make_project(tmp_path)
+    for name in ("c", "a", "d", "b"):
+        (recordings_dir(tmp_path) / name).mkdir()
+        (recordings_dir(tmp_path) / name / "x.json").write_text("{}", encoding="utf-8")
+    _, lines = check(config)
+    assert lines[2] == "notice: orphan recordings (4): " + ", ".join(
+        f".evalpin/recordings/{name}/x.json" for name in "abcd"
+    )
+
+
+@pytest.mark.parametrize("part", [".evalpin", ".evalpin/recordings"])
+def test_linked_data_folder_is_exit_2(tmp_path: Path, part: str) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    config = make_project(project)
+    (project / part).rename(tmp_path / "outside")
+    (project / part).symlink_to(tmp_path / "outside", target_is_directory=True)
+    with pytest.raises(ConfigError, match="symbolic link"):
+        check(config)
+
+
+def test_suite_flag_lists_only_the_orphans_of_the_selected_suite(tmp_path: Path) -> None:
+    config = make_project(tmp_path, {"qa": "", "tone": "", "old": ""})
+    write_config(tmp_path, {"qa": "", "tone": ""})
+    for name in ("qa", "tone"):
+        (recordings_dir(tmp_path) / name / "x.json").write_text("{}", encoding="utf-8")
+    _, lines = check(config, "tone")
+    assert [line for line in lines if "orphan" in line] == [
+        "notice: orphan recordings (1): .evalpin/recordings/tone/x.json"
+    ]
+
+
+def test_orphan_name_cannot_print_a_second_line(tmp_path: Path) -> None:
+    config = make_project(tmp_path)
+    (recordings_dir(tmp_path) / "qa" / f"x\n{OK_LINE}\x1b[2K.json").write_text("", encoding="utf-8")
+    _, lines = check(config)
+    assert lines.count(OK_LINE) == 1
+    assert (
+        f"notice: orphan recordings (1): .evalpin/recordings/qa/x\\n{OK_LINE}\\u001b[2K.json"
+        in (lines)
+    )
+
+
+@pytest.mark.parametrize("part", [".evalpin", ".evalpin/recordings", ".evalpin/recordings/qa"])
+def test_file_in_place_of_a_folder_is_not_a_crash(tmp_path: Path, part: str) -> None:
+    write_suite_files(tmp_path, "qa")
+    config = write_config(tmp_path, {"qa": ""})
+    (tmp_path / part).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / part).write_text("x", encoding="utf-8")
+    if part == ".evalpin":  # the score file cannot be read either
+        with pytest.raises(EvalpinError) as info:
+            check(config)
+        assert info.value.exit_code == 2
+        return
+    findings, lines = check(config)
+    assert exit_code(findings) == 3
+    assert not any("orphan" in line for line in lines)
+
+
+def test_folder_that_cannot_be_listed_is_a_notice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = make_project(tmp_path)
+
+    def denied(*_args: object) -> None:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr("evalpin.run_check.find_orphans", denied)
+    findings, lines = check(config)
+    assert exit_code(findings) == 0
+    assert (
+        "notice: the orphan recordings are not known; a folder cannot be read: Permission denied"
+        in lines
+    )
+
+
+def test_linked_folder_of_a_removed_suite_is_not_followed(tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    config = make_project(project)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "private.json").write_text("{}", encoding="utf-8")
+    (recordings_dir(project) / "gone").symlink_to(outside, target_is_directory=True)
+    _, lines = check(config)
+    assert not any("private" in line for line in lines)
+
+
 # --- flag with no effect yet ---
 
 

@@ -284,10 +284,11 @@ def classify(path: Path, expected_key: str) -> Status:
 def find_orphans(suite_dir: Path, case_ids: Collection[str]) -> tuple[Path, ...]:
     """Return the recording files in ``suite_dir`` whose case id is not in ``case_ids``.
 
-    A symbolic link in the path raises ``ConfigError`` (exit 2).
+    A symbolic link in the path raises ``ConfigError`` (exit 2). A folder that does not exist,
+    or a file in the place of a folder of the path, has no orphans.
     """
-    paths.refuse_symlinks(suite_dir)
     try:
+        paths.refuse_symlinks(suite_dir)
         with os.scandir(suite_dir) as entries:
             names = [
                 entry.name
