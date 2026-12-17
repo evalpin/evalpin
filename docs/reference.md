@@ -442,8 +442,13 @@ refs that is set:
 - If the base ref is the same commit as HEAD, `check` prints a notice. Then it compares only
   uncommitted changes. A run after a push to the base branch has this condition.
 
-`check` does not run `git fetch`. If the ref is not in the clone, the result is exit 2. In GitHub
-Actions, use `fetch-depth: 0` for the checkout.
+`check` does not run `git fetch`, and it does not let `git` use the network. If the ref is not in the
+clone, the result is exit 2. In GitHub Actions, use `fetch-depth: 0` for the checkout.
+
+A partial clone does not have all files of the base commit. If `check` needs one that is missing, the
+result is exit 2. Use a clone with no filter. In `actions/checkout`, the inputs `filter` and
+`sparse-checkout` both make a partial clone. To get the missing files in a clone that you have, run
+`git fetch --refetch --no-filter origin` (git 2.36 or later) before `check`.
 
 `check` cannot compare the scores in these conditions. It prints a notice or a warning, and it
 applies only `min`:
@@ -684,7 +689,8 @@ Causes of exit 2:
 
 - The command line, the config, a prompt template, or a cases file is not correct.
 - A template does not render for a case.
-- The base ref is not found or is ambiguous, or `git` fails.
+- The base ref is not found or is ambiguous, a file of the base commit is not in the clone, or `git`
+  fails.
 - The score file of the project or of the base branch is not valid, or has another `format_version`.
 - A path under `.evalpin/` is a symbolic link.
 - A live run does not have all [necessary items](#live).

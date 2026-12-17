@@ -566,6 +566,7 @@ def test_the_child_has_no_git_variable_from_the_parent_and_no_prompt_and_no_stdi
     monkeypatch.setenv("GIT_DIR", str(repo / "nowhere"))
     monkeypatch.setenv("GIT_INDEX_FILE", "x")
     monkeypatch.setenv("GIT_TERMINAL_PROMPT", "1")
+    monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "https")
     monkeypatch.setenv("KEEP_ME", "yes")
     monkeypatch.setattr("evalpin.baseref.subprocess.run", spy)
     read_base_score_file(repo, "origin/main")
@@ -575,7 +576,12 @@ def test_the_child_has_no_git_variable_from_the_parent_and_no_prompt_and_no_stdi
         env = call["env"]
         assert isinstance(env, dict)
         assert {k: v for k, v in env.items() if k.startswith("GIT_")} == {
-            "GIT_TERMINAL_PROMPT": "0"
+            "GIT_TERMINAL_PROMPT": "0",
+            "GIT_ALLOW_PROTOCOL": "",
+            "GIT_NO_LAZY_FETCH": "1",
+            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": "fetch.bundleURI",
+            "GIT_CONFIG_VALUE_0": "",
         }
         assert env["KEEP_ME"] == "yes"
         assert call["stdin"] == subprocess.DEVNULL
