@@ -193,8 +193,11 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.15"
-      - run: uvx --from git+https://github.com/evalpin/evalpin@7d38d30247da1e87ac60b8b114a10a3d11e63b04 evalpin check
+      - run: uvx --from git+https://github.com/evalpin/evalpin@72bd43bb9cf4b9a033068e9cea67be8aa9f0b795 evalpin check
 ```
+
+The [CI recipe](docs/ci-recipe.md) has more: the report file, a merge queue, pull requests from forks,
+and a workflow that makes new recordings.
 
 ## Exit codes
 
