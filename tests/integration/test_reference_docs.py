@@ -8,9 +8,12 @@ pydantic models. An example or a model with no test is a failure.
 from __future__ import annotations
 
 import json
+import os
 import re
+import subprocess
+import sys
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, NoReturn
 
 import pytest
 from pydantic import BaseModel
@@ -20,6 +23,7 @@ from evalpin.errors import INTERRUPTED_EXIT_CODE, ConfigError, ExitCode
 from evalpin.graders import GRADERS, build_grader
 from evalpin.keys import build_key_material, canonical_bytes, grader_fingerprint, request_key
 from evalpin.render import make_environment, render_suite
+from evalpin.run_check import run_check
 
 ROOT: Final = Path(__file__).resolve().parents[2]
 PAGE: Final = ROOT / "docs" / "reference.md"
@@ -223,3 +227,114 @@ def test_each_link_has_a_target() -> None:
             assert link[1:] in anchors, link
         elif not link.startswith("https://"):
             assert (PAGE.parent / link).is_file(), link
+
+
+# --- command line ---
+
+
+def marked_table(marker: str) -> list[list[str]]:
+    """Return the cells of the rows below a marker."""
+    found = re.search(rf"<!-- {marker} -->\n((?:\|.*\n)+)", TEXT)
+    assert found is not None
+    return [
+        [cell.strip() for cell in line.strip("|").split(" | ")]
+        for line in found[1].splitlines()[2:]
+    ]
+
+
+def help_rows(section: str, *command: str) -> list[list[str]]:
+    """Return the first and second column of a section of the real help."""
+    result = subprocess.run(  # noqa: S603  # fixed commands
+        [str(Path(sys.executable).parent / "evalpin"), *command, "--help"],
+        env={**os.environ, "COLUMNS": "200"},
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+    )
+    lines = result.stdout.split(f"\n{section}:\n", 1)[1].split("\n\n", 1)[0].splitlines()
+    return [re.split(r" {2,}", line.strip(), maxsplit=1) for line in lines]
+
+
+def test_the_page_has_every_command() -> None:
+    assert [row[0] for row in marked_table("commands")] == [
+        f"`evalpin {name}`" for name, _ in help_rows("Commands")
+    ]
+
+
+@pytest.mark.parametrize("command", ["evalpin", "check", "record"])
+def test_the_page_has_every_flag_of_the_help(command: str) -> None:
+    rows = marked_table(f"flags: {command}")
+    real = help_rows("Options", *([] if command == "evalpin" else [command]))
+    assert [row[0] for row in rows] == [f"`{flag}`" for flag, _ in real]
+    for (_, default, _), (_, text) in zip(rows, real, strict=True):
+        shown = re.search(r"\[default: (.*?)\]", text)
+        assert shown is None or default == f"`{shown[1]}`"
+
+
+def test_each_notice_is_on_the_page_and_each_row_is_real(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Run ``check`` in states that give all the lines. Compare the lines with the table."""
+    root = tmp_path / "repo"
+    root.mkdir()
+    path = write_project(root)
+    text = path.read_text(encoding="utf-8")
+    suite = text[text.index("  - name: math\n") :]
+    lines: list[str] = []
+
+    def git(*argv: str) -> None:
+        identity = ("-c", "user.name=Test", "-c", "user.email=test@example.invalid")
+        subprocess.run(["git", *identity, *argv], cwd=root, check=True, capture_output=True)  # noqa: S603, S607
+
+    def check(*suites: str, base: str | None = "HEAD", summary: str = "") -> None:
+        environ = {"GITHUB_STEP_SUMMARY": summary}
+        run_check(
+            config=path,
+            suites=suites,
+            base_ref=base,
+            report_md=None,
+            emit=lines.append,
+            environ=environ,
+        )
+
+    git("init", "-q")
+    git("commit", "-q", "--allow-empty", "-m", "empty")
+    path.write_text(text + suite.replace("name: math", "name: old"), encoding="utf-8")
+    assert cli.main(["record", "--config", str(path)]) == 0
+    check(base=None, summary=str(tmp_path))  # no base ref, and the summary is a folder
+    check()  # no base score file
+    git("add", "-A")
+    git("commit", "-q", "-m", "base")
+    check("math")  # the base is HEAD, and one suite is not checked
+
+    changed = suite.replace("type: exact\n", "type: contains\n", 1)
+    assert changed != suite
+    new = suite.replace("name: math", "name: new")
+    new = new.replace("min: 0.5\n", "min: 0.5\n          max_drop: 0.1\n")
+    assert "max_drop" in new
+    path.write_text(text.replace(suite, changed) + new, encoding="utf-8")
+    cases = root / "cases" / "math.jsonl"
+    cases.write_text(cases.read_text(encoding="utf-8").splitlines()[0] + "\n", encoding="utf-8")
+    assert cli.main(["record", "--config", str(path)]) == 0
+    reply = root / ".evalpin/recordings/math/q-1.json"
+    reply.write_text(reply.read_text(encoding="utf-8").replace('"stop"', '"length"'))
+    check()
+
+    def broken(*_args: object) -> NoReturn:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr("evalpin.run_check.find_orphans", broken)
+    monkeypatch.setattr("evalpin.report.render", broken)
+    check(summary="summary.md")
+
+    printed = {line for line in lines if line.startswith(("notice: ", "warning: "))}
+    patterns = [
+        re.sub(r"<[a-z]+>", ".+", re.escape(row[0].strip("`").strip()))
+        + r"(; `max_drop` is not checked)?"
+        for row in marked_table("notices")
+    ]
+    for line in printed:
+        assert any(re.fullmatch(pattern, line) for pattern in patterns), line
+    for pattern in patterns:
+        assert any(re.fullmatch(pattern, line) for line in printed), pattern
