@@ -1,4 +1,4 @@
-"""Key material, canonical JSON, and the request key (EG-020).
+"""Key material, canonical JSON, and the request key (#8).
 
 The request key decides if a committed recording is fresh or stale. A change of any rule
 here changes keys. So it is a breaking change and needs a new ``KEY_VERSION`` (02 section 8.3).
@@ -9,15 +9,14 @@ import json
 import re
 from collections.abc import Sequence
 from typing import ClassVar, Final
-from urllib.parse import urlsplit
 
 from evalpin.config import FakeProviderConfig, ProviderConfig, SuiteConfig
 from evalpin.messages import JsonValue, Message
 from evalpin.render import normalize
+from evalpin.urls import normalize_base_url as _normalize_base_url
 
 KEY_VERSION: Final = 1
 
-_DEFAULT_PORTS: Final = {"http": 80, "https": 443}
 _SURROGATE: Final = re.compile("[\ud800-\udfff]")
 
 
@@ -29,25 +28,10 @@ class KeyMaterialError(ValueError):
 
 def normalize_base_url(url: str) -> str:
     """Return the URL with lowercase scheme and host, no default port, and no trailing slash."""
-    if "?" in url or "#" in url:
-        raise KeyMaterialError(f"base_url {url!r} has a query or a fragment")
-    if any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in url):
-        raise KeyMaterialError(f"base_url {url!r} has a whitespace or control character")
     try:
-        parts = urlsplit(url)
-        port = parts.port
-        host = parts.hostname
+        return _normalize_base_url(url)
     except ValueError as exc:
         raise KeyMaterialError(f"base_url {url!r} is invalid: {exc}") from exc
-    if "@" in parts.netloc:
-        raise KeyMaterialError(f"base_url {url!r} has userinfo")
-    if not parts.scheme or not host:
-        raise KeyMaterialError(f"base_url {url!r} has no scheme or no host")
-    if ":" in host:  # IPv6 literal: urlsplit removes the brackets
-        host = f"[{host}]"
-    if port is not None and port != _DEFAULT_PORTS.get(parts.scheme.lower()):
-        host = f"{host}:{port}"
-    return f"{parts.scheme.lower()}://{host}{parts.path.rstrip('/')}"
 
 
 def build_key_material(
