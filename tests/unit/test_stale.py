@@ -181,13 +181,73 @@ def test_too_deep_value_gives_no_changes(monkeypatch: pytest.MonkeyPatch) -> Non
     assert find_changes(MATERIAL, edited(model="x")) == ()
 
 
+def ordered(text: object, value: object = None, **fields: object) -> dict[str, Any]:
+    """Return material with the param ``f``: the same value, and the given ``object_params``."""
+    params = {"f": {"a": 1, "b": 2} if value is None else value}
+    return edited(params=params, object_params={"f": text}, **fields)
+
+
+def test_another_order_of_keys_shows_both_texts_in_send_order() -> None:
+    assert lines_of(ordered('{"b":2,"a":1}'), ordered('{"a":1,"b":2}')) == [
+        "  changed: params.f (order of keys)",
+        '    - {"b":2,"a":1}',
+        '    + {"a":1,"b":2}',
+    ]
+
+
+def test_a_recording_without_object_params_shows_that_the_order_is_not_set() -> None:
+    old = edited(params={"f": {"a": 1, "b": 2}})
+    assert lines_of(old, ordered('{"a":1,"b":2}')) == [
+        "  changed: params.f (order of keys)",
+        "    - (not set)",
+        '    + {"a":1,"b":2}',
+    ]
+
+
+def test_a_param_with_a_changed_value_prints_one_time() -> None:
+    old = ordered('{"a":1}', value={"a": 1})
+    assert lines_of(old, ordered('{"a":2}', value={"a": 2})) == [
+        "  changed: params.f",
+        '    - {"a": 1}',
+        '    + {"a": 2}',
+    ]
+    assert lines_of(old, edited(params={"f": 5})) == [
+        "  changed: params.f",
+        '    - {"a": 1}',
+        "    + 5",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("object_params", "path"),
+    [
+        ({}, "object_params"),
+        ([], "object_params"),
+        ("x", "object_params"),
+        ({"max_tokens": None}, "object_params.max_tokens"),
+        ({"zeta": 5}, "object_params.zeta"),
+        ({"zeta": "5"}, "params.zeta (order of keys)"),
+    ],
+)
+def test_hostile_object_params_are_a_change(object_params: object, path: str) -> None:
+    old = edited(object_params=object_params)
+    assert [change.path for change in find_changes(old, MATERIAL)] == [path]
+
+
 SCALARS = st.sampled_from([None, True, False, 0, 1, 0.0, 1.0, 0.5, "", "a", "a\r\nb", "a\nb", "1"])
 VALUES = SCALARS | st.lists(SCALARS, max_size=2) | st.dictionaries(st.sampled_from("ab"), SCALARS)
 MESSAGES = st.lists(
     VALUES | st.fixed_dictionaries({"role": SCALARS, "content": SCALARS}), max_size=2
 )
 FIELDS = st.fixed_dictionaries(
-    {}, optional={"model": VALUES, "params": VALUES, "messages": MESSAGES, "fake": VALUES}
+    {},
+    optional={
+        "model": VALUES,
+        "params": VALUES,
+        "object_params": VALUES,
+        "messages": MESSAGES,
+        "fake": VALUES,
+    },
 )
 
 

@@ -15,13 +15,16 @@ from typing import Any
 
 import pytest
 
+from evalpin.config import OpenAICompatibleProviderConfig, SuiteConfig
 from evalpin.errors import KeyMaterialError
 from evalpin.keys import (
     KEY_VERSION,
+    build_key_material,
     canonical_bytes,
     normalize_base_url,
     request_key,
 )
+from evalpin.messages import Message
 
 VECTOR_PATH = Path(__file__).parents[1] / "vectors" / "request_key_v1.json"
 DATA: dict[str, Any] = json.loads(VECTOR_PATH.read_bytes())
@@ -80,6 +83,37 @@ def test_vector(vector: dict[str, Any]) -> None:
     assert material["key_version"] == 1
     if "base_url_input" in vector:
         assert normalize_base_url(vector["base_url_input"]) == material["base_url"]
+
+
+ORDERED = [vector for vector in VECTORS if "object_params" in vector["key_material"]]
+
+
+@pytest.mark.parametrize("vector", ORDERED, ids=[v["name"] for v in ORDERED])
+def test_object_params_come_from_params(vector: dict[str, Any]) -> None:
+    """The texts of the file were written by hand from ``params`` in the same vector."""
+    expected = vector["key_material"]
+    suite = SuiteConfig(
+        name="qa",
+        provider="openai",
+        model=expected["model"],
+        params=expected["params"],
+        prompt="p.yaml",
+        cases="c.jsonl",
+        graders=[{"id": "e", "type": "exact"}],  # type: ignore[list-item]
+    )
+    provider = OpenAICompatibleProviderConfig(
+        type="openai-compatible", base_url=expected["base_url"], api_key_env="TEST_LLM_KEY"
+    )
+    material = build_key_material(suite, provider, [Message("user", "hi")])
+    assert material == expected
+    assert request_key(material) == vector["request_key"], UNIDATA
+
+
+def test_the_order_vectors_differ_only_in_the_order_of_keys() -> None:
+    by_name = {vector["name"]: vector for vector in VECTORS}
+    first, second = (by_name[f"object-params-{x}-first"] for x in ("reasoning", "answer"))
+    assert first["key_material"]["params"] == second["key_material"]["params"]
+    assert first["request_key"] != second["request_key"]
 
 
 @pytest.mark.parametrize("reject", REJECTS, ids=[r["name"] for r in REJECTS])

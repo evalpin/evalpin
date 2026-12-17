@@ -31,7 +31,7 @@ from evalpin.errors import (
     ensure_no_secret,
     register_secret,
 )
-from evalpin.keys import _prepare, _prepare_str, build_key_material, request_key
+from evalpin.keys import _prepare_str, build_key_material, request_key, sent_params
 from evalpin.ledger import (
     Ledger,
     StopReason,
@@ -274,7 +274,7 @@ def _plan(config: Path, suites: Sequence[str], environ: Mapping[str, str]) -> _P
             request = ProviderRequest(
                 model=_prepare_str(suite.model),
                 messages=messages,
-                params={_prepare_str(k): _prepare(value) for k, value in suite.params.items()},
+                params=sent_params(suite.params),
                 timeout_s=config_data.live.timeout_s,
             )
             display = path.relative_to(project.loaded.root).as_posix()

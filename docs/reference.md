@@ -596,6 +596,7 @@ from evalpin code. The file also has examples that evalpin refuses.
 | `base_url` | Text or `null` | The normalized `base_url`. `null` for `fake`. |
 | `model` | Text | `model` of the suite. |
 | `params` | Object | `params` of the suite. An empty object if there are none. |
+| `object_params` | Object | Only if a param contains an object: the [order of its keys](#order-of-keys-in-params). |
 | `messages` | List | The rendered messages. Each item has `role` and `content`. |
 | `fake` | Object | Only for `fake`: `default_reply` and `rules`. Each rule has `match` and `reply`. |
 
@@ -610,6 +611,22 @@ These values are not in the key material, so a change of them makes no recording
 - `expected`, the graders, and the gates. A change of one of them can change the score file. Then run
   `evalpin record`. It makes no call.
 - The version of evalpin and the time.
+
+### Order of keys in `params`
+
+Rule 5 of the canonical JSON sorts the keys of each object. But a model can follow the order in which it
+gets the keys. For example, the reply can have its fields in the order of the properties in
+`response_format`. So the key material also has this order.
+
+`object_params` has one entry for each param that contains an object at any depth, also in a list. The
+name is the name of the param. The value is a text: the JSON of the param as evalpin sends it. Canonical
+JSON rules 1 to 4, 6, and 7 apply to this JSON, and its keys have the order of the config. This text is a
+value of the key material, so all the rules then apply to it as to each other text.
+
+For example, `metadata: {b: 1.0, a: x}` gives `"object_params":{"metadata":"{\"b\":1,\"a\":\"x\"}"}`.
+
+If no param contains an object, the key material has no `object_params`. The order of the params
+themselves is not in the key.
 
 ### Canonical JSON
 

@@ -713,8 +713,8 @@ def test_the_request_body_is_model_messages_and_exactly_the_config_params(
     }
 
 
-def test_the_sent_text_is_the_hashed_text(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Two configs with one request key send the same bytes: the normalized form of 02 section 8.1."""
+def capture_bodies(monkeypatch: pytest.MonkeyPatch) -> list[bytes]:
+    """Send each request to a mocked transport. Return the list that gets the bytes of each body."""
     bodies: list[bytes] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -731,6 +731,12 @@ def test_the_sent_text_is_the_hashed_text(tmp_path: Path, monkeypatch: pytest.Mo
         )
 
     monkeypatch.setattr(evalpin.providers, "build_provider", build)
+    return bodies
+
+
+def test_the_sent_text_is_the_hashed_text(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two configs with one request key send the same bytes: the normalized form of 02 section 8.1."""
+    bodies = capture_bodies(monkeypatch)
     raw: dict[str, Any] = {
         "model": "mode\u0301le",
         "params": {
@@ -765,3 +771,39 @@ def test_the_sent_text_is_the_hashed_text(tmp_path: Path, monkeypatch: pytest.Mo
     del sent["messages"]
     assert sent == {"model": normalized["model"], **normalized["params"]}
     assert list(sent["metadata"]) == ["z", "caf\u00e9", "a"]  # the order of the config stays
+
+
+def test_the_body_has_the_text_of_object_params(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The order of keys in the request key is the order of keys that the provider gets (#8)."""
+    bodies = capture_bodies(monkeypatch)
+    schema = '{"type": "object", "properties": {%s}}'
+    reasoning, answer = '"reasoning": {"type": "string"}', '"answer": {"maxLength": 9.0}'
+    recordings = []
+    for name, order in (("one", (reasoning, answer)), ("two", (answer, reasoning))):
+        response_format = (
+            '{"type": "json_schema", "json_schema": {"name": "cafe\u0301\\r\\n", "schema": '
+            + schema % ", ".join(order)
+            + "}}"
+        )
+        params = (
+            '{"zz": [[{"z": 1.0, "a": null}]], "max_tokens": 300, "stop": ["x"], '
+            f'"response_format": {response_format}}}'
+        )
+        config = make_project(tmp_path / name, "http://127.0.0.1:1/v1", params=params)
+        go(config, [], max_cost=D("0.01"))
+        recordings.append(read_recording(recording_path(tmp_path / name, "s1", "c001")))
+    assert recordings[0].request_key != recordings[1].request_key
+    assert bodies[0] != bodies[1]
+    for body, recording in zip(bodies, recordings, strict=True):
+        texts = recording.key_material["object_params"]
+        assert isinstance(texts, dict)
+        assert list(texts) == ["response_format", "zz"]
+        for param, text in texts.items():
+            assert body.count(f'"{param}":{text}'.encode()) == 1
+    assert (
+        b'"response_format":{"type":"json_schema","json_schema":{"name":"caf\xc3\xa9\\n",'
+        b'"schema":{"type":"object","properties":{"reasoning":{"type":"string"},'
+        b'"answer":{"maxLength":9}}}}}'
+    ) in bodies[0]

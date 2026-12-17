@@ -23,7 +23,15 @@ MAX_TEXT: Final = 200
 _LEAD: Final = 40
 # SequenceMatcher can need cubic time. A longer range is one block: all old, then all new.
 _MATCH_LIMIT: Final = 100
-_FIELDS: Final = ("provider_type", "base_url", "model", "params", "messages", "fake")
+_FIELDS: Final = (
+    "provider_type",
+    "base_url",
+    "model",
+    "params",
+    "object_params",
+    "messages",
+    "fake",
+)
 _MISSING: Final = object()
 
 type _Block = tuple[Sequence[str | None], Sequence[str | None]]
@@ -80,6 +88,8 @@ def _material_changes(old: dict[str, Any], new: dict[str, Any]) -> Iterator[Chan
                 yield from _value_change(
                     f"{name}.{key}", a.get(key, _MISSING), b.get(key, _MISSING)
                 )
+        elif name == "object_params":
+            yield from _order_changes(old, new)
         elif name == "messages" and isinstance(a, list) and isinstance(b, list):
             for i in range(max(len(a), len(b))):
                 yield from _message_changes(
@@ -89,6 +99,34 @@ def _material_changes(old: dict[str, Any], new: dict[str, Any]) -> Iterator[Chan
                 )
         else:
             yield from _value_change(name, a, b)
+
+
+def _params_of(material: dict[str, Any]) -> dict[str, Any]:
+    params = material.get("params")
+    return params if isinstance(params, dict) else {}
+
+
+def _order_changes(old: dict[str, Any], new: dict[str, Any]) -> Iterator[Change]:
+    """Yield the changes of ``object_params``: the same param with another order of keys.
+
+    A param with a changed value is skipped, because the changes of ``params`` show it.
+    """
+    a, b = old.get("object_params", _MISSING), new.get("object_params", _MISSING)
+    sides = [{} if side is _MISSING else side for side in (a, b)]
+    if not any(sides) or not all(isinstance(side, dict) for side in sides):
+        yield from _value_change("object_params", a, b)
+        return
+    a, b = sides
+    a_params, b_params = _params_of(old), _params_of(new)
+    for key in sorted(a.keys() | b.keys()):
+        if any(_value_change("", a_params.get(key, _MISSING), b_params.get(key, _MISSING))):
+            continue
+        texts = [side.get(key, _MISSING) for side in (a, b)]
+        if all(text is _MISSING or isinstance(text, str) for text in texts):
+            if texts[0] != texts[1]:
+                yield Change(f"params.{key} (order of keys)", a.get(key), b.get(key))
+        else:
+            yield from _value_change(f"object_params.{key}", *texts)
 
 
 def _message_changes(path: str, old: object, new: object) -> Iterator[Change]:
