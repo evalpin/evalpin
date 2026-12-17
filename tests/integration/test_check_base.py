@@ -25,6 +25,7 @@ from evalpin.run_check import evaluate, prepare, run_check
 
 SUB = "examples/quickstart"
 NO_BASE_REF = "notice: no base ref; only `min` is checked"
+CASES_CHANGED = "notice: cases file changed: cases.jsonl"  # write_project changes `expected`
 RECORD_HINT = "Run `evalpin record`, then commit the files in .evalpin/."
 
 
@@ -152,6 +153,7 @@ def test_drop_above_max_drop_fails(tmp_path: Path) -> None:
         "suite qa (20 cases)",
         "  exact-answer   0.8000  base 0.9000  delta -0.1000  min 0.7000  max_drop 0.0500  FAIL",
         "    drop 0.1000 > max_drop 0.0500 FAIL",
+        CASES_CHANGED,
         "result: exit 1 GATE_FAILED (1 over max_drop)",
     ]
 
@@ -189,7 +191,8 @@ def test_equal_drop_and_increase_show_the_delta(tmp_path: Path) -> None:
     for correct in (17, 18, 19):
         _, lines = check(write_project(repo, {"qa": suite()}, correct=correct))
         rows.append(lines[1])
-        assert lines[2:] == ["result: exit 0 OK"]
+        changed = [] if correct == 18 else [CASES_CHANGED]
+        assert lines[2:] == [*changed, "result: exit 0 OK"]
     assert rows == [
         "  exact-answer   0.8500  base 0.9000  delta -0.0500  min -       max_drop 0.0500  PASS",
         "  exact-answer   0.9000  base 0.9000  delta 0.0000   min -       max_drop 0.0500  PASS",
@@ -207,6 +210,7 @@ def test_both_rules_can_fail_for_one_metric(tmp_path: Path) -> None:
     assert lines[2:] == [
         "    0.8000 < min 0.8500 FAIL",
         "    drop 0.1000 > max_drop 0.0500 FAIL",
+        CASES_CHANGED,
         "result: exit 1 GATE_FAILED (1 below min, 1 over max_drop)",
     ]
 
@@ -286,6 +290,7 @@ def test_new_suite_and_new_metric_have_no_base_score(tmp_path: Path) -> None:
         "  exact-answer   0.1000  base -       delta -        min -       max_drop 0.0500"
         "  NOT CHECKED (no base score)",
         "warning: new/exact-answer: no base score; `max_drop` is not checked",
+        CASES_CHANGED,
         "result: exit 1 GATE_FAILED (2 below min, 1 over max_drop)",
     ]
 
@@ -348,7 +353,10 @@ def test_suite_flag_compares_only_the_selected_suite(tmp_path: Path) -> None:
     config = write_project(repo, suites, correct=10)
     findings, lines = check(config, "tone")
     assert exit_code(findings) == 0
-    assert not any("qa" in line or "old" in line for line in lines)
+    assert [line for line in lines if "qa" in line or "old" in line] == [
+        "notice: removed: old",
+        "notice: 1 of 2 suites checked; not checked (1): qa",
+    ]
     assert exit_code(check(config)[0]) == 1
 
 

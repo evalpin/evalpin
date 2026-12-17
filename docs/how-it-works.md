@@ -140,9 +140,14 @@ Read the diff of these files before you merge. The check cannot do this work.
 | `.evalpin/scores.json` | A changed `score_e4`, `case_count`, `gate`, or `grader_fingerprint`. |
 | `.github/workflows/` | A change of the check, its triggers, or the version of evalpin. |
 
-- The output of `check` lists a maximum of 20 changed recordings. The diff of the pull request has all of
-  them. GitHub hides large diffs, so open each hidden file.
-- Read the lines that start with `warning:` and `notice:`. They name each comparison that did not occur.
+- The output of `check` lists a maximum of 20 changed recordings. Recordings that a case uses come first.
+  The diff of the pull request has all of them. GitHub hides large diffs, so open each hidden file.
+- Read the lines that start with `warning:` and `notice:`. They never change the exit code. They show:
+  - each comparison that did not occur
+  - a number of cases that is different from the base score file, and each changed cases file
+  - removed suites and graders, and the suites that `--suite` left out
+  - the number of replies with a `finish_reason` that is not `stop`, for example a reply that the output
+    limit cut
 
 ### Three controls for recordings
 

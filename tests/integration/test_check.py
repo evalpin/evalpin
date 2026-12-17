@@ -520,7 +520,9 @@ def test_suite_reads_only_that_suite(tmp_path: Path) -> None:
     (tmp_path / "prompts" / "tone.yaml").write_text("not: a prompt\n", encoding="utf-8")
     findings, lines = check(config, "qa")
     assert findings == Findings()
-    assert not any("tone" in line for line in lines)
+    assert [line for line in lines if "tone" in line] == [
+        "notice: 1 of 2 suites checked; not checked (1): tone"
+    ]
     with pytest.raises(ConfigError):
         check(config)
 
