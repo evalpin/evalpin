@@ -20,11 +20,11 @@ import pytest
 from evalpin import paths
 from evalpin.config import (
     Case,
-    ConfigError,
     PromptTemplate,
     SuiteConfig,
     SuiteFiles,
 )
+from evalpin.errors import ConfigError
 from evalpin.keys import request_key
 from evalpin.messages import JsonValue, ProviderResponse
 from evalpin.paths import (

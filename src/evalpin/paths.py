@@ -8,7 +8,7 @@ import stat
 from pathlib import Path
 from typing import Final
 
-from evalpin.config import ConfigError, ConfigIssue
+from evalpin.errors import ConfigError, ConfigIssue
 
 DATA_DIR: Final = ".evalpin"
 RECORDINGS_DIR: Final = "recordings"
