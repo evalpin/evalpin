@@ -31,7 +31,7 @@ from evalpin.errors import (
     ensure_no_secret,
     register_secret,
 )
-from evalpin.keys import build_key_material, request_key
+from evalpin.keys import _prepare, _prepare_str, build_key_material, request_key
 from evalpin.ledger import (
     Ledger,
     StopReason,
@@ -73,6 +73,7 @@ class _PlannedCall:
     case_id: str
     provider_id: str
     provider_config: ProviderConfig
+    model: str  # as in the config: the name in prices
     request: ProviderRequest
     material: dict[str, JsonValue]
     path: Path
@@ -203,10 +204,9 @@ def _live_rules(
                 why="evalpin cannot bound the cost of a call with no output limit",
                 fix="Set max_tokens or max_completion_tokens in params of the suite.",
             )
-        if call.request.model not in config.prices:
+        if call.model not in config.prices:
             raise LiveRulesError(
-                f'the provider "{call.provider_id}" has no price for the model '
-                f'"{call.request.model}"',
+                f'the provider "{call.provider_id}" has no price for the model "{call.model}"',
                 where=where,
                 fix=f'Add the model to prices of the provider "{call.provider_id}".',
             )
@@ -223,7 +223,7 @@ def _live_rules(
 def _price_of(call: _PlannedCall) -> ModelPrice:
     config = call.provider_config
     if isinstance(config, OpenAICompatibleProviderConfig):
-        return config.prices[call.request.model]
+        return config.prices[call.model]
     return _ZERO_PRICE
 
 
@@ -269,10 +269,12 @@ def _plan(config: Path, suites: Sequence[str], environ: Mapping[str, str]) -> _P
             path = recording_path(project.loaded.root, suite.name, case.id)
             if isinstance(classify(path, key), Fresh):
                 continue
+            # Send the values that the key hashes (the messages are normalized already). So two
+            # configs with the same key send the same text.
             request = ProviderRequest(
-                model=suite.model,
+                model=_prepare_str(suite.model),
                 messages=messages,
-                params=suite.params,
+                params={_prepare_str(k): _prepare(value) for k, value in suite.params.items()},
                 timeout_s=config_data.live.timeout_s,
             )
             display = path.relative_to(project.loaded.root).as_posix()
@@ -282,6 +284,7 @@ def _plan(config: Path, suites: Sequence[str], environ: Mapping[str, str]) -> _P
                     case.id,
                     suite.provider,
                     provider_config,
+                    suite.model,
                     request,
                     material,
                     path,

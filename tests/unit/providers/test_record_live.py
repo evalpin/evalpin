@@ -8,11 +8,14 @@ from __future__ import annotations
 import json
 import os
 from decimal import Decimal
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
+import httpx
 import pytest
+from pydantic import SecretStr
 
-from evalpin.config import ModelPrice
+import evalpin.providers
+from evalpin.config import ModelPrice, OpenAICompatibleProviderConfig
 from evalpin.errors import (
     BudgetExceeded,
     KeyMaterialError,
@@ -28,12 +31,14 @@ from evalpin.providers import (
     BadRequest,
     ConnectionFailed,
     MalformedResponse,
+    Provider,
     ProviderError,
     RateLimited,
     RequestTimeout,
     ServerError,
     UnexpectedRedirect,
 )
+from evalpin.providers.openai_compat import OpenAICompatibleProvider
 from evalpin.recordings import read_recording
 from evalpin.run_record import RecordResult, _failed_attempt_cost, run_record
 
@@ -706,3 +711,57 @@ def test_the_request_body_is_model_messages_and_exactly_the_config_params(
         "seed",
         "temperature",
     }
+
+
+def test_the_sent_text_is_the_hashed_text(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two configs with one request key send the same bytes: the normalized form of 02 section 8.1."""
+    bodies: list[bytes] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(request.content)
+        reply = json.dumps(chat_completion("ok", prompt_tokens=5, completion_tokens=1))
+        return httpx.Response(200, stream=httpx.ByteStream(reply.encode()))
+
+    def build(config: OpenAICompatibleProviderConfig, *, environ: dict[str, str]) -> Provider:
+        return OpenAICompatibleProvider(
+            base_url=config.base_url,
+            api_key=SecretStr(KEY),
+            environ=environ,
+            transport=httpx.MockTransport(handler),
+        )
+
+    monkeypatch.setattr(evalpin.providers, "build_provider", build)
+    raw: dict[str, Any] = {
+        "model": "mode\u0301le",
+        "params": {
+            "max_tokens": 300,
+            "temperature": 1.0,
+            "cle\u0301": 2,
+            "stop": ["a\r\nb", "e\u0301"],
+            "metadata": {"z": "x\r\ny", "cafe\u0301": "1", "a": True},
+        },
+    }
+    normalized: dict[str, Any] = {
+        "model": "mod\u00e9le",
+        "params": {
+            "max_tokens": 300,
+            "temperature": 1,
+            "cl\u00e9": 2,
+            "stop": ["a\nb", "\u00e9"],
+            "metadata": {"z": "x\ny", "caf\u00e9": "1", "a": True},
+        },
+    }
+    keys = []
+    for name, value in (("raw", raw), ("normalized", normalized)):
+        root = tmp_path / name
+        config = make_project(root, "http://127.0.0.1:1/v1", params=json.dumps(value["params"]))
+        text = config.read_text(encoding="utf-8").replace("test-model", json.dumps(value["model"]))
+        config.write_text(text, encoding="utf-8")
+        go(config, [], max_cost=D("0.01"))
+        keys.append(read_recording(recording_path(root, "s1", "c001")).request_key)
+    assert keys[0] == keys[1]
+    assert bodies[0] == bodies[1]
+    sent = json.loads(bodies[0])
+    del sent["messages"]
+    assert sent == {"model": normalized["model"], **normalized["params"]}
+    assert list(sent["metadata"]) == ["z", "caf\u00e9", "a"]  # the order of the config stays
