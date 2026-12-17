@@ -18,6 +18,8 @@ from evalpin.report import (
     Report,
     StaleItem,
     UnscoredMetric,
+    _fit,
+    _section_limit,
     code_block,
     code_span,
     deliver,
@@ -289,6 +291,7 @@ def test_a_flood_cannot_hide_the_other_sections() -> None:
     assert "### Stale recordings (900)" in text
     shown = text.count("`: `request changed`")
     assert 0 < shown < 900
+    assert len(data) > MAX_BYTES - 25 * 1024  # the small sections leave their part to this one
     assert f"\nreport truncated: {900 - shown} more stale recordings\n" in text
     assert "- modified: `the/changed/file.json`" in text
     assert "- `warning: last`" in text
@@ -314,11 +317,40 @@ def test_every_section_is_cut_below_the_limit() -> None:
     assert data.count(b"report truncated: ") == 6
 
 
-def test_a_report_below_the_limit_is_complete() -> None:
-    data = render(report(missing=[f"qa/q-{i:05d}" for i in range(20_000)]))
-    assert 80 * 1024 < len(data) <= MAX_BYTES
-    assert b"truncated" not in data
-    assert b"qa/q-19999" in data
+def test_a_report_at_the_limit_is_complete_and_one_byte_more_is_cut() -> None:
+    def of_size(size: int) -> Report:
+        missing = [f"qa/q-{i:05d}" for i in range(20_000)]
+        rest = size - len(render(report(missing=missing, notes=["x"])))
+        return report(missing=missing, notes=["x" * (rest + 1)])
+
+    data = render(of_size(MAX_BYTES))
+    assert len(data) == MAX_BYTES
+    assert b"report truncated" not in data
+    data = render(of_size(MAX_BYTES + 1))
+    assert MAX_BYTES - 11 * 1024 < len(data) < MAX_BYTES
+    assert data.count(b"report truncated: ") == 1
+    assert b" more missing recordings\n" in data  # the largest section
+
+
+def test_a_list_that_fits_exactly_is_not_cut() -> None:
+    blocks = ["\u00e9", "ab"]  # 3 bytes each with the line end
+    assert _fit(blocks, "items", 6) == "\u00e9\nab"
+    assert _fit(blocks, "items", 5) == "\u00e9\n\nreport truncated: 1 more items"
+
+
+@pytest.mark.parametrize(
+    ("sizes", "limit"),
+    [
+        ([10, 20, 30], 60),  # all fit
+        ([10, 20, 31], 30),  # the small ones are complete
+        ([0, 0, 100], 60),
+        ([100, 10, 100], 25),
+        ([100, 100, 100], 20),
+    ],
+)
+def test_the_large_sections_share_what_the_small_ones_leave(sizes: list[int], limit: int) -> None:
+    assert _section_limit(sizes, 60) == limit
+    assert sum(min(size, limit) for size in sizes) <= 60
 
 
 # --- errors ---
@@ -362,11 +394,35 @@ def test_deliver_writes_the_file_and_appends_to_the_summary(tmp_path: Path) -> N
     assert summary.read_bytes() == b"other step\n# r\n"
 
 
-def test_report_file_that_is_the_summary_file_gets_one_report(tmp_path: Path) -> None:
+@pytest.mark.parametrize("exists", [True, False])
+@pytest.mark.parametrize("link", [True, False])
+def test_report_file_that_is_the_summary_file_is_only_appended(
+    tmp_path: Path, exists: bool, link: bool
+) -> None:
     summary = tmp_path / "summary.md"
-    for _ in range(2):
-        assert deliver(b"# r\n", summary, str(summary)) == []
-        assert summary.read_bytes() == b"# r\n"
+    if exists:
+        summary.write_bytes(b"earlier command\n")
+    path = tmp_path / "link.md" if link else summary
+    if link:
+        path.symlink_to(summary)
+    before = b"earlier command\n\n" if exists else b""
+    assert deliver(b"# r\n", path, str(summary)) == []
+    assert summary.read_bytes() == before + b"# r\n"
+
+
+def test_error_report_is_appended_one_time_if_both_files_are_the_same(tmp_path: Path) -> None:
+    summary = tmp_path / "summary.md"
+    summary.write_bytes(b"earlier command\n")
+    deliver_error(errors.UsageError("bad"), summary, str(summary))
+    text = summary.read_text(encoding="utf-8")
+    assert text.startswith("earlier command\n\n## evalpin check: exit 2 USAGE_ERROR\n")
+    assert text.count("error: bad") == 1
+
+
+def test_one_file_that_cannot_be_written_is_exit_2_and_hides_no_error(tmp_path: Path) -> None:
+    with pytest.raises(errors.UsageError):
+        deliver(b"x", tmp_path, str(tmp_path))
+    deliver_error(errors.UsageError("bad"), tmp_path, str(tmp_path))
 
 
 def test_report_file_that_cannot_be_written_is_exit_2(tmp_path: Path) -> None:

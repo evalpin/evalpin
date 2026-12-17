@@ -29,3 +29,5 @@ There is no release yet. The current `key_version` is 1.
 - `examples/quickstart/`, a small project that needs no API key.
 - `check --report-md PATH` writes a Markdown report with a row for each metric and the lists of
   stale, missing, and changed recordings. On GitHub Actions, `check` also adds it to the job summary.
+  The report replaces an existing file at `PATH`. If `check` cannot write the file, it exits with 2.
+  A report above 500 KiB is cut, and it says how many items are missing.

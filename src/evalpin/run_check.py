@@ -5,6 +5,7 @@
 provider. The Markdown report is the only file that ``check`` writes.
 """
 
+import contextlib
 import os
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -26,6 +27,7 @@ from evalpin.errors import (
     ConfigIssue,
     Findings,
     KeyMaterialError,
+    UsageError,
     exit_code,
 )
 from evalpin.graders import build_grader
@@ -410,7 +412,8 @@ def run_check(
     config, the files, the score file, or the base ref.
 
     The Markdown report goes to ``report_md`` and to the file that ``GITHUB_STEP_SUMMARY`` names.
-    A run that stops with an error writes a report with the error.
+    A run that stops with an error writes a report with the error. A report file that cannot be
+    written is exit code 2. A bug in the report code is only a warning.
     """
     env = os.environ if environ is None else environ
     summary = env.get(report.SUMMARY_VARIABLE, "")
@@ -418,7 +421,9 @@ def run_check(
         ref = baseref.resolve_base_ref(base_ref, env)
         return _check(config, suites, ref, report_md, summary, emit)
     except Exception as exc:
-        report.deliver_error(exc, report_md, summary)
+        for warning in report.deliver_error(exc, report_md, summary):
+            with contextlib.suppress(Exception):  # the first error can come from emit
+                emit(warning)
         raise
 
 
@@ -473,7 +478,13 @@ def _check(
     notes.extend(f"notice: removed: {name}" for name in removed)
     lines.extend(notes)
     result = _result_line(findings, len(stale), len(missing), below_min, over_max_drop)
-    if report_md is not None or summary:
+    lines.append(result)
+    for line in lines:
+        emit(one_line(line))
+    if report_md is None and not summary:
+        return findings
+    # After the console lines, so that a problem with the report does not hide the result.
+    try:
         data = report.render(
             report.Report(
                 result=result.removeprefix("result: "),
@@ -486,10 +497,13 @@ def _check(
                 fix=fix,
             )
         )
-        lines.extend(report.deliver(data, report_md, summary))
-    lines.append(result)
-    for line in lines:
-        emit(one_line(line))
+        warnings = report.deliver(data, report_md, summary)
+    except UsageError:  # the report file cannot be written
+        raise
+    except Exception as exc:
+        warnings = [report.bug_warning(exc)]
+    for warning in warnings:
+        emit(one_line(warning))
     return findings
 
 

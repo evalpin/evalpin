@@ -5,10 +5,12 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NoReturn
 
 import pytest
 from markdown_it import MarkdownIt
+
+from evalpin import cli, report
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -167,11 +169,24 @@ def test_error_is_in_the_job_summary(repo: Path, tmp_path: Path) -> None:
     ]
 
 
+@pytest.mark.parametrize(("suite", "code"), [("qa", 0), ("nope", 2)])
+def test_report_file_that_is_the_job_summary_keeps_the_earlier_text(
+    repo: Path, tmp_path: Path, suite: str, code: int
+) -> None:
+    summary = tmp_path / "summary.md"
+    summary.write_text("earlier command\n", encoding="utf-8")
+    argv = ("check", "--suite", suite, "--report-md", str(summary))
+    assert evalpin(repo, *argv, GITHUB_STEP_SUMMARY=str(summary)).returncode == code
+    text = summary.read_text(encoding="utf-8")
+    assert text.startswith(f"earlier command\n\n## evalpin check: exit {code} ")
+    assert text.count("## evalpin check: ") == 1
+
+
 def test_report_that_cannot_be_written_is_exit_2(repo: Path, tmp_path: Path) -> None:
     summary = tmp_path / "summary.md"
     result = evalpin(repo, "check", "--report-md", "none/out.md", GITHUB_STEP_SUMMARY=str(summary))
     assert result.returncode == 2
-    assert result.stdout == ""
+    assert result.stdout.endswith("result: exit 0 OK\n")  # the report does not hide the result
     assert "error: cannot write the report none/out.md. No such file or directory." in result.stderr
     assert "exit 2 USAGE_ERROR" in summary.read_text(encoding="utf-8")
 
@@ -189,3 +204,56 @@ def test_stdout_with_only_ascii_keeps_the_exit_code(repo: Path) -> None:
     result = evalpin(repo, "check", PYTHONIOENCODING="ascii")
     assert result.returncode == 3
     assert "    + caf\\xe9 \\u65e5\\u672c\n" in result.stdout
+
+
+# --- a bug in the report code ---
+
+
+def below_min(repo: Path) -> None:
+    (repo / "cases.jsonl").write_text(CASES.replace('"ok"}', '"no"}'), encoding="utf-8")
+    assert evalpin(repo, "record").returncode == 0
+
+
+@pytest.mark.parametrize("name", ["render", "deliver"])
+def test_bug_in_the_report_keeps_the_exit_code_of_the_gate(
+    repo: Path,
+    tmp_path: Path,
+    name: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def broken(*_args: object) -> NoReturn:
+        raise TypeError("boom")
+
+    below_min(repo)
+    monkeypatch.setattr(report, name, broken)
+    argv = ["check", "--config", str(repo / "evalpin.yaml"), "--report-md", str(tmp_path / "r.md")]
+    assert cli.main(argv) == 1
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[-2] == "result: exit 1 GATE_FAILED (1 below min)"
+    assert lines[-1].startswith(
+        "warning: the report is not complete: internal error: TypeError: boom."
+    )
+
+
+def test_bug_in_the_error_report_keeps_the_exit_code(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def broken(_exc: Exception) -> NoReturn:
+        raise TypeError("boom")
+
+    monkeypatch.setattr(report, "render_error", broken)
+    config = str(repo / "evalpin.yaml")
+    assert cli.main(["check", "--config", config, "--suite", "nope"]) == 2
+    captured = capsys.readouterr()
+    assert captured.out.startswith("warning: the report is not complete: internal error: ")
+    assert captured.err.startswith('error: unknown suite "nope".')
+
+
+def test_interrupt_in_the_report_stays_130(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def interrupted(_report: object) -> NoReturn:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(report, "render", interrupted)
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(repo / "summary.md"))
+    assert cli.main(["check", "--config", str(repo / "evalpin.yaml")]) == 130

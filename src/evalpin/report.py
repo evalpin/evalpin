@@ -7,8 +7,9 @@ fence is always longer than the longest run of backticks in the text, and the te
 with no control character. The table has only fixed words, numbers, and validated ids.
 """
 
+import os
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Protocol
@@ -28,9 +29,9 @@ from evalpin.stale import crop
 SUMMARY_VARIABLE: Final = "GITHUB_STEP_SUMMARY"
 # GitHub refuses a job summary of more than 1 MiB for one step.
 MAX_BYTES: Final = 500 * 1024
-# Each of the six sections gets a part of a report that is too long. One limit for the whole text
-# is not enough: many stale recordings could then hide the list of changed recordings.
-_SECTION_BYTES: Final = 80 * 1024
+# The sections of a report that is too long share this. The rest is for the titles and the fixed
+# text. No section can use all of it: many stale recordings must not hide the changed recordings.
+_LISTS_BYTES: Final = MAX_BYTES - 10 * 1024
 # 200 characters of at most 4 bytes for each line: always below MAX_BYTES.
 _MAX_ERROR_LINES: Final = 500
 TRUNCATED: Final = "report truncated"
@@ -156,52 +157,70 @@ def _changed_line(change: _Changed) -> str:
     return f"- {word}: {code_span(crop(change.path))}"
 
 
+def _size(block: str) -> int:
+    """Return the bytes of a block and its line end."""
+    return len(block.encode("utf-8", "backslashreplace")) + 1
+
+
 def _fit(blocks: Sequence[str], what: str, limit: int | None) -> str:
     """Join the blocks. With a limit, leave out the blocks at the end that do not fit."""
-    if limit is None:
-        return "\n".join(blocks)
-    size, kept = 0, 0
-    for block in blocks:
-        size += len(block.encode("utf-8", "backslashreplace")) + 1
-        if size > limit:
-            break
-        kept += 1
-    if kept == len(blocks):
-        return "\n".join(blocks)
-    cut = f"{TRUNCATED}: {len(blocks) - kept} more {what}"
-    return "\n".join([*blocks[:kept], "", cut])
+    size = 0
+    for kept, block in enumerate(blocks):
+        size += _size(block)
+        if limit is not None and size > limit:
+            cut = f"{TRUNCATED}: {len(blocks) - kept} more {what}"
+            return "\n".join([*blocks[:kept], "", cut])
+    return "\n".join(blocks)
 
 
-def _render(report: Report, limit: int | None) -> str:
-    parts = [f"## evalpin check: {report.result}"]
+def _section_limit(sizes: Sequence[int], total: int) -> int:
+    """Return the limit for each section, so that all sections together fit in ``total``.
+
+    A section below the limit is complete, and the large sections share what it leaves.
+    """
+    left = total
+    for n, size in enumerate(sorted(sizes)):
+        share = left // (len(sizes) - n)
+        if size > share:
+            return share
+        left -= size
+    return total
+
+
+def _lists(report: Report) -> dict[str, list[str]]:
+    """Return the blocks of each section. The key is the name in the line of a cut."""
+    return {
+        "metrics": [_row(item) for item in report.metrics],
+        "stale recordings": [_stale_block(item) for item in report.stale],
+        "missing recordings": [f"- {code_span(crop(label))}" for label in report.missing],
+        # Not cropped: the new value is at the end of the line.
+        "differences": [f"- {code_span(line)}" for line in report.differences],
+        "changed recordings": [_changed_line(change) for change in report.changed or ()],
+        "warnings and notices": [f"- {code_span(note)}" for note in report.notes],
+    }
+
+
+def _render(report: Report, lists: Mapping[str, Sequence[str]], limit: int | None) -> str:
+    def section(what: str) -> str:
+        return _fit(lists[what], what, limit)
+
     header = "| Metric | Score | Base | Delta | Gate | Result |\n|---|---|---|---|---|---|\n"
-    parts.append(header + _fit([_row(item) for item in report.metrics], "metrics", limit))
+    parts = [f"## evalpin check: {report.result}", header + section("metrics")]
     if report.stale:
-        blocks = [_stale_block(item) for item in report.stale]
-        parts.append(f"### Stale recordings ({len(blocks)})")
-        parts.append(_fit(blocks, "stale recordings", limit))
+        parts += [f"### Stale recordings ({len(report.stale)})", section("stale recordings")]
     if report.missing:
-        parts.append(f"### Missing recordings ({len(report.missing)})")
-        items = [f"- {code_span(crop(label))}" for label in report.missing]
-        parts.append(_fit(items, "missing recordings", limit))
+        parts += [f"### Missing recordings ({len(report.missing)})", section("missing recordings")]
     if report.stale or report.missing:
         parts.append(_STALE_POLICY)
     if report.differences:
-        parts.append("### The score file does not match the recordings")
-        # Not cropped: the new value is at the end of the line.
-        items = [f"- {code_span(line)}" for line in report.differences]
-        parts.append(_fit(items, "differences", limit))
+        parts += ["### The score file does not match the recordings", section("differences")]
     if report.changed is None:
         parts.append("Changed recordings: not known (no base ref)")
     elif report.changed:
-        parts.append(f"### Changed recordings ({len(report.changed)})")
-        items = [_changed_line(change) for change in report.changed]
-        parts.append(_fit(items, "changed recordings", limit))
+        parts += [f"### Changed recordings ({len(report.changed)})", section("changed recordings")]
         parts.append(_CHANGED_POLICY)
     if report.notes:
-        parts.append("### Warnings and notices")
-        items = [f"- {code_span(note)}" for note in report.notes]
-        parts.append(_fit(items, "warnings and notices", limit))
+        parts += ["### Warnings and notices", section("warnings and notices")]
     if report.fix is not None:
         parts.append(report.fix)
     return "\n\n".join(part.rstrip("\n") for part in parts) + "\n"
@@ -214,8 +233,12 @@ def _to_bytes(text: str) -> bytes:
 
 def render(report: Report) -> bytes:
     """Return the report as UTF-8, at most ``MAX_BYTES`` long."""
-    data = _to_bytes(_render(report, None))
-    return data if len(data) <= MAX_BYTES else _to_bytes(_render(report, _SECTION_BYTES))
+    lists = _lists(report)
+    data = _to_bytes(_render(report, lists, None))
+    if len(data) <= MAX_BYTES:
+        return data
+    sizes = [sum(map(_size, blocks)) for blocks in lists.values()]
+    return _to_bytes(_render(report, lists, _section_limit(sizes, _LISTS_BYTES)))
 
 
 def render_error(exc: Exception) -> bytes:
@@ -243,37 +266,54 @@ def deliver(data: bytes, report_md: Path | None, summary: str) -> list[str]:
 
     A report file that cannot be written is exit 2, because the user asked for it. A job summary
     that cannot be written is a warning: the result of the gate does not depend on it.
+
+    With ``--report-md "$GITHUB_STEP_SUMMARY"`` both are one file. Then the report is appended one
+    time, so the text of an earlier command of the step stays.
     """
+    same = _same_file(report_md, summary)
     if report_md is not None:
         try:
-            report_md.write_bytes(data)
+            if same:
+                _append(report_md, data)
+            else:
+                report_md.write_bytes(data)
         except OSError as exc:
             raise errors.UsageError(
                 f"cannot write the report {one_line(str(report_md))}",
                 why=exc.strerror or type(exc).__name__,
                 fix="Use a path in a folder that exists and that you can write to.",
             ) from None
-    if not summary:
+    if not summary or same:
         return []
     try:
-        # `--report-md "$GITHUB_STEP_SUMMARY"` must not give the report two times.
-        if report_md is None or not _same_file(report_md, Path(summary)):
-            _append(Path(summary), data)
+        _append(Path(summary), data)
     except OSError as exc:
         reason = exc.strerror or type(exc).__name__
         return [f"warning: cannot write the job summary ({SUMMARY_VARIABLE}): {reason}"]
     return []
 
 
-def _same_file(first: Path, second: Path) -> bool:
-    return second.exists() and first.samefile(second)
+def _same_file(report_md: Path | None, summary: str) -> bool:
+    if report_md is None or not summary:
+        return False
+    try:
+        return report_md.samefile(summary)
+    except OSError:  # one of them does not exist yet
+        return os.path.realpath(report_md) == os.path.realpath(summary)
 
 
-def deliver_error(exc: Exception, report_md: Path | None, summary: str) -> None:
-    """Write the report of a failed run. A second error must not hide the first one."""
-    data = render_error(exc)
-    for path, name in ((report_md, ""), (None, summary)):
+def bug_warning(exc: Exception) -> str:
+    """Return the warning for a bug in the report code. The exit code of the run stays."""
+    return f"warning: the report is not complete: {errors.internal_error_line(exc)}"
+
+
+def deliver_error(exc: Exception, report_md: Path | None, summary: str) -> list[str]:
+    """Write the report of a failed run. Return the warnings. A second error never gets out."""
+    try:
+        data = render_error(exc)
         try:
-            deliver(data, path, name)
-        except errors.UsageError:
-            continue
+            return deliver(data, report_md, summary)
+        except errors.UsageError:  # the report file; the job summary can still show the error
+            return deliver(data, None, summary)
+    except Exception as bug:
+        return [bug_warning(bug)]

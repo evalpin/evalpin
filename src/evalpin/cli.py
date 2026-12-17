@@ -407,7 +407,7 @@ def _dispatch(args: list[str], run: _Run, stdout: _SafeStream | None) -> int:
         # Any other exit comes from a library: treat it as an unexpected error. Name the
         # real cause when it is an OS error (for example a broken pipe to a child process).
         return _report_internal(cause if isinstance(cause, OSError) else exc)
-    except Exception as exc:  # the only broad handler of the package (03 section 8.5)
+    except Exception as exc:  # every unexpected error ends here (03 section 8.5)
         return _report_internal(exc)
     else:
         code = result if isinstance(result, int) else int(errors.ExitCode.OK)
