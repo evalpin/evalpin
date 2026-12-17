@@ -1,0 +1,4 @@
+{"id": "q-1", "vars": {"question": "What is the capital of France?"}, "expected": "Paris"}
+{"id": "q-2", "vars": {"question": "How many days are in a week?"}, "expected": "7"}
+{"id": "q-3", "vars": {"question": "Which color do you get from blue and yellow paint?"}, "expected": "green"}
+{"id": "q-4", "vars": {"question": "Which planet is closest to the sun?"}, "expected": "Mercury"}

@@ -1,0 +1,54 @@
+{
+  "cost_usd": 0,
+  "evalpin_version": "0.0.0",
+  "format_version": 1,
+  "key_material": {
+    "base_url": null,
+    "fake": {
+      "default_reply": "I do not know.",
+      "rules": [
+        {
+          "match": "capital of France",
+          "reply": "Paris"
+        },
+        {
+          "match": "days are in a week",
+          "reply": "7"
+        },
+        {
+          "match": "blue and yellow",
+          "reply": "green"
+        },
+        {
+          "match": "closest to the sun",
+          "reply": "Venus"
+        }
+      ]
+    },
+    "key_version": 1,
+    "kind": "completion",
+    "messages": [
+      {
+        "content": "Answer briefly.",
+        "role": "system"
+      },
+      {
+        "content": "What is the capital of France?",
+        "role": "user"
+      }
+    ],
+    "model": "demo-model",
+    "params": {},
+    "provider_type": "fake"
+  },
+  "request_key": "sha256:50d1be6d07695b24c664ea7a86744d1b288a3d60141540c38dc9e0a003857066",
+  "response": {
+    "finish_reason": "stop",
+    "model": "demo-model",
+    "text": "Paris"
+  },
+  "usage": {
+    "input_tokens": 8,
+    "output_tokens": 1
+  }
+}

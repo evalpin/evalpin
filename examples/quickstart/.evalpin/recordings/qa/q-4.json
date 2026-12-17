@@ -1,0 +1,54 @@
+{
+  "cost_usd": 0,
+  "evalpin_version": "0.0.0",
+  "format_version": 1,
+  "key_material": {
+    "base_url": null,
+    "fake": {
+      "default_reply": "I do not know.",
+      "rules": [
+        {
+          "match": "capital of France",
+          "reply": "Paris"
+        },
+        {
+          "match": "days are in a week",
+          "reply": "7"
+        },
+        {
+          "match": "blue and yellow",
+          "reply": "green"
+        },
+        {
+          "match": "closest to the sun",
+          "reply": "Venus"
+        }
+      ]
+    },
+    "key_version": 1,
+    "kind": "completion",
+    "messages": [
+      {
+        "content": "Answer briefly.",
+        "role": "system"
+      },
+      {
+        "content": "Which planet is closest to the sun?",
+        "role": "user"
+      }
+    ],
+    "model": "demo-model",
+    "params": {},
+    "provider_type": "fake"
+  },
+  "request_key": "sha256:a1bf2f4d860a061f1a04ec36777076a27b42c58c1b308e3c7df39d6f624bd5d6",
+  "response": {
+    "finish_reason": "stop",
+    "model": "demo-model",
+    "text": "Venus"
+  },
+  "usage": {
+    "input_tokens": 9,
+    "output_tokens": 1
+  }
+}

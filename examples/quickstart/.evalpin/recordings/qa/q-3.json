@@ -1,0 +1,54 @@
+{
+  "cost_usd": 0,
+  "evalpin_version": "0.0.0",
+  "format_version": 1,
+  "key_material": {
+    "base_url": null,
+    "fake": {
+      "default_reply": "I do not know.",
+      "rules": [
+        {
+          "match": "capital of France",
+          "reply": "Paris"
+        },
+        {
+          "match": "days are in a week",
+          "reply": "7"
+        },
+        {
+          "match": "blue and yellow",
+          "reply": "green"
+        },
+        {
+          "match": "closest to the sun",
+          "reply": "Venus"
+        }
+      ]
+    },
+    "key_version": 1,
+    "kind": "completion",
+    "messages": [
+      {
+        "content": "Answer briefly.",
+        "role": "system"
+      },
+      {
+        "content": "Which color do you get from blue and yellow paint?",
+        "role": "user"
+      }
+    ],
+    "model": "demo-model",
+    "params": {},
+    "provider_type": "fake"
+  },
+  "request_key": "sha256:2d3412b2ec1fcce39161e285e949a95857088f500f0fef5a083fc8fb9b91c0dc",
+  "response": {
+    "finish_reason": "stop",
+    "model": "demo-model",
+    "text": "green"
+  },
+  "usage": {
+    "input_tokens": 12,
+    "output_tokens": 1
+  }
+}
