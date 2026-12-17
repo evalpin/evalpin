@@ -246,7 +246,7 @@ def test_openai_compatible_provider_in_a_planned_call_is_refused(
 ) -> None:
     config = make_project(tmp_path, suites=(("a", 2), ("remote", 2)), extra_provider=True)
 
-    def fail(_config: object) -> None:
+    def fail(_config: object, **_kw: object) -> None:
         raise AssertionError("a provider was built")
 
     monkeypatch.setattr(evalpin.providers, "build_provider", fail)
@@ -285,7 +285,7 @@ def test_provider_error_becomes_provider_failure(
 ) -> None:
     config = make_project(tmp_path, suites=(("s1", 3),))
     stub = StubProvider(fail_on=2)
-    monkeypatch.setattr(evalpin.providers, "build_provider", lambda _c: stub)
+    monkeypatch.setattr(evalpin.providers, "build_provider", lambda _c, **_kw: stub)
     lines: list[str] = []
     with pytest.raises(ProviderFailure) as exc_info:
         go(config, lines)
@@ -306,7 +306,7 @@ def test_no_planned_call_builds_no_provider(
     config = make_project(tmp_path)
     go(config, [])
 
-    def fail(_config: object) -> None:
+    def fail(_config: object, **_kw: object) -> None:
         raise AssertionError("a provider was built")
 
     monkeypatch.setattr(evalpin.providers, "build_provider", fail)
@@ -319,7 +319,7 @@ def test_one_provider_for_each_id_is_closed_after_success(
     config = make_project(tmp_path, suites=(("a", 2), ("b", 2)))
     built: list[StubProvider] = []
 
-    def build(_config: object) -> StubProvider:
+    def build(_config: object, **_kw: object) -> StubProvider:
         built.append(StubProvider())
         return built[-1]
 
@@ -340,7 +340,7 @@ def test_provider_is_closed_when_the_build_of_another_fails(
     (tmp_path / "evalpin.yaml").write_text(text, encoding="utf-8")
     built: list[StubProvider] = []
 
-    def build(_config: object) -> StubProvider:
+    def build(_config: object, **_kw: object) -> StubProvider:
         if built:
             raise RuntimeError("cannot build")
         built.append(StubProvider())
@@ -363,7 +363,7 @@ def test_usage_none_progress_line_and_token_sums(
             usage = Usage(3, 5) if self.calls == 1 else None
             return ProviderResponse(text="ok", usage=usage, finish_reason=None, model=None, raw={})
 
-    monkeypatch.setattr(evalpin.providers, "build_provider", lambda _c: Mixed())
+    monkeypatch.setattr(evalpin.providers, "build_provider", lambda _c, **_kw: Mixed())
     lines: list[str] = []
     go(config, lines)
     assert lines == [
@@ -435,7 +435,7 @@ def test_any_other_exception_still_emits_one_summary_and_closes(
             return super().complete(request)
 
     stub = Boom()
-    monkeypatch.setattr(evalpin.providers, "build_provider", lambda _c: stub)
+    monkeypatch.setattr(evalpin.providers, "build_provider", lambda _c, **_kw: stub)
     lines: list[str] = []
     with pytest.raises(RuntimeError, match="kaput"):
         go(config, lines)
@@ -451,7 +451,7 @@ def test_a_write_error_is_a_usage_error_with_one_summary(
     config = make_project(tmp_path, suites=(("s1", 3),))
     (tmp_path / ".evalpin/recordings/s1/c2.json").mkdir(parents=True)
     stub = StubProvider()
-    monkeypatch.setattr(evalpin.providers, "build_provider", lambda _c: stub)
+    monkeypatch.setattr(evalpin.providers, "build_provider", lambda _c, **_kw: stub)
     lines: list[str] = []
     with pytest.raises(UsageError) as exc_info:
         go(config, lines)
@@ -497,7 +497,7 @@ def test_the_provider_is_closed_on_the_budget_path(
 ) -> None:
     config = make_project(tmp_path, suites=(("s1", 3),))
     stub = StubProvider()
-    monkeypatch.setattr(evalpin.providers, "build_provider", lambda _c: stub)
+    monkeypatch.setattr(evalpin.providers, "build_provider", lambda _c, **_kw: stub)
     with pytest.raises(BudgetExceeded):
         go(config, [], max_calls=1)
     assert stub.closed == 1

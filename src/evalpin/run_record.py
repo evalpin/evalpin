@@ -230,8 +230,8 @@ def run_record(
 
     A run that stops (exit 4 or 5) does not write the score file.
     """
-    # EG-036 applies the spend cap. EG-035 uses environ for keys and the host allowlist.
-    del max_cost, environ
+    # EG-036 applies the spend cap.
+    del max_cost
     if max_calls is not None and max_calls < 1:
         raise CliUsageError("--max-calls must be at least 1", fix="Use a number of 1 or more.")
     plan = _plan(config, suites)
@@ -258,7 +258,9 @@ def run_record(
         try:
             for call in planned:
                 if call.provider_id not in built:
-                    built[call.provider_id] = providers.build_provider(call.provider_config)
+                    built[call.provider_id] = providers.build_provider(
+                        call.provider_config, environ=environ
+                    )
             for call in planned:
                 where = f"{call.suite}/{call.case_id}"
                 if ledger.stop_reason() is not None:

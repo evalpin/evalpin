@@ -110,7 +110,7 @@ def record(config: Path) -> None:
     """Write every recording with the fake provider, then the score file."""
     project = load_project(config)
     for prepared in prepare(project):
-        provider = build_provider(prepared.provider)
+        provider = build_provider(prepared.provider, environ={})
         response = provider.complete(
             ProviderRequest(
                 model=prepared.suite.model,
