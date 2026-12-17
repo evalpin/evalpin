@@ -35,13 +35,18 @@ class ScoreFileError(UsageError):
     """The score file cannot be read."""
 
 
-def _cannot_read(path: Path, why: str) -> ScoreFileError:
-    return ScoreFileError(
-        "the score file cannot be read",
-        where=str(path),
-        why=why,
-        fix="Restore the file from git, or run `evalpin record` to write it again.",
-    )
+_READ_FIX: Final = "Restore the file from git, or run `evalpin record` to write it again."
+_VERSION_FIX: Final = (
+    "Use the evalpin version that wrote the file, or delete the file and record again."
+)
+_BASE_READ_FIX: Final = (
+    "Correct the file on the base branch: run `evalpin record` there, then commit the file."
+)
+_BASE_VERSION_FIX: Final = "Use the evalpin version that the base branch uses."
+
+
+def _cannot_read(where: str, why: str, fix: str = _READ_FIX) -> ScoreFileError:
+    return ScoreFileError("the score file cannot be read", where=where, why=why, fix=fix)
 
 
 class ScoreFileVersionError(UsageError):
@@ -160,7 +165,7 @@ def _reject_constant(name: str) -> object:
     raise ValueError(message)
 
 
-def _check_version(path: Path, text: str) -> None:
+def _check_version(text: str, *, where: str, fix: str) -> None:
     """Raise ``ScoreFileVersionError`` if the file names another version.
 
     This runs before the strict parse, because the file of another version can have floats or
@@ -183,9 +188,40 @@ def _check_version(path: Path, text: str) -> None:
     raise ScoreFileVersionError(
         f"the score file has format_version {shown}, "
         f"and this evalpin reads format_version {FORMAT_VERSION}",
-        where=str(path),
-        fix="Use the evalpin version that wrote the file, or delete the file and record again.",
+        where=where,
+        fix=fix,
     )
+
+
+def _parse(raw: bytes, *, where: str, read_fix: str, version_fix: str) -> ScoreFile:
+    """Validate the bytes of a score file. ``where`` and the fixes go into the error."""
+    try:
+        text = raw.decode("utf-8-sig")
+        _check_version(text, where=where, fix=version_fix)
+        loaded = json.loads(
+            text,
+            object_pairs_hook=_no_duplicates,
+            parse_float=_reject_float,
+            parse_constant=_reject_constant,
+        )
+        return ScoreFile.model_validate(loaded)
+    except ValidationError as exc:
+        errors = exc.errors()
+        first = errors[0] if errors else None
+        field = ".".join(str(part) for part in first["loc"]) if first else ""
+        detail = f"{field}: {first['msg']}" if first else "invalid score file"
+        raise _cannot_read(where, detail, read_fix) from exc
+    except (ValueError, RecursionError) as exc:  # UnicodeDecodeError and JSONDecodeError
+        raise _cannot_read(where, f"{type(exc).__name__}: {exc}", read_fix) from exc
+
+
+def parse_base_score_file(raw: bytes, *, where: str) -> ScoreFile:
+    """Validate the score file of the base branch. ``where`` names the file and the ref.
+
+    Raise the errors of ``read_score_file``. A base file that cannot be read is never the same
+    as no base file: the comparison would stop with no failure.
+    """
+    return _parse(raw, where=where, read_fix=_BASE_READ_FIX, version_fix=_BASE_VERSION_FIX)
 
 
 def read_score_file(path: Path) -> ScoreFile | None:
@@ -199,25 +235,8 @@ def read_score_file(path: Path) -> ScoreFile | None:
     except FileNotFoundError:
         return None
     except OSError as exc:
-        raise _cannot_read(path, f"{type(exc).__name__}: {exc.strerror or exc}") from exc
-    try:
-        text = raw.decode("utf-8-sig")
-        _check_version(path, text)
-        loaded = json.loads(
-            text,
-            object_pairs_hook=_no_duplicates,
-            parse_float=_reject_float,
-            parse_constant=_reject_constant,
-        )
-        return ScoreFile.model_validate(loaded)
-    except ValidationError as exc:
-        errors = exc.errors()
-        first = errors[0] if errors else None
-        where = ".".join(str(part) for part in first["loc"]) if first else ""
-        detail = f"{where}: {first['msg']}" if first else "invalid score file"
-        raise _cannot_read(path, detail) from exc
-    except (ValueError, RecursionError) as exc:  # UnicodeDecodeError and JSONDecodeError
-        raise _cannot_read(path, f"{type(exc).__name__}: {exc}") from exc
+        raise _cannot_read(str(path), f"{type(exc).__name__}: {exc.strerror or exc}") from exc
+    return _parse(raw, where=str(path), read_fix=_READ_FIX, version_fix=_VERSION_FIX)
 
 
 def _suites_data(suites: Mapping[str, SuiteEntry]) -> dict[str, JsonValue]:
