@@ -1,7 +1,9 @@
 # How evalpin works
 
 This page explains the idea of evalpin, and what a green check proves. It also helps you to set a gate.
-The [reference](reference.md) has the exact rules of the config, the files, and the exit codes.
+The [reference](reference.md) has the exact rules of the config, the files, and the exit codes. The
+[CI recipe](ci-recipe.md) has a job for GitHub Actions.
+If you did not use evalpin before, start with the [quickstart](../README.md#quickstart).
 
 > **Privacy warning.** A recording holds the full prompt and the full reply of the model as plain text.
 > You commit it, and your repository can be public. Do not put secrets or personal data in cases or
@@ -114,7 +116,8 @@ mistakes. It does not stop a person who wants to deceive the reviewer.
   request key is correct. Then it writes the new score, and the check passes.
 - **It does not prove that the gate is as strict as before.** `check` reads the gate from the pull request.
   A pull request can lower `min`, raise `max_drop`, or remove a gate, a grader, a suite, or a case.
-  It can also make a grader less strict, or change an `expected` value. `check` still passes.
+  It can also make a grader less strict, change an `expected` value, or add easy cases. `check` still
+  passes. It prints a line for [most of the changes of cases](#what-a-reviewer-must-read).
   [Issue #59](https://github.com/evalpin/evalpin/issues/59) plans a "Gate weakened" section.
 - **It does not prove that `max_drop` ran.** `max_drop` needs a base score of the same grader. If there is
   none, for example after a new name or a changed option, `check` applies only `min`. A notice or a
@@ -149,6 +152,19 @@ Read the diff of these files before you merge. The check cannot do this work.
   - the number of replies with a `finish_reason` that is not `stop`, for example a reply that the output
     limit cut
 
+#### Changes of cases that give no line
+
+In these conditions, `check` does not print `cases file changed`. A different number of cases always gives
+a warning, if the base score file has the same grader.
+
+- `evalpin.yaml` names another cases file that the base branch already has. The diff of `evalpin.yaml`
+  shows this.
+- The path of the cases file goes through a symbolic link outside the folder of `evalpin.yaml`, and the
+  pull request changes that link. The diff shows the link.
+- The cases are in a git submodule, and the pull request uses a different commit of the submodule. The diff
+  shows only the two commit ids. Read the diff of the submodule too.
+- git does not track the cases file, for example because a step of the CI job makes it.
+
 ### Three controls for recordings
 
 1. The reviewer reads the diff of each reply.
@@ -175,6 +191,8 @@ diff first.
    recording with a correct key, so a false reply stays if you do not delete the file.
 4. Run `evalpin record --max-cost <USD>`. The flag replaces the spend cap of the config.
 5. Read the new replies, and commit the recordings and the score file.
+
+The CI recipe has [the commands for these steps](ci-recipe.md#steps-for-the-maintainer).
 
 Never give the API key to a workflow that runs the code of a fork. Do not use the trigger
 `pull_request_target` for this.
@@ -240,6 +258,8 @@ With 7 cases, 1/7 is 0.142857. Round it up, and set `max_drop: 0.1429`.
 ### Number of cases and noise
 
 - With 4 cases, one reply is 0.25 of the score. That is too coarse for `max_drop`. Use 20 cases or more.
+- A score has 4 decimal places, and a half is rounded up. With 20,000 cases or more, one wrong reply can
+  give the score 1.0000, and `min: 1.0` passes. Use more than one suite for so many cases.
 - The graders are deterministic. The same recording always gives the same score.
 - The model is not deterministic. A new recording of the same request can give a different reply, also with
   `temperature: 0`. This noise enters the score when you run `record`.

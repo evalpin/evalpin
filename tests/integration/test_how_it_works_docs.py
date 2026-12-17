@@ -21,6 +21,7 @@ from evalpin.scoring import MetricScore, apply_gate, format_units, gate_units, t
 ROOT: Final = Path(__file__).resolve().parents[2]
 PAGE: Final = ROOT / "docs" / "how-it-works.md"
 TEXT: Final = PAGE.read_text(encoding="utf-8")
+BLOB: Final = "https://github.com/evalpin/evalpin/blob/main/"
 
 
 def prose(text: str) -> str:
@@ -45,6 +46,22 @@ def test_links_to_files_and_headings_resolve(page: Path) -> None:
         assert file.is_file(), target
         if anchor:
             assert anchor in anchors(file), target
+
+
+def test_readme_links_are_absolute_and_resolve() -> None:
+    """PyPI shows the README too, and a relative link does not work there."""
+    targets = re.findall(
+        r"\]\(([^)\s]+)\)", prose((ROOT / "README.md").read_text(encoding="utf-8"))
+    )
+    assert [t for t in targets if not t.startswith(("https://", "#"))] == []
+    local = [t.removeprefix(BLOB) for t in targets if t.startswith(BLOB)]
+    pages = {f"docs/{page.name}" for page in (ROOT / "docs").glob("*.md")}
+    assert pages <= {target.partition("#")[0] for target in local}
+    for target in [*local, *(f"README.md{t}" for t in targets if t.startswith("#"))]:
+        name, _, anchor = target.partition("#")
+        assert (ROOT / name).is_file(), target
+        if anchor:
+            assert anchor in anchors(ROOT / name), target
 
 
 def test_worked_example_of_the_gate() -> None:

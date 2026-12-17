@@ -37,7 +37,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.15"
-      - run: uvx --from git+https://github.com/evalpin/evalpin@72bd43bb9cf4b9a033068e9cea67be8aa9f0b795 evalpin check
+      - run: uvx --from git+https://github.com/evalpin/evalpin@f64575804f6d7c049b3c6b3ff55733e2ad80beda evalpin check
 ```
 
 - `fetch-depth: 0` gets the base branch. `max_drop` and the list of changed recordings need it.
@@ -58,7 +58,7 @@ To keep the report as a file, replace the last step with these two steps:
 
 <!-- steps: report -->
 ```yaml
-      - run: uvx --from git+https://github.com/evalpin/evalpin@72bd43bb9cf4b9a033068e9cea67be8aa9f0b795 evalpin check --report-md evalpin-report.md
+      - run: uvx --from git+https://github.com/evalpin/evalpin@f64575804f6d7c049b3c6b3ff55733e2ad80beda evalpin check --report-md evalpin-report.md
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -104,11 +104,16 @@ yourself. Make two changes in the workflow:
    ```yaml
          - env:
              QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
-           run: uvx --from git+https://github.com/evalpin/evalpin@72bd43bb9cf4b9a033068e9cea67be8aa9f0b795 evalpin check ${QUEUE_BASE:+--base-ref "$QUEUE_BASE"}
+           run: uvx --from git+https://github.com/evalpin/evalpin@f64575804f6d7c049b3c6b3ff55733e2ad80beda evalpin check ${QUEUE_BASE:+--base-ref "$QUEUE_BASE"}
    ```
 
 In a pull request, `QUEUE_BASE` is empty, and `check` uses `GITHUB_BASE_REF`. The same rule applies to
 each other event with no base branch, such as `push` or `workflow_dispatch`: use `--base-ref`.
+
+For a branch, write `--base-ref origin/main`, not `--base-ref main`. The clone of a CI job can have no local
+branch `main`. Then `check` exits with 2, or it uses a tag with the name `main`. On a `push` to `main`,
+`origin/main` is the new commit itself. Give `check` the commit before the push, which GitHub has in
+`github.event.before`. Use `env` for it, as in the step above.
 
 ## Problems that can hide a failure
 
@@ -120,6 +125,7 @@ In these conditions, GitHub can show a green check when you expect a failure.
 | `python -m evalpin check` | Python can load a file of the pull request, such as `pydantic.py`, in place of the installed package. | Use the command `evalpin` or `uvx`. |
 | The pull request renames the folder of `evalpin.yaml` | The base branch has no score file at the new path. `check` applies only `min` and prints a warning. | Rename the folder in a separate pull request that changes no prompt, case, or recording. |
 | `.evalpin/` is a git submodule | The base branch never has a score file at this path. Each run has the same warning, and `max_drop` never applies. | Commit `.evalpin/` in the repository of `evalpin.yaml`. |
+| The cases are in a git submodule | The default checkout gets no submodules, and `check` exits with 2. If you set `submodules: true`, a different commit of the submodule gives no line `cases file changed`. | Keep the cases in the repository of `evalpin.yaml`. If you cannot, read the diff of the submodule. |
 | The full project is in a git submodule | `origin/main` is the branch of the submodule, not of the parent repository. There is no warning. | Run `check` in the pull requests of the submodule repository. |
 
 Read the lines that start with `warning:` and `notice:` in the report, also when the job is green. They
@@ -151,7 +157,7 @@ CAUTION: `evalpin record` uses your API key and your money with the config of th
 2. Install evalpin from a commit that you trust. Do this before you get the pull request:
 
    ```bash
-   uv tool install git+https://github.com/evalpin/evalpin@72bd43bb9cf4b9a033068e9cea67be8aa9f0b795
+   uv tool install git+https://github.com/evalpin/evalpin@f64575804f6d7c049b3c6b3ff55733e2ad80beda
    ```
 
 3. Get the pull request. In this example, it has the number 123 and the base branch `main`:
@@ -216,7 +222,8 @@ and read the key.
 
 ### The workflow
 
-Copy this text to `.github/workflows/live-refresh.yml`:
+Copy this text to `.github/workflows/live-refresh.yml`. It works only if `evalpin.yaml` is in the top folder
+of the repository:
 
 <!-- workflow: live refresh -->
 ```yaml
@@ -248,7 +255,7 @@ jobs:
           version: "0.13.15"
           enable-cache: false
       - name: Install evalpin, with no secret in this step
-        run: uv tool install git+https://github.com/evalpin/evalpin@72bd43bb9cf4b9a033068e9cea67be8aa9f0b795
+        run: uv tool install git+https://github.com/evalpin/evalpin@f64575804f6d7c049b3c6b3ff55733e2ad80beda
       - name: Record the suite again
         env:
           SUITE: ${{ inputs.suite }}

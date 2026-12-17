@@ -16,10 +16,12 @@ needs no API key and no account.
 3. `evalpin check` runs in CI. It compares each recording with the request that your files give
    now, and it calculates the scores again from the recordings. Then it compares the scores with
    the gate and with the base branch. It makes no network call.
-4. If you change the prompt, the model, or a case, the recordings are stale. The check fails until
-   you run `evalpin record` again and commit the result.
+4. If you change the prompt, the model, or the `vars` of a case, the recordings are stale. The check
+   fails until you run `evalpin record` again and commit the result.
 
-So a reviewer sees each change of a model reply as a diff in the pull request.
+So a reviewer sees each change of a model reply as a diff in the pull request. [How evalpin
+works](https://github.com/evalpin/evalpin/blob/main/docs/how-it-works.md) explains what a green
+check proves, and what it does not prove.
 
 ## Quickstart
 
@@ -34,7 +36,8 @@ git clone --depth 1 https://github.com/evalpin/evalpin
 uv tool install ./evalpin
 ```
 
-You can also use `pipx install ./evalpin`. `pipx` needs Python 3.12 or newer.
+You can also use `pipx install ./evalpin`. `pipx` needs Python 3.12 or newer. If your shell does not
+find the command `evalpin`, run `uv tool update-shell` and open a new terminal.
 
 ### 2. Copy the example and check it
 
@@ -58,7 +61,8 @@ result: exit 0 OK
 
 ### 3. Change the prompt
 
-The recordings are now stale, and the check fails.
+The recordings are now stale, and the check fails. `sed` keeps the old prompt in
+`prompts/qa.yaml.bak`. You can delete this file.
 
 <!-- ci:quickstart -->
 ```bash
@@ -117,9 +121,15 @@ gate:
   max_drop: 0.1   # fail if the score is more than 0.1 below the score on the base branch
 ```
 
+The score file also holds the gate. So run `evalpin record` after you change the gate, and commit
+the score file. This makes no call to the provider.
+
 `max_drop` needs a base branch. In a pull request on GitHub, evalpin reads its name from
 `GITHUB_BASE_REF`. On your computer, use `evalpin check --base-ref origin/main`. evalpin reads the
 file `.evalpin/scores.json` of that branch with `git`.
+
+If you use `--base-ref` in CI, write `origin/main`, not `main`. The clone of a CI job can have no
+local branch `main`, and then `main` can be the name of a tag.
 
 In this example, a change of the provider settings made one more reply wrong. The score dropped from
 0.75 to 0.50, and the check exits with 1:
@@ -158,8 +168,9 @@ live:
   max_cost_usd: 0.01
 ```
 
-In the suite, set `provider: openai`, `model: your-model`, and `params: {max_tokens: 300}`. Then
-run `evalpin record`.
+In the suite, set `provider: openai`, `model: your-model`, and `params: {max_tokens: 300}`. Replace
+`your-model` with the name of a model of your provider, in the suite and in `prices`. Put your API
+key in the environment variable `OPENAI_API_KEY`. Then run `evalpin record`.
 
 - `record` calculates the worst-case cost before the first call. If it is above the cap, `record`
   makes no call and exits with 4.
@@ -172,9 +183,10 @@ run `evalpin record`.
 
 ## Run the check in CI
 
-This job has three steps, and it needs no secret. `fetch-depth: 0` gets the base branch, which
-`max_drop` needs. There is no release yet, so the job installs evalpin from a commit of this
-repository.
+Commit `evalpin.yaml`, the prompts, the cases, and `.evalpin/` to your repository. Then copy this
+text to `.github/workflows/evalpin.yml`. The job has three steps, and it needs no secret. It runs
+`check` in the top folder of the repository. `fetch-depth: 0` gets the base branch, which `max_drop`
+needs. There is no release yet, so the job installs evalpin from a commit of this repository.
 
 ```yaml
 name: evalpin
@@ -183,6 +195,7 @@ permissions: {}
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -193,11 +206,14 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.15"
-      - run: uvx --from git+https://github.com/evalpin/evalpin@72bd43bb9cf4b9a033068e9cea67be8aa9f0b795 evalpin check
+      - run: uvx --from git+https://github.com/evalpin/evalpin@f64575804f6d7c049b3c6b3ff55733e2ad80beda evalpin check
 ```
 
-The [CI recipe](docs/ci-recipe.md) has more: the report file, a merge queue, pull requests from forks,
-and a workflow that makes new recordings.
+Then make the job `check` a required status check. If not, a person can merge a red pull request.
+
+The [CI recipe](https://github.com/evalpin/evalpin/blob/main/docs/ci-recipe.md) has more: a config
+in a subfolder, the report file, a merge queue, pull requests from forks, and a workflow that makes
+new recordings.
 
 ## Exit codes
 
@@ -217,6 +233,17 @@ and a workflow that makes new recordings.
   `max_drop`, or remove the gate, the grader, or the suite. Read each change of `evalpin.yaml`
   before you merge. A warning for such a change is planned
   ([#59](https://github.com/evalpin/evalpin/issues/59)).
+- **A pull request can make its cases easier, and `check` still passes.** It can delete a case,
+  change an `expected` value, or add easy cases. Then the score goes up. `check` compares the cases
+  with the base branch and prints lines such as these. They do not change the exit code:
+
+  ```text
+  warning: qa/exact-answer: the number of cases changed: base 4, now 2
+  notice: cases file changed: cases/qa.jsonl
+  ```
+
+  Read the diff of the cases before you merge.
+  [Some changes give no such line](https://github.com/evalpin/evalpin/blob/main/docs/how-it-works.md#changes-of-cases-that-give-no-line).
 - There are two graders. `exact` compares the full reply with the expected text of the case, and
   `contains` looks for the expected text in the reply. No grader uses a model.
 - `record` was tested only with the `fake` provider and with a local test server. It was not tested
@@ -227,6 +254,8 @@ and a workflow that makes new recordings.
 - Recordings hold your prompts and the model replies as plain text. Do not record private data.
 - A small number of cases gives a coarse score. With 4 cases, one wrong reply changes the score by
   0.25.
+- A score has 4 decimal places. In a suite with 20,000 cases or more, one wrong reply can give the
+  score 1.0000, and `min: 1.0` passes.
 
 ## Alternatives and when to use them
 
@@ -302,6 +331,12 @@ platform. Use it also when you write your evaluations in TypeScript or Go.
 
 ## More
 
-- [Changelog](CHANGELOG.md)
-- [Security policy](SECURITY.md)
-- License: [Apache-2.0](LICENSE)
+- [How evalpin works](https://github.com/evalpin/evalpin/blob/main/docs/how-it-works.md): the terms,
+  the trust model, how to choose `min` and `max_drop`, and privacy
+- [Reference](https://github.com/evalpin/evalpin/blob/main/docs/reference.md): the config, the
+  files, the exit codes, and the request key
+- [CI recipe](https://github.com/evalpin/evalpin/blob/main/docs/ci-recipe.md): GitHub Actions,
+  forks, and new recordings
+- [Changelog](https://github.com/evalpin/evalpin/blob/main/CHANGELOG.md)
+- [Security policy](https://github.com/evalpin/evalpin/blob/main/SECURITY.md)
+- License: [Apache-2.0](https://github.com/evalpin/evalpin/blob/main/LICENSE)
