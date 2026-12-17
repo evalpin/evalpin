@@ -5,6 +5,7 @@ the tests that need a real transport: proxy variables, timeout, reset, refused, 
 """
 
 import ast
+import base64
 import gzip
 import json
 import logging
@@ -850,6 +851,44 @@ def test_key_piece_drops_the_text(echo: str) -> None:
     with _provider(_json_reply(body, status=400)) as provider, pytest.raises(BadRequest) as info:
         provider.complete(_request())
     assert str(info.value) == "HTTP 400 from api.openai.com"
+
+
+@pytest.mark.parametrize("before", ["", "x", "xy", "Bearer ", "Basic user:"])
+@pytest.mark.parametrize("encode", [base64.b64encode, base64.urlsafe_b64encode])
+@pytest.mark.parametrize("key", [KEY, "sk-~~~???>>>~~~???>>>", "abcde"])
+def test_the_key_in_base64_drops_the_text(
+    before: str, encode: Callable[[bytes], bytes], key: str
+) -> None:
+    echo = "hdr " + encode(f"{before}{key} tail".encode()).decode()
+    body = {"error": {"message": echo}}
+    provider = OpenAICompatibleProvider(
+        base_url=BASE,
+        api_key=SecretStr(key),
+        environ={},
+        transport=httpx.MockTransport(_json_reply(body, status=500)),
+    )
+    try:
+        with pytest.raises(ServerError) as info:
+            provider.complete(_request())
+    finally:
+        provider.close()
+    assert str(info.value) == "HTTP 500 from api.openai.com"
+
+
+def test_a_base64_piece_of_the_key_drops_the_text() -> None:
+    piece = base64.b64encode(f"Bearer {KEY}".encode()).decode()[12:24]
+    body = {"error": {"message": f"hdr {piece}..."}}
+    with _provider(_json_reply(body, status=500)) as provider, pytest.raises(ServerError) as info:
+        provider.complete(_request())
+    assert str(info.value) == "HTTP 500 from api.openai.com"
+
+
+def test_other_base64_text_is_kept_with_a_key() -> None:
+    echo = "id " + base64.b64encode(b"Bearer of another value").decode()
+    body = {"error": {"message": echo}}
+    with _provider(_json_reply(body, status=500)) as provider, pytest.raises(ServerError) as info:
+        provider.complete(_request())
+    assert str(info.value) == f"HTTP 500 from api.openai.com: {echo}"
 
 
 def test_normal_message_is_kept_with_a_key() -> None:

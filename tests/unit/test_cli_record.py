@@ -91,7 +91,7 @@ def test_unknown_suite_exits_2(tmp_path: Path, capsys: pytest.CaptureFixture[str
     config = make_project(tmp_path)
     assert cli.main(["record", "--config", str(config), "--suite", "nope"]) == 2
     captured = capsys.readouterr()
-    assert captured.err == 'error: unknown suite "nope". Use one of these suites: s1, s2.\n'
+    assert captured.err == 'error: unknown suite "nope". Use one of: s1, s2.\n'
     assert captured.out == ""
     assert recorded(tmp_path) == []
 

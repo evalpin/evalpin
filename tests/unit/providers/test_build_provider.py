@@ -91,8 +91,9 @@ def test_openai_compatible_is_built() -> None:
 
 @pytest.mark.parametrize("environ", [{}, {"MY_KEY": ""}])
 def test_openai_compatible_key_missing_or_empty(environ: dict[str, str]) -> None:
-    with pytest.raises(ValueError, match="MY_KEY"):
+    with pytest.raises(ValueError, match="api_key_env") as info:
         build_provider(_openai_config(), environ=environ)
+    assert "MY_KEY" not in str(info.value)
 
 
 def test_openai_compatible_host_not_allowed() -> None:

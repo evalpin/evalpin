@@ -19,7 +19,6 @@ from evalpin.config import (
     OpenAICompatibleProviderConfig,
     Project,
     ProviderConfig,
-    SuiteFiles,
     load_project,
 )
 from evalpin.errors import (
@@ -32,7 +31,6 @@ from evalpin.errors import (
     ensure_no_secret,
     register_secret,
 )
-from evalpin.graders import build_grader
 from evalpin.keys import build_key_material, request_key
 from evalpin.ledger import (
     Ledger,
@@ -52,7 +50,8 @@ from evalpin.recordings import (
     write_recording,
 )
 from evalpin.render import make_environment, render_suite
-from evalpin.scoring import MetricScore, format_units, score_metric
+from evalpin.run_check import evaluate
+from evalpin.scoring import MetricScore, format_units
 
 # The provider refused the request, so it bills nothing (02 section 11.1 rule 4).
 _FREE_STATUSES = frozenset({400, 401, 403, 404, 429})
@@ -82,9 +81,7 @@ class _PlannedCall:
 
 @dataclass(frozen=True, slots=True)
 class _Plan:
-    project: Project
-    selected: tuple[SuiteFiles, ...]
-    request_keys: dict[tuple[str, str], str]  # (suite, case id) -> current key
+    project: Project  # only the selected suites
     calls: list[_PlannedCall]
 
 
@@ -118,19 +115,29 @@ def _failed_attempt_cost(exc: Exception, worst: Decimal, price: ModelPrice) -> D
     return worst
 
 
-def _key_problem(config: OpenAICompatibleProviderConfig, environ: Mapping[str, str]) -> str | None:
-    """Return why the API key cannot be used, naming the variable but never the value."""
+def _key_field(provider_id: str) -> str:
+    """Return the config field that names the variable of the key.
+
+    Messages show the field and not its value, because a user can paste the key into it.
+    """
+    return f"providers.{provider_id}.api_key_env"
+
+
+def _key_problem(
+    provider_id: str, config: OpenAICompatibleProviderConfig, environ: Mapping[str, str]
+) -> str | None:
+    """Return why the API key cannot be used, with the config field but never a value."""
     from evalpin.providers.openai_compat import key_host_problem  # lazy import: 03 section 5.4
 
     host_problem = key_host_problem(config.base_url, environ)
     if host_problem is not None:
         return host_problem
-    name = config.api_key_env
-    value = environ.get(name)
+    variable = f"The environment variable that {_key_field(provider_id)} names"
+    value = environ.get(config.api_key_env)
     if not value:
-        return f"The environment variable {name} is not set or is empty."
+        return f"{variable} is not set or is empty."
     if not all(0x21 <= ord(char) <= 0x7E for char in value):
-        return f"The environment variable {name} must hold printable ASCII characters only."
+        return f"{variable} must hold printable ASCII characters only."
     return None
 
 
@@ -203,7 +210,7 @@ def _live_rules(
                 where=where,
                 fix=f'Add the model to prices of the provider "{call.provider_id}".',
             )
-        problem = _key_problem(config, environ)
+        problem = _key_problem(call.provider_id, config, environ)
         if problem is not None:
             raise LiveRulesError(
                 f'the API key of the provider "{call.provider_id}" cannot be used',
@@ -234,42 +241,19 @@ def _announce_providers(planned: Sequence[_PlannedCall], emit: Callable[[str], N
             continue
         seen.add(call.provider_id)
         host = (urlsplit(config.base_url).hostname or "").lower()
-        emit(f"provider {call.provider_id}: host {host}, key from {config.api_key_env}")
-
-
-def _select(project_names: Sequence[str], suites: Sequence[str]) -> list[str]:
-    for name in suites:
-        if name not in project_names:
-            raise CliUsageError(
-                f'unknown suite "{name}"',
-                fix=f"Use one of these suites: {', '.join(project_names)}.",
-            )
-    if not suites:
-        return list(project_names)
-    wanted = set(suites)
-    return [name for name in project_names if name in wanted]
+        emit(f"provider {call.provider_id}: host {host}, key from {_key_field(call.provider_id)}")
 
 
 def _plan(config: Path, suites: Sequence[str], environ: Mapping[str, str]) -> _Plan:
-    project = load_project(config)
+    project = load_project(config, suites=suites)
     config_data = project.loaded.config
-    names = [files.suite.name for files in project.suites]
-    selected = set(_select(names, suites))
     # Before any prompt is rendered, because an error can show the text of a prompt.
     _register_keys(
-        (
-            config_data.providers[files.suite.provider]
-            for files in project.suites
-            if files.suite.name in selected
-        ),
-        environ,
+        (config_data.providers[files.suite.provider] for files in project.suites), environ
     )
-    request_keys: dict[tuple[str, str], str] = {}
     planned: list[_PlannedCall] = []
     for files in project.suites:
         suite = files.suite
-        if suite.name not in selected:
-            continue
         provider_config = config_data.providers[suite.provider]
         rendered = render_suite(make_environment(), files)
         for case, messages in zip(files.cases, rendered, strict=True):
@@ -282,7 +266,6 @@ def _plan(config: Path, suites: Sequence[str], environ: Mapping[str, str]) -> _P
                     f"{where}: the request cannot be used as key material",
                     why=exc.why or exc.what,
                 ) from None
-            request_keys[suite.name, case.id] = key
             path = recording_path(project.loaded.root, suite.name, case.id)
             if isinstance(classify(path, key), Fresh):
                 continue
@@ -305,12 +288,7 @@ def _plan(config: Path, suites: Sequence[str], environ: Mapping[str, str]) -> _P
                     display,
                 )
             )
-    return _Plan(
-        project=project,
-        selected=tuple(files for files in project.suites if files.suite.name in selected),
-        request_keys=request_keys,
-        calls=planned,
-    )
+    return _Plan(project=project, calls=planned)
 
 
 def _read_old_scores(plan: _Plan) -> scorefile.ScoreFile | None:
@@ -323,7 +301,7 @@ def _read_old_scores(plan: _Plan) -> scorefile.ScoreFile | None:
     try:
         return scorefile.read_score_file(score_file_path(plan.project.loaded.root))
     except scorefile.ScoreFileError as exc:
-        if len(plan.selected) == len(plan.project.suites):
+        if len(plan.project.suites) == len(plan.project.loaded.config.suites):
             return None
         raise UsageError(
             "cannot read the score file, and --suite keeps its other entries",
@@ -332,27 +310,16 @@ def _read_old_scores(plan: _Plan) -> scorefile.ScoreFile | None:
         ) from None
 
 
-def _score(plan: _Plan) -> list[MetricScore]:
-    """Score the selected suites from the recordings on disk."""
-    root = plan.project.loaded.root
-    metrics: list[MetricScore] = []
-    for files in plan.selected:
-        name = files.suite.name
-        outputs: dict[str, str] = {}
-        for case in files.cases:
-            path = recording_path(root, name, case.id)
-            status = classify(path, plan.request_keys[name, case.id])
-            if not isinstance(status, Fresh):
-                raise UsageError(
-                    f"the recording {path.relative_to(root).as_posix()} changed during the run",
-                    fix="Run record again.",
-                )
-            outputs[case.id] = status.recording.response.text
-        metrics.extend(
-            score_metric(name, build_grader(grader), files.cases, outputs, gate=grader.gate)
-            for grader in files.suite.graders
-        )
-    return metrics
+def _score(plan: _Plan) -> tuple[MetricScore, ...]:
+    """Score the suites of the plan from the recordings on disk, with the code of ``check``."""
+    evaluation = evaluate(plan.project)
+    for item in evaluation.cases:
+        if not isinstance(item.status, Fresh):
+            name = item.prepared.path.relative_to(plan.project.loaded.root).as_posix()
+            raise UsageError(
+                f"the recording {name} changed during the run", fix="Run record again."
+            )
+    return evaluation.metrics
 
 
 def _score_file_name(plan: _Plan) -> str:
@@ -366,7 +333,7 @@ def _finish(plan: _Plan, old: scorefile.ScoreFile | None, emit: Callable[[str], 
     new = scorefile.updated(
         old,
         scorefile.from_metrics(metrics),
-        config_suites=[files.suite.name for files in plan.project.suites],
+        config_suites=[suite.name for suite in plan.project.loaded.config.suites],
     )
     try:
         scorefile.write_if_changed(score_file_path(plan.project.loaded.root), new)

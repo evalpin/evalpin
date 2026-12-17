@@ -13,6 +13,7 @@ import evalpin.providers
 from evalpin.errors import (
     BudgetExceeded,
     CliUsageError,
+    EvalpinError,
     KeyMaterialError,
     LiveRulesError,
     ProviderFailure,
@@ -243,13 +244,21 @@ def test_suite_selection(tmp_path: Path) -> None:
     assert not (tmp_path / ".evalpin/recordings/a").exists()
 
 
+def test_a_broken_file_of_another_suite_does_not_stop_the_run(tmp_path: Path) -> None:
+    config = make_project(tmp_path, suites=(("a", 2), ("b", 2)))
+    (tmp_path / "prompts/a.yaml").write_text("messages: 1\n")
+    assert go(config, [], suites=("b",)).calls == 2
+    with pytest.raises(EvalpinError):
+        go(config, [])
+
+
 def test_unknown_suite_is_a_usage_error_and_writes_nothing(tmp_path: Path) -> None:
     config = make_project(tmp_path, suites=(("a", 2), ("b", 2)))
     with pytest.raises(CliUsageError) as exc_info:
         go(config, [], suites=("b", "zzz"))
     assert exc_info.value.exit_code == 2
     assert exc_info.value.what == 'unknown suite "zzz"'
-    assert exc_info.value.fix == "Use one of these suites: a, b."
+    assert exc_info.value.fix == "Use one of: a, b."
     assert files_in(tmp_path) == []
 
 

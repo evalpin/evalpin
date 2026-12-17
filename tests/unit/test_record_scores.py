@@ -7,9 +7,12 @@ from typing import Any
 import pytest
 
 import evalpin.providers
+import evalpin.run_record as run_record_module
+from evalpin.config import Project
 from evalpin.errors import BudgetExceeded, ProviderFailure, UsageError
 from evalpin.messages import ProviderRequest, ProviderResponse
 from evalpin.paths import recording_path, score_file_path
+from evalpin.run_check import Evaluation, evaluate
 from evalpin.run_record import RecordResult, run_record
 
 _RULES = {"q-1": "one", "q-2": "two", "q-3": "three"}
@@ -116,6 +119,21 @@ def test_suite_keeps_the_other_entries_and_a_removed_suite_goes(tmp_path: Path) 
     assert suites["b"] == old_b
     go(make_project(tmp_path, "b"), [])
     assert list(scores(tmp_path)["suites"]) == ["b"]
+
+
+def test_record_and_check_score_with_the_same_function(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = make_project(tmp_path, "a", "b")
+    evaluated: list[list[str]] = []
+
+    def spy(project: Project) -> Evaluation:
+        evaluated.append([files.suite.name for files in project.suites])
+        return evaluate(project)
+
+    monkeypatch.setattr(run_record_module, "evaluate", spy)
+    go(config, [], "a")
+    assert evaluated == [["a"]]
 
 
 def test_exit_4_keeps_the_old_score_file(tmp_path: Path) -> None:
