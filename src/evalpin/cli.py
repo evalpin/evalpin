@@ -17,7 +17,7 @@ import threading
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, NoReturn, TextIO, cast
+from typing import TYPE_CHECKING, Annotated, TextIO, cast
 
 import typer
 from rich.console import Console
@@ -111,11 +111,6 @@ def _root(
     del version  # the callback of the option did the work
 
 
-def _not_built(command: str) -> NoReturn:
-    """Stop a command whose logic is not built yet. Tests replace this function."""
-    raise errors.UsageError(f'"{_PROG_NAME} {command}" is not available in this development build')
-
-
 @app.command()
 def check(
     config: Annotated[
@@ -137,10 +132,19 @@ def check(
         Path | None,
         typer.Option("--report-md", metavar="PATH", help="Write the Markdown report."),
     ] = None,
-) -> None:
+) -> int:
     """Replay recordings, verify them, and apply the gate. This is the CI command."""
-    del config, suite, base_ref, report_md  # the stub ignores its flags
-    _not_built("check")
+    # Import here, so that --version and --help do not load the check pipeline.
+    from evalpin.run_check import run_check
+
+    findings = run_check(
+        config=config,
+        suites=suite or [],
+        base_ref=base_ref,
+        report_md=report_md,
+        emit=_write_stdout,
+    )
+    return int(errors.exit_code(findings))  # main() returns the result of the command
 
 
 def _parse_max_cost(text: str) -> Decimal:

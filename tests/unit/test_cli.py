@@ -19,6 +19,7 @@ import pytest
 import typer
 from typer._click.exceptions import ClickException
 
+import evalpin.run_check
 from evalpin import cli, errors
 
 if TYPE_CHECKING:
@@ -29,16 +30,20 @@ BOX_CHARS = "┌┐└┘│─╭╮╰╯┃━"
 LATER_FLAGS = ["--report-json", "--write-scores", "--dry-run", "--all", "--prune", "--verbose"]
 
 
-def _raising(exc: BaseException) -> Callable[[str], NoReturn]:
-    def not_built(command: str) -> NoReturn:
-        del command
-        raise exc
+def _replace_check(monkeypatch: pytest.MonkeyPatch, action: Callable[[], object]) -> None:
+    """Replace the pipeline of ``check``. The command finds it at call time."""
 
-    return not_built
+    def run_check(**_kwargs: object) -> object:
+        return action()
+
+    monkeypatch.setattr(evalpin.run_check, "run_check", run_check)
 
 
 def _inject(monkeypatch: pytest.MonkeyPatch, exc: BaseException) -> None:
-    monkeypatch.setattr(cli, "_not_built", _raising(exc))
+    def action() -> NoReturn:
+        raise exc
+
+    _replace_check(monkeypatch, action)
 
 
 # ---------------------------------------------------------------- version and help
@@ -142,19 +147,6 @@ def test_bad_command_line_gives_exit_2_in_one_line(
 def test_unknown_command_names_the_command(capsys: pytest.CaptureFixture[str]) -> None:
     assert cli.main(["nonsense"]) == 2
     assert "no such command 'nonsense'" in capsys.readouterr().err
-
-
-def test_check_is_not_available(capsys: pytest.CaptureFixture[str]) -> None:
-    assert cli.main(["check"]) == 2
-    assert capsys.readouterr().err == (
-        'error: "evalpin check" is not available in this development build.\n'
-    )
-
-
-def test_check_accepts_its_flags(capsys: pytest.CaptureFixture[str]) -> None:
-    argv = ["check", "--config", "x.yaml", "--suite", "a", "--suite", "b", "--base-ref", "r"]
-    assert cli.main([*argv, "--report-md", "out.md"]) == 2
-    assert "is not available" in capsys.readouterr().err
 
 
 # ---------------------------------------------------------------- injected errors
@@ -303,12 +295,11 @@ def test_escape_character_in_an_argument_is_shown_as_text(
 def test_sigint_exits_130_reports_once_and_restores_the_handler(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    def not_built(command: str) -> NoReturn:
-        del command
+    def action() -> NoReturn:
         os.kill(os.getpid(), signal.SIGINT)
         raise AssertionError("the SIGINT handler must raise KeyboardInterrupt")  # pragma: no cover
 
-    monkeypatch.setattr(cli, "_not_built", not_built)
+    _replace_check(monkeypatch, action)
     before = signal.getsignal(signal.SIGINT)
     assert cli.main(["check"]) == errors.INTERRUPTED_EXIT_CODE == 130
     assert signal.getsignal(signal.SIGINT) is before
@@ -399,9 +390,8 @@ def test_stdout_is_restored_after_main(monkeypatch: pytest.MonkeyPatch) -> None:
     assert stream.getvalue() == f"evalpin {version('evalpin')}\n"
 
 
-def _epipe_to_a_dead_child(command: str) -> NoReturn:
+def _epipe_to_a_dead_child() -> NoReturn:
     """Write 100 KB to a child that has already exited. This raises BrokenPipeError."""
-    del command
     child = subprocess.Popen([sys.executable, "-c", "pass"], stdin=subprocess.PIPE)
     assert child.stdin is not None
     child.wait(timeout=60)
@@ -418,7 +408,7 @@ def test_broken_pipe_to_a_child_process_is_an_internal_error(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     # The review probe: typer turns this EPIPE into SystemExit(1). Stdout is fine, so not 0.
-    monkeypatch.setattr(cli, "_not_built", _epipe_to_a_dead_child)
+    _replace_check(monkeypatch, _epipe_to_a_dead_child)
     assert cli.main(["check"]) == 70
     captured = capsys.readouterr()
     assert captured.out == ""
@@ -436,12 +426,12 @@ def test_dead_child_after_a_broken_stdout_is_an_internal_error_not_a_pass(
     broken = _BrokenStdout()
     broken.fail_write = fail_write
 
-    def command(name: str) -> NoReturn:
+    def action() -> NoReturn:
         cli._write_stdout("a line of the report")
-        _epipe_to_a_dead_child(name)
+        _epipe_to_a_dead_child()
 
     monkeypatch.setattr(sys, "stdout", broken)
-    monkeypatch.setattr(cli, "_not_built", command)
+    _replace_check(monkeypatch, action)
     assert cli.main(["check"]) == 70
     broken.gone = False
     sys.stdout.close()  # the null device
