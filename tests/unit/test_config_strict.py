@@ -15,15 +15,20 @@ import textwrap
 from pathlib import Path
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
+from pydantic import ValidationError
 
 from evalpin import keys, urls
 from evalpin.config import (
     ConfigError,
+    Gate,
     load_cases,
     load_config,
     load_project,
     load_prompt,
 )
+from evalpin.scoring import GateUnits, gate_units
 
 CONTROL = re.compile("[\x00-\x1f\x7f\x85\u2028\u2029]")
 
@@ -1045,6 +1050,20 @@ def test_c6_more_than_four_decimal_places(tmp_path: Path, field: str, value: str
     assert project_lines(config_path) == [
         f"error: {config_path}: suites[0].graders[0].gate.{field}: use at most 4 decimal places."
     ]
+
+
+@pytest.mark.parametrize("value", [0.12345, 1e-05, 0.00015, 0.30000000000000004])
+def test_c6_the_gate_model_refuses_the_value_without_the_loader(value: float) -> None:
+    for gate in ({"min": value}, {"max_drop": value}):
+        with pytest.raises(ValidationError, match="use at most 4 decimal places"):
+            Gate.model_validate(gate)
+
+
+@given(st.integers(min_value=0, max_value=10000))
+@settings(derandomize=True, database=None)
+def test_c6_every_unit_of_0_0001_is_a_valid_gate_value(units: int) -> None:
+    gate = Gate(min=units / 10000, max_drop=units / 10000)
+    assert gate_units(gate) == GateUnits(min_e4=units, max_drop_e4=units)
 
 
 def test_c6_both_fields_give_two_lines_in_order(tmp_path: Path) -> None:

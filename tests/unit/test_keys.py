@@ -1,4 +1,4 @@
-"""Tests for the request key (EG-020). Expected values come from 02 section 8.5, written by hand."""
+"""Tests for the request key (#8). Expected values come from 02 section 8.5, written by hand."""
 
 from __future__ import annotations
 
@@ -451,3 +451,96 @@ def test_too_deep_nesting_is_key_material_error() -> None:
         canonical_bytes({"params": {"x": deep}})
     assert info.value.exit_code == 2
     assert "\n" not in str(info.value)
+
+
+# Grader fingerprint (#11, 02 section 8.4). The digests come from the host command
+# printf '%s' '<canonical JSON>' | sha256sum, never from the code.
+FINGERPRINT_DEFAULT_EXACT_JSON = (
+    '{"fingerprint_version":1,"id":"exact-answer","options":'
+    '{"casefold":false,"collapse_whitespace":false,"strip":true},"type":"exact"}'
+)
+FINGERPRINT_DEFAULT_EXACT_DIGEST = (
+    "21468f42b541ae9167c3db020e66b704e5da96f646e60e2fba9c7deb902bd710"
+)
+FINGERPRINT_ALL_FLIPPED_JSON = (
+    '{"fingerprint_version":1,"id":"g","options":'
+    '{"casefold":true,"collapse_whitespace":true,"strip":false},"type":"exact"}'
+)
+FINGERPRINT_ALL_FLIPPED_DIGEST = "5ed1d31ca3961de156b70e74cb083b80802b7cf3ecbaebf5584e341fa0dc6712"
+DEFAULT_EXACT_OPTIONS: dict[str, JsonValue] = {
+    "casefold": False,
+    "collapse_whitespace": False,
+    "strip": True,
+}
+
+
+def test_fingerprint_version_is_1() -> None:
+    from evalpin.keys import FINGERPRINT_VERSION
+
+    assert FINGERPRINT_VERSION == 1
+
+
+def test_grader_fingerprint_golden_default_exact() -> None:
+    from evalpin.keys import grader_fingerprint
+
+    result = grader_fingerprint("exact", "exact-answer", DEFAULT_EXACT_OPTIONS)
+    assert result == "sha256:" + FINGERPRINT_DEFAULT_EXACT_DIGEST
+
+
+def test_grader_fingerprint_golden_all_options_flipped() -> None:
+    from evalpin.keys import grader_fingerprint
+
+    options: dict[str, JsonValue] = {"casefold": True, "collapse_whitespace": True, "strip": False}
+    assert grader_fingerprint("exact", "g", options) == "sha256:" + FINGERPRINT_ALL_FLIPPED_DIGEST
+
+
+def test_grader_fingerprint_hashes_the_canonical_json_text() -> None:
+    from evalpin.keys import grader_fingerprint
+
+    # Guard for the hand-written constants: the JSON text above hashes to the digests above.
+    assert (
+        hashlib.sha256(FINGERPRINT_DEFAULT_EXACT_JSON.encode()).hexdigest()
+        == FINGERPRINT_DEFAULT_EXACT_DIGEST
+    )
+    assert (
+        hashlib.sha256(FINGERPRINT_ALL_FLIPPED_JSON.encode()).hexdigest()
+        == FINGERPRINT_ALL_FLIPPED_DIGEST
+    )
+    assert grader_fingerprint("exact", "exact-answer", DEFAULT_EXACT_OPTIONS).startswith("sha256:")
+
+
+def test_grader_fingerprint_ignores_option_order() -> None:
+    from evalpin.keys import grader_fingerprint
+
+    reordered: dict[str, JsonValue] = {
+        "strip": True,
+        "collapse_whitespace": False,
+        "casefold": False,
+    }
+    assert grader_fingerprint("exact", "exact-answer", reordered) == (
+        "sha256:" + FINGERPRINT_DEFAULT_EXACT_DIGEST
+    )
+
+
+@pytest.mark.parametrize(
+    ("type_name", "grader_id", "options"),
+    [
+        ("exact", "exact-answer", {"casefold": True, "collapse_whitespace": False, "strip": True}),
+        ("exact", "exact-answer", {"casefold": False, "collapse_whitespace": True, "strip": True}),
+        (
+            "exact",
+            "exact-answer",
+            {"casefold": False, "collapse_whitespace": False, "strip": False},
+        ),
+        ("exact", "other-id", {"casefold": False, "collapse_whitespace": False, "strip": True}),
+        ("regex", "exact-answer", {"casefold": False, "collapse_whitespace": False, "strip": True}),
+    ],
+)
+def test_grader_fingerprint_changes_with_every_input(
+    type_name: str, grader_id: str, options: dict[str, JsonValue]
+) -> None:
+    from evalpin.keys import grader_fingerprint
+
+    assert grader_fingerprint(type_name, grader_id, options) != (
+        "sha256:" + FINGERPRINT_DEFAULT_EXACT_DIGEST
+    )

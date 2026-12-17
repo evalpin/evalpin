@@ -1,4 +1,4 @@
-"""Property tests for the request key (EG-020): key order, idempotence, normalization, format."""
+"""Property tests for the request key (#8): key order, idempotence, normalization, format."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import socket
 from typing import TYPE_CHECKING, Literal
 
 import pytest
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from evalpin.keys import canonical_bytes, request_key
@@ -46,6 +46,9 @@ TRICKY_TEXT = st.text(
         st.characters(exclude_categories=NO_SURROGATES),
     )
 )
+# Fixed examples: random text seldom has them, and each one catches a wrong normalization.
+CR_RUN = "\r\r\n"
+NOT_NFC = "e\u0301"
 FLOATS = st.floats(allow_nan=False, allow_infinity=False)
 
 
@@ -96,6 +99,8 @@ def material_with(content: str) -> dict[str, JsonValue]:
 
 
 @PROPERTY_SETTINGS
+@example(CR_RUN)
+@example(NOT_NFC)
 @given(JSON_VALUES)
 def test_canonical_bytes_is_idempotent(value: JsonValue) -> None:
     first = canonical_bytes(value)
@@ -112,12 +117,16 @@ def test_key_does_not_depend_on_dict_order(value: JsonValue, rng: Random) -> Non
 
 
 @PROPERTY_SETTINGS
+@example(CR_RUN)
+@example(NOT_NFC)
 @given(TRICKY_TEXT)
 def test_string_and_its_normalization_give_the_same_key(text: str) -> None:
     assert request_key(material_with(text)) == request_key(material_with(normalize(text)))
 
 
 @PROPERTY_SETTINGS
+@example(CR_RUN, "\n")
+@example(NOT_NFC, "\u00e9")
 @given(TRICKY_TEXT, TRICKY_TEXT)
 def test_strings_equal_after_normalization_give_the_same_key(left: str, right: str) -> None:
     same_key = request_key(material_with(left)) == request_key(material_with(right))

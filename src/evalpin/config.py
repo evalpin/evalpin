@@ -24,6 +24,8 @@ from pydantic import (
     JsonValue,
     StringConstraints,
     ValidationError,
+    ValidationInfo,
+    field_validator,
 )
 from pydantic_core import PydanticCustomError
 
@@ -140,11 +142,31 @@ class LiveConfig(_Model):
     timeout_s: float = Field(default=DEFAULT_TIMEOUT_S, gt=0, allow_inf_nan=False)
 
 
+def _too_many_decimals(value: float | None) -> bool:
+    if not isinstance(value, float):
+        return False
+    exponent = Decimal(repr(value)).as_tuple().exponent
+    return isinstance(exponent, int) and exponent < -4
+
+
+_GATE_DECIMALS: Final = "use at most 4 decimal places."
+# A schema error stops the load before the other config rules run. So the loader passes this
+# context and reports the gate decimals itself, together with all the other issues.
+_LOADER_REPORTS: Final = {"loader_reports_gate_decimals": True}
+
+
 class Gate(_Model):
-    """Pass rules for a metric."""
+    """Pass rules for a metric. A value is a multiple of 0.0001, the unit of a score."""
 
     min: float | None = Field(default=None, ge=0, le=1)
     max_drop: float | None = Field(default=None, ge=0, le=1)
+
+    @field_validator("min", "max_drop")
+    @classmethod
+    def _at_most_four_decimals(cls, value: float | None, info: ValidationInfo) -> float | None:
+        if _too_many_decimals(value) and info.context != _LOADER_REPORTS:
+            raise PydanticCustomError("gate_decimals", _GATE_DECIMALS)
+        return value
 
 
 class ExactOptions(_Model):
@@ -501,13 +523,6 @@ def _param_problem(key: str, value: object) -> str | None:
     return None
 
 
-def _too_many_decimals(value: float | None) -> bool:
-    if not isinstance(value, float):
-        return False
-    exponent = Decimal(repr(value)).as_tuple().exponent
-    return isinstance(exponent, int) and exponent < -4
-
-
 @dataclass(frozen=True, slots=True)
 class _SuiteCheck:
     issues: list[ConfigIssue]
@@ -594,10 +609,11 @@ def _check_suite(
         if _RESERVED_NAME.match(grader.id):
             issues.append(_issue(display, f"{base}.id", _reserved_problem(grader.id)))
         if grader.gate is not None:
-            for field in ("min", "max_drop"):
-                if _too_many_decimals(getattr(grader.gate, field)):
-                    message = "use at most 4 decimal places."
-                    issues.append(_issue(display, f"{base}.gate.{field}", message))
+            issues.extend(
+                _issue(display, f"{base}.gate.{field}", _GATE_DECIMALS)
+                for field in ("min", "max_drop")
+                if _too_many_decimals(getattr(grader.gate, field))
+            )
     files_ok = True
     for field, relative in (("prompt", suite.prompt), ("cases", suite.cases)):
         path_issue = _check_path(loaded, display, f"suites[{i}].{field}", relative)
@@ -621,7 +637,7 @@ def _load_checked(path: Path) -> tuple[LoadedConfig, list[ConfigIssue], list[_Su
         )
         raise ConfigError([_issue(display, "version", message)])
     try:
-        config = Config.model_validate(data)
+        config = Config.model_validate(data, context=_LOADER_REPORTS)
     except ValidationError as exc:
         raise ConfigError(
             [_issue(display, format_loc(err["loc"]), err["msg"]) for err in exc.errors()]

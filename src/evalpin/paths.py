@@ -49,3 +49,11 @@ def atomic_write_bytes(path: Path, data: bytes) -> None:
         with contextlib.suppress(FileNotFoundError):
             temp.unlink()
         raise
+
+
+SCORE_FILE: Final = "scores.json"
+
+
+def score_file_path(root: Path) -> Path:
+    """Return the path of the score file. ``root`` is the config directory."""
+    return root / DATA_DIR / SCORE_FILE
