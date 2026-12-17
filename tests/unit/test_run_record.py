@@ -162,6 +162,25 @@ def test_second_run_makes_no_call_and_changes_no_file(tmp_path: Path) -> None:
     assert snapshot(tmp_path) == before
 
 
+# #24
+def test_two_new_cases_with_50_fresh_recordings_give_exactly_two_calls(tmp_path: Path) -> None:
+    config = make_project(tmp_path, suites=(("s1", 50),))
+    assert go(config, []).calls == 50
+    score_file = tmp_path / ".evalpin" / "scores.json"
+    before = snapshot(tmp_path / ".evalpin" / "recordings")
+    _suite_files(tmp_path, "s1", 52)
+    lines: list[str] = []
+    result = go(config, lines)
+    assert result == RecordResult(calls=2, cost_usd=Decimal(0), recordings_written=2)
+    assert [line.split(" ")[0] for line in lines[:2]] == ["s1/c51", "s1/c52"]
+    after = snapshot(tmp_path / ".evalpin" / "recordings")
+    assert after.keys() - before.keys() == {
+        str(recording_path(tmp_path, "s1", case)) for case in ("c51", "c52")
+    }
+    assert {name: after[name] for name in before} == before  # the same bytes and the same times
+    assert b'"case_count": 52' in score_file.read_bytes()
+
+
 # 3
 def test_call_cap_stops_and_the_next_run_continues(tmp_path: Path) -> None:
     config = make_project(tmp_path, suites=(("s1", 10),))
