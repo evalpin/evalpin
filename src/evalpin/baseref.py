@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Final
 from evalpin.errors import BaseRefError
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
     from pathlib import Path
 
 NO_BASE_REF_NOTICE: Final = "no base ref; only `min` is checked"
@@ -29,6 +29,9 @@ _STDERR_LIMIT: Final = 200
 _REPO_FIX: Final = (
     "Check that the base ref and the repository are complete, for example with: git fsck"
 )
+_NO_REPOSITORY: Final = "not a git repository"
+_NO_REPOSITORY_FIX: Final = "Run evalpin in a git repository."
+_CAUSE_FIX: Final = "Correct the cause that git gives, then run evalpin again."
 _BRANCH_CHARS: Final = re.compile(r"[A-Za-z0-9._/-]+")
 
 
@@ -65,9 +68,13 @@ def missing_base_file_warning(path: str, ref: str) -> str:
 
 
 def _child_env() -> dict[str, str]:
-    """Return the parent environment without any GIT_* variable, and with no git prompt."""
+    """Return the parent environment without any GIT_* variable, and with no git prompt.
+
+    ``LC_ALL=C`` gives English messages, so ``git_prefix`` can find the case "no repository".
+    """
     env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
     env["GIT_TERMINAL_PROMPT"] = "0"
+    env["LC_ALL"] = "C"
     return env
 
 
@@ -154,9 +161,12 @@ def _check_ref_form(ref: str) -> None:
 
 def git_prefix(config_dir: Path) -> str:
     """Return `git rev-parse --show-prefix` for config_dir: "" at the top, else "a/b/"."""
-    result = _run_git(
-        config_dir, ["rev-parse", "--show-prefix"], fix="Run evalpin in a git repository."
-    )
+    try:
+        result = _run_git(config_dir, ["rev-parse", "--show-prefix"], fix=_CAUSE_FIX)
+    except BaseRefError as exc:
+        if exc.why is not None and _NO_REPOSITORY in exc.why:
+            raise BaseRefError(exc.what, why=exc.why, fix=_NO_REPOSITORY_FIX) from exc
+        raise
     # Not _display: the prefix goes back into git arguments and must keep its exact bytes.
     return _text(result.stdout).removesuffix("\n")
 
@@ -207,16 +217,22 @@ def read_base_score_file(config_dir: Path, ref: str) -> BaseScoreFile:
     return BaseScoreFile(ref=ref, path=path, content=blob.stdout)
 
 
-def changed_recordings(config_dir: Path, ref: str) -> tuple[ChangedRecording, ...]:
-    """Return the recordings that changed between the ref and the work tree, sorted by path."""
+def changed_recordings(
+    config_dir: Path, ref: str, suites: Sequence[str] = ()
+) -> tuple[ChangedRecording, ...]:
+    """Return the recordings that changed between the ref and the work tree, sorted by path.
+
+    ``suites`` limits the list to the folders of these suites. Empty means all recordings.
+    """
     _check_ref_form(ref)
     prefix = git_prefix(config_dir)
     commit = _resolve_commit(config_dir, ref)
-    # The pathspec is relative to the top level, so it does not depend on config_dir.
-    pathspec = f":(top,literal){prefix}{_RECORDINGS_PATH}"
+    # A pathspec is relative to the top level, so it does not depend on config_dir.
+    folder = f":(top,literal){prefix}{_RECORDINGS_PATH}"
+    pathspecs = [f"{folder}{suite}/" for suite in suites] or [folder]
     result = _run_git(
         config_dir,
-        ["diff", "--name-status", "--no-renames", "--no-relative", "-z", commit, "--", pathspec],
+        ["diff", "--name-status", "--no-renames", "--no-relative", "-z", commit, "--", *pathspecs],
         fix="Check the git repository.",
     )
     fields = _display(result.stdout).split("\0")[:-1]

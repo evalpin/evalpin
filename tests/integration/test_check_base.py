@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from evalpin import scorefile
+from evalpin import baseref, scorefile
 from evalpin.config import load_project
 from evalpin.errors import EvalpinError, Findings, error_lines, exit_code
 from evalpin.messages import ProviderResponse, Usage
@@ -324,7 +324,10 @@ def test_removed_suite_and_metric_have_a_notice(tmp_path: Path) -> None:
     config = write_project(repo, {"qa": suite("", "b")})
     findings, lines = check(config)
     assert exit_code(findings) == 0
-    assert lines[2:] == [
+    assert lines[2].startswith(
+        "notice: orphan recordings (20): .evalpin/recordings/tone/c-00.json,"
+    )
+    assert lines[3:] == [
         "notice: removed: qa/a",
         "notice: removed: tone",
         "result: exit 0 OK",
@@ -409,6 +412,38 @@ def test_github_base_ref_gives_the_base_and_the_flag_wins(
     assert exit_code(check(config, base_ref=None)[0]) == 1
 
 
+@pytest.mark.parametrize(("total", "more"), [(20, ""), (21, " and 1 more"), (30, " and 10 more")])
+def test_changed_recordings_line_has_at_most_20_paths(
+    tmp_path: Path, total: int, more: str
+) -> None:
+    repo = tmp_path / "repo"
+    write_project(repo, {"qa": suite("")}, total=total)
+    commit_base(repo)
+    _, lines = check(write_project(repo, {"qa": suite("")}, total=total, prompt="Tell"))
+    paths = ", ".join(f".evalpin/recordings/qa/c-{n:02d}.json" for n in range(20))
+    assert lines[2] == f"changed recordings ({total}): {paths}{more}"
+
+
+def test_suite_flag_lists_only_the_changed_recordings_of_the_selected_suites(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "repo"
+    suites = {"a": suite(""), "a-b": suite(""), "c": suite("")}
+    write_project(repo / SUB, suites, total=1, correct=1)
+    commit_base(repo)
+    config = write_project(repo / SUB, suites, total=1, correct=1, prompt="Tell")
+    folder = f"{SUB}/.evalpin/recordings"
+
+    def changed(*selected: str) -> list[str]:
+        return [line for line in check(config, *selected)[1] if line.startswith("changed ")]
+
+    assert changed("a") == [f"changed recordings (1): {folder}/a/c-00.json"]
+    assert changed("c", "a") == [
+        f"changed recordings (2): {folder}/a/c-00.json, {folder}/c/c-00.json"
+    ]
+    assert changed()[0].startswith("changed recordings (3): ")
+
+
 def test_changed_recording_name_cannot_print_a_second_line(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     write_project(repo, {"qa": suite()})
@@ -452,6 +487,47 @@ def test_empty_flag_is_exit_2(tmp_path: Path) -> None:
 def test_no_git_repository_is_exit_2(tmp_path: Path) -> None:
     config = write_project(tmp_path / "repo", {"qa": suite()})
     assert "not a git repository" in usage_error(config)
+
+
+def test_git_failure_in_a_repository_gives_the_cause_and_not_the_wrong_fix(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "repo"
+    config = write_project(repo, {"qa": suite()})
+    commit_base(repo)
+    (repo / ".git" / "config").write_text("[broken", encoding="utf-8")
+    error = usage_error(config)
+    assert "bad config line" in error
+    assert error.endswith("Correct the cause that git gives, then run evalpin again.")
+    assert "Run evalpin in a git repository" not in error
+
+
+def test_folder_of_another_owner_gives_the_cause(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A container job can have this. The test variable of git simulates the other owner."""
+    repo = tmp_path / "repo"
+    config = write_project(repo, {"qa": suite()})
+    commit_base(repo)
+    env = {
+        **baseref._child_env(),
+        "GIT_TEST_ASSUME_DIFFERENT_OWNER": "1",
+        "GIT_CONFIG_NOSYSTEM": "1",  # the CI runner has safe.directory = * for the system
+    }
+    monkeypatch.setattr(baseref, "_child_env", lambda: env)
+    error = usage_error(config)
+    assert "dubious ownership" in error
+    assert "Run evalpin in a git repository" not in error
+
+
+def test_git_messages_do_not_depend_on_the_language(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LC_ALL", "de_DE.UTF-8")
+    monkeypatch.setenv("LANGUAGE", "de")
+    assert baseref._child_env()["LC_ALL"] == "C"
+    config = write_project(tmp_path / "repo", {"qa": suite()})
+    assert usage_error(config).endswith("Run evalpin in a git repository.")
 
 
 def test_no_git_program_is_exit_2(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

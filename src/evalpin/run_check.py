@@ -9,6 +9,7 @@ import os
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Final
 
 from evalpin import baseref, paths, scorefile
 from evalpin.config import (
@@ -30,7 +31,15 @@ from evalpin.errors import (
 from evalpin.graders import build_grader
 from evalpin.keys import build_key_material, request_key
 from evalpin.messages import JsonValue, Message
-from evalpin.recordings import REQUEST_CHANGED, Fresh, Missing, Stale, Status, classify
+from evalpin.recordings import (
+    REQUEST_CHANGED,
+    Fresh,
+    Missing,
+    Stale,
+    Status,
+    classify,
+    find_orphans,
+)
 from evalpin.render import make_environment, render_suite
 from evalpin.scoring import (
     GatedMetric,
@@ -44,6 +53,7 @@ from evalpin.scoring import (
 from evalpin.stale import change_lines, crop, find_changes
 
 RECORD_HINT = "Run `evalpin record`, then commit the files in .evalpin/."
+MAX_PATHS: Final = 20
 
 
 @dataclass(frozen=True, slots=True)
@@ -165,9 +175,10 @@ class Base:
     changed: tuple[baseref.ChangedRecording, ...] = ()
 
 
-def read_base(config_dir: Path, ref: str | None) -> Base:
+def read_base(config_dir: Path, ref: str | None, suites: Sequence[str] = ()) -> Base:
     """Read the base score file and the list of changed recordings from the base ref.
 
+    ``suites`` limits the changed recordings to these suites. Empty means all recordings.
     Raise an ``EvalpinError`` with exit code 2 if the ref does not resolve, git fails, or the
     file cannot be read. ``scores`` is ``None`` only if the ref resolves and has no such file.
     """
@@ -177,7 +188,7 @@ def read_base(config_dir: Path, ref: str | None) -> Base:
     scores = None
     if found.content is not None:
         scores = scorefile.parse_base_score_file(found.content, where=f"{found.path} on {ref}")
-    return Base(ref, found.path, scores, baseref.changed_recordings(config_dir, ref))
+    return Base(ref, found.path, scores, baseref.changed_recordings(config_dir, ref, suites))
 
 
 def gate_metrics(metrics: Sequence[MetricScore], base: Base) -> tuple[GatedMetric, ...]:
@@ -286,6 +297,60 @@ def _compared_suites(
     return names
 
 
+def _path_list(names: Sequence[str]) -> str:
+    """Return the number of paths and the first ``MAX_PATHS`` paths."""
+    text = ", ".join(names[:MAX_PATHS])
+    more = len(names) - MAX_PATHS
+    return f"({len(names)}): {text}" + (f" and {more} more" if more > 0 else "")
+
+
+def _removed_suite_dirs(project: Project) -> list[Path]:
+    """Return the recording folders of suites that are not in the config, sorted.
+
+    Call ``find_orphans`` for the suites of the config first. It refuses a symbolic link in the
+    place of ``.evalpin`` or ``recordings``.
+    """
+    config_names = {suite.name for suite in project.loaded.config.suites}
+    folder = paths.recordings_root(project.loaded.root)
+    try:
+        with os.scandir(folder) as entries:
+            names = [
+                entry.name
+                for entry in entries
+                if not entry.name.startswith(".") and entry.is_dir(follow_symlinks=False)
+            ]
+    except (FileNotFoundError, NotADirectoryError):
+        return []
+    return [folder / name for name in sorted(names) if name not in config_names]
+
+
+def orphan_lines(project: Project, *, all_suites: bool) -> list[str]:
+    """Return a notice with the recordings that no case of the config uses.
+
+    Orphans do not change the exit code. So a folder that cannot be listed gives a notice too,
+    and not an error. With ``--suite``, only the folders of the selected suites are listed.
+    """
+    root = project.loaded.root
+    try:
+        orphans = [
+            path
+            for files in project.suites
+            for path in find_orphans(
+                paths.recordings_root(root) / files.suite.name, {case.id for case in files.cases}
+            )
+        ]
+        if all_suites:
+            for folder in _removed_suite_dirs(project):
+                orphans.extend(find_orphans(folder, ()))
+    except OSError as exc:
+        reason = exc.strerror or type(exc).__name__
+        return [f"notice: the orphan recordings are not known; a folder cannot be read: {reason}"]
+    if not orphans:
+        return []
+    names = [path.relative_to(root).as_posix() for path in orphans]
+    return [f"notice: orphan recordings {_path_list(names)}"]
+
+
 def _removed(project: Project, base: Base, *, all_suites: bool) -> list[str]:
     """Return the ids that the base score file has and the config does not have.
 
@@ -358,7 +423,7 @@ def run_check(
         differences = scorefile.differences(
             committed, scorefile.from_metrics(evaluation.metrics), suites=compared
         )
-    base = read_base(project.loaded.root, ref)
+    base = read_base(project.loaded.root, ref, suites)
     gated = gate_metrics(evaluation.metrics, base)
     below_min = sum(item.below_min for item in gated)
     over_max_drop = sum(item.over_max_drop for item in gated)
@@ -380,9 +445,9 @@ def run_check(
         lines.extend(f"  {difference}" for difference in differences)
     if findings.stale or findings.score_file_mismatch:
         lines.append(RECORD_HINT)
+    lines.extend(orphan_lines(project, all_suites=not suites))
     if base.changed:
-        changed = ", ".join(change.path for change in base.changed)
-        lines.append(f"changed recordings ({len(base.changed)}): {changed}")
+        lines.append(f"changed recordings {_path_list([c.path for c in base.changed])}")
     lines.extend(_base_lines(base, gated))
     removed = _removed(project, base, all_suites=not suites)
     lines.extend(f"notice: removed: {name}" for name in removed)
