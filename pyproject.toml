@@ -1,0 +1,111 @@
+[build-system]
+# The build backend is not in uv.lock, so pin it exactly (EG-007).
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "evalpin"
+version = "0.0.0"
+description = "A pull-request gate for LLM changes: replay pinned recordings with zero provider calls, fail on stale recordings and score drops."
+readme = "README.md"
+requires-python = ">=3.12"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "The evalpin Authors" }]
+keywords = ["llm", "evals", "ci", "pull-request", "testing"]
+classifiers = [
+  "Development Status :: 2 - Pre-Alpha",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
+  "Topic :: Software Development :: Quality Assurance",
+  "Topic :: Software Development :: Testing",
+  "Typing :: Typed",
+]
+dependencies = []
+
+[project.scripts]
+evalpin = "evalpin.__main__:main"
+
+[project.urls]
+Homepage = "https://github.com/evalpin/evalpin"
+Source = "https://github.com/evalpin/evalpin"
+Issues = "https://github.com/evalpin/evalpin/issues"
+Security = "https://github.com/evalpin/evalpin/security/policy"
+
+[dependency-groups]
+dev = [
+  "mypy>=2.4.1",
+  "pre-commit>=4.7.0",
+  "pytest>=9.2.0",
+  "pytest-cov>=7.1.0",
+  "ruff>=0.17.7",
+  "zizmor>=1.33.1",
+]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/evalpin", "tests", "LICENSE", "NOTICE", "README.md", "pyproject.toml"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/evalpin"]
+
+# ---------------------------------------------------------------- ruff (04 section 19.1)
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = [
+  "E", "W", "F", "I", "UP", "B", "SIM", "C4", "PT", "S", "N", "A", "ARG",
+  "PTH", "T20", "DTZ", "TRY", "RET", "PERF", "TC", "RUF",
+]
+ignore = [
+  "E501",   # the formatter owns the line length
+  "TRY003", # long messages in exceptions are fine
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = [
+  "S101", # pytest uses assert
+]
+
+# ---------------------------------------------------------------- mypy (04 section 19.2)
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unreachable = true
+enable_error_code = ["ignore-without-code", "redundant-expr", "truthy-bool"]
+files = ["src", "tests"]
+# The pydantic plugin joins with the first pydantic model (config and data model issues).
+
+# ---------------------------------------------------------------- pytest
+[tool.pytest.ini_options]
+minversion = "9.0"
+testpaths = ["tests"]
+addopts = ["-ra", "--strict-markers", "--strict-config", "--import-mode=importlib"]
+xfail_strict = true
+filterwarnings = ["error"]
+
+# ---------------------------------------------------------------- coverage (04 section 23)
+[tool.coverage.run]
+branch = true
+source = ["evalpin"]
+omit = ["*/evalpin/__main__.py"]
+
+[tool.coverage.report]
+fail_under = 90
+show_missing = true
+skip_covered = false
+exclude_also = [
+  "if TYPE_CHECKING:",
+  "raise NotImplementedError",
+  'if __name__ == "__main__":',
+  "@(abc\\.)?abstractmethod",
+]
