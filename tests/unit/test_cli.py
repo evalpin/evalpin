@@ -144,20 +144,17 @@ def test_unknown_command_names_the_command(capsys: pytest.CaptureFixture[str]) -
     assert "no such command 'nonsense'" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("command", ["check", "record"])
-def test_stub_commands_are_not_available(command: str, capsys: pytest.CaptureFixture[str]) -> None:
-    assert cli.main([command]) == 2
+def test_check_is_not_available(capsys: pytest.CaptureFixture[str]) -> None:
+    assert cli.main(["check"]) == 2
     assert capsys.readouterr().err == (
-        f'error: "evalpin {command}" is not available in this development build.\n'
+        'error: "evalpin check" is not available in this development build.\n'
     )
 
 
-def test_stub_commands_accept_their_flags(capsys: pytest.CaptureFixture[str]) -> None:
+def test_check_accepts_its_flags(capsys: pytest.CaptureFixture[str]) -> None:
     argv = ["check", "--config", "x.yaml", "--suite", "a", "--suite", "b", "--base-ref", "r"]
     assert cli.main([*argv, "--report-md", "out.md"]) == 2
-    argv = ["record", "--config", "x.yaml", "--suite", "a", "--max-cost", "1.5", "--max-calls", "3"]
-    assert cli.main(argv) == 2
-    assert capsys.readouterr().err.count("is not available") == 2
+    assert "is not available" in capsys.readouterr().err
 
 
 # ---------------------------------------------------------------- injected errors
@@ -209,7 +206,7 @@ def test_unexpected_exception_exits_70_without_traceback(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _inject(monkeypatch, RuntimeError("boom"))
-    assert cli.main(["record"]) == 70
+    assert cli.main(["check"]) == 70
     captured = capsys.readouterr()
     assert captured.out == ""
     assert captured.err.startswith("internal error: RuntimeError: boom.")

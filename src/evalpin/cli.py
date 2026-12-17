@@ -10,10 +10,12 @@ from __future__ import annotations
 import contextlib
 import errno
 import os
+import re
 import signal
 import sys
 import threading
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, NoReturn, TextIO, cast
 
@@ -141,6 +143,16 @@ def check(
     _not_built("check")
 
 
+def _parse_max_cost(text: str) -> Decimal:
+    """Parse the spend cap. Only plain decimal digits: ``Decimal`` also takes "NaN" and "1_5"."""
+    if re.fullmatch(r"[0-9]+(\.[0-9]+)?", text) and (cost := Decimal(text)) > 0:
+        return cost
+    raise errors.CliUsageError(
+        f'invalid value "{text}" for --max-cost',
+        fix="Use a number of US dollars above 0, for example --max-cost 1.50.",
+    )
+
+
 @app.command()
 def record(
     config: Annotated[
@@ -164,8 +176,18 @@ def record(
     ] = None,
 ) -> None:
     """Call providers for stale or missing recordings. Write recordings and scores."""
-    del config, suite, max_cost, max_calls  # the stub ignores its flags
-    _not_built("record")
+    cost = None if max_cost is None else _parse_max_cost(max_cost)
+    # Import here, so that --version, --help and check do not load the record pipeline.
+    from evalpin.run_record import run_record
+
+    run_record(
+        config=config,
+        suites=suite or [],
+        max_cost=cost,
+        max_calls=max_calls,
+        environ=os.environ,
+        emit=_write_stdout,
+    )
 
 
 # ---------------------------------------------------------------- top-level handler
