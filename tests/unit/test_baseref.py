@@ -1,0 +1,729 @@
+"""Tests for evalpin.baseref (EG-031, US-09). Draft, written from the spec only.
+
+Spec: 02 section 5.4 and 03 sections 2.3 (notes), 5.4 item 2, 8.1.
+Every test builds real git repositories in tmp_path. No network is used.
+Calls to the module under test go through the thin aliases in the block "API" below,
+so a rename in the module needs a change in one place.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+from typing import TYPE_CHECKING
+
+import pytest
+
+from evalpin import baseref
+from evalpin.errors import BaseRefError, ExitCode, error_lines
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping
+    from pathlib import Path
+
+# ------------------------------------------------------------------ API (change here on a rename)
+NO_BASE_REF_NOTICE = baseref.NO_BASE_REF_NOTICE
+resolve_base_ref = baseref.resolve_base_ref
+git_prefix = baseref.git_prefix
+read_base_score_file = baseref.read_base_score_file
+missing_base_file_warning = baseref.missing_base_file_warning
+ChangedRecording = baseref.ChangedRecording
+
+
+def changed_recordings(config_dir: Path, ref: str) -> list[tuple[str, str]]:
+    """Call the module and return (status, path) pairs, to keep the expected values short."""
+    return [(c.status, c.path) for c in baseref.changed_recordings(config_dir, ref)]
+
+
+# ------------------------------------------------------------------ constants
+SUB = "examples/quickstart"
+TOP_SCORES = b'{"format_version": 1, "where": "top"}\n'
+SUB_SCORES = b'{"format_version": 1, "where": "sub"}\r\n\n'  # CRLF and a blank line: no stripping
+OTHER_SCORES = b'{"format_version": 1, "where": "other repository"}\n'
+
+
+# ------------------------------------------------------------------ git helpers
+def _git_env(home: Path, step: int) -> dict[str, str]:
+    """Isolated environment for the git commands of the fixtures (not for the code under test)."""
+    when = f"2026-01-{step:02d}T12:00:00+0000"
+    return {
+        "PATH": os.environ["PATH"],
+        "HOME": str(home),
+        "XDG_CONFIG_HOME": str(home / ".xdg"),
+        "LC_ALL": "C",
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_AUTHOR_NAME": "Test Author",
+        "GIT_AUTHOR_EMAIL": "author@example.invalid",
+        "GIT_COMMITTER_NAME": "Test Committer",
+        "GIT_COMMITTER_EMAIL": "committer@example.invalid",
+        "GIT_AUTHOR_DATE": when,
+        "GIT_COMMITTER_DATE": when,
+    }
+
+
+def _git(cwd: Path, *argv: str, step: int = 1) -> str:
+    """Run git in cwd with the isolated environment. Return stdout."""
+    # S603 and S607: the fixtures must call the real git program, and the arguments are literals.
+    result = subprocess.run(  # noqa: S603
+        ["git", "-c", "init.defaultBranch=main", "-c", "commit.gpgsign=false", *argv],  # noqa: S607
+        check=True,
+        capture_output=True,
+        text=True,
+        cwd=cwd,
+        env=_git_env(cwd.parent, step),
+    )
+    return result.stdout
+
+
+def _write(root: Path, rel: str, data: bytes) -> None:
+    target = root / rel
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(data)
+
+
+def _commit_all(repo: Path, message: str, step: int) -> str:
+    _git(repo, "add", "-A", step=step)
+    _git(repo, "commit", "-q", "-m", message, step=step)
+    return _git(repo, "rev-parse", "HEAD", step=step).strip()
+
+
+def _make_repo(
+    root: Path,
+    *,
+    top_scores: bytes | None = TOP_SCORES,
+    sub_scores: bytes | None = SUB_SCORES,
+) -> Path:
+    """Create a repository with one commit on main and the ref origin/main at that commit."""
+    root.mkdir(parents=True)
+    _git(root, "init", "-q")
+    if top_scores is not None:
+        _write(root, ".evalpin/scores.json", top_scores)
+    if sub_scores is not None:
+        _write(root, f"{SUB}/.evalpin/scores.json", sub_scores)
+    _write(root, f"{SUB}/evalpin.yaml", b"version: 1\n")
+    _write(root, f"{SUB}/.evalpin/recordings/b.json", b"b0\n")
+    _write(root, f"{SUB}/.evalpin/recordings/c.json", b"c0\n")
+    _write(root, f"{SUB}/.evalpin/recordings/old.json", b"a recording with enough text to match\n")
+    _write(root, f"{SUB}/other.json", b"other0\n")
+    sha = _commit_all(root, "base", 1)
+    # No network: create the remote-tracking ref by hand.
+    _git(root, "update-ref", "refs/remotes/origin/main", sha)
+    return root
+
+
+@pytest.fixture(autouse=True)
+def _isolated_process_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """The git children of the code under test must not read the user's git configuration."""
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "home" / ".xdg"))
+    (tmp_path / "home").mkdir(exist_ok=True)  # an empty home: no user git config
+    for name in list(os.environ):
+        if name.startswith("GIT_"):
+            monkeypatch.delenv(name)
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    return _make_repo(tmp_path / "repo")
+
+
+@pytest.fixture
+def sub_dir(repo: Path) -> Path:
+    return repo / SUB
+
+
+# ------------------------------------------------------------------ 1. resolve_base_ref
+@pytest.mark.parametrize(
+    ("cli_value", "environ", "expected"),
+    [
+        pytest.param("origin/dev", {"GITHUB_BASE_REF": "main"}, "origin/dev", id="flag-wins"),
+        pytest.param("v1.2", {"GITHUB_BASE_REF": "main"}, "v1.2", id="flag-is-not-prefixed"),
+        pytest.param("origin/dev", {}, "origin/dev", id="flag-without-env"),
+        pytest.param(None, {"GITHUB_BASE_REF": "main"}, "origin/main", id="env-gives-origin"),
+        pytest.param(
+            None, {"GITHUB_BASE_REF": "release/1.0"}, "origin/release/1.0", id="env-branch-slash"
+        ),
+        pytest.param(None, {"GITHUB_BASE_REF": ""}, None, id="empty-env-gives-none"),
+        pytest.param(None, {}, None, id="absent-env-gives-none"),
+        pytest.param(None, {"GITHUB_HEAD_REF": "feature"}, None, id="other-github-var-ignored"),
+    ],
+)
+def test_resolve_base_ref_by_flag_then_env_then_none(
+    cli_value: str | None, environ: Mapping[str, str], expected: str | None
+) -> None:
+    assert resolve_base_ref(cli_value, environ) == expected
+
+
+def test_resolve_base_ref_reads_only_the_mapping_not_the_process_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("GITHUB_BASE_REF", "main")
+    assert resolve_base_ref(None, {}) is None
+
+
+def test_no_base_ref_notice_text_is_exact() -> None:
+    assert NO_BASE_REF_NOTICE == "no base ref; only `min` is checked"
+
+
+def test_resolve_base_ref_without_ref_starts_no_git(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """No base ref and no git: no comparison, no error (02 5.4 table, last row)."""
+    empty = tmp_path / "empty-bin"
+    empty.mkdir()
+    monkeypatch.setenv("PATH", str(empty))
+    assert resolve_base_ref(None, {"GITHUB_BASE_REF": ""}) is None
+
+
+# ------------------------------------------------------------------ 2. top-level config
+def test_git_prefix_is_empty_at_the_repository_top_level(repo: Path) -> None:
+    assert git_prefix(repo) == ""
+
+
+def test_base_score_file_at_the_top_level_has_the_plain_path_and_the_committed_bytes(
+    repo: Path,
+) -> None:
+    result = read_base_score_file(repo, "origin/main")
+    assert result.ref == "origin/main"
+    assert result.path == ".evalpin/scores.json"
+    assert result.content == TOP_SCORES
+
+
+# ------------------------------------------------------------------ 3. sub-folder config (A02-02)
+def test_git_prefix_in_a_sub_folder_ends_with_a_slash(sub_dir: Path) -> None:
+    assert git_prefix(sub_dir) == f"{SUB}/"
+
+
+def test_base_score_file_in_a_sub_folder_is_read_at_the_path_from_the_top_level(
+    sub_dir: Path,
+) -> None:
+    result = read_base_score_file(sub_dir, "origin/main")
+    assert result.path == f"{SUB}/.evalpin/scores.json"
+    assert result.content == SUB_SCORES
+    assert result.content != TOP_SCORES  # a base path from the wrong folder would give these
+
+
+@pytest.mark.parametrize("cwd_kind", ["repo-root", "config-dir", "outside-any-repo"])
+def test_base_path_does_not_depend_on_the_process_cwd(
+    cwd_kind: str, repo: Path, sub_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    cwd = {"repo-root": repo, "config-dir": sub_dir, "outside-any-repo": outside}[cwd_kind]
+    monkeypatch.chdir(cwd)
+    assert git_prefix(sub_dir) == f"{SUB}/"
+    result = read_base_score_file(sub_dir, "origin/main")
+    assert result.path == f"{SUB}/.evalpin/scores.json"
+    assert result.content == SUB_SCORES
+
+
+def test_base_path_comes_from_the_top_level_even_when_the_cwd_is_another_repository(
+    tmp_path: Path, sub_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    other = _make_repo(tmp_path / "other-repo", sub_scores=OTHER_SCORES)
+    monkeypatch.chdir(other / SUB)
+    assert read_base_score_file(sub_dir, "origin/main").content == SUB_SCORES
+
+
+# ------------------------------------------------------------------ 4. file not in the ref
+def test_missing_base_score_file_gives_none_content_and_the_path_that_was_looked_up(
+    tmp_path: Path,
+) -> None:
+    repo = _make_repo(tmp_path / "no-scores", top_scores=None, sub_scores=None)
+    result = read_base_score_file(repo / SUB, "origin/main")
+    assert result.ref == "origin/main"
+    assert result.path == f"{SUB}/.evalpin/scores.json"
+    assert result.content is None
+
+
+def test_missing_base_score_file_at_the_top_level_gives_none_content(tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path / "no-top-scores", top_scores=None)
+    result = read_base_score_file(repo, "origin/main")
+    assert result.path == ".evalpin/scores.json"
+    assert result.content is None
+
+
+def test_missing_base_file_warning_text_is_exact() -> None:
+    text = missing_base_file_warning("examples/quickstart/.evalpin/scores.json", "origin/main")
+    assert text == (
+        "no base score file at examples/quickstart/.evalpin/scores.json on origin/main;"
+        " only `min` is checked"
+    )
+
+
+def test_a_file_in_the_work_tree_but_not_in_the_ref_is_still_missing(repo: Path) -> None:
+    """The base file comes from the ref, never from the work tree."""
+    _git(repo, "rm", "-q", "--cached", f"{SUB}/.evalpin/scores.json")
+    _git(repo, "commit", "-q", "-m", "remove scores from the index only", step=2)
+    _write(repo, f"{SUB}/.evalpin/scores.json", SUB_SCORES)  # on disk again, untracked
+    # origin/main still has the file. HEAD has not. Read HEAD.
+    result = read_base_score_file(repo / SUB, "HEAD")
+    assert result.content is None
+
+
+# ------------------------------------------------------------------ 5. shallow clone
+def _make_shallow_clone(tmp_path: Path) -> Path:
+    origin = _make_repo(tmp_path / "origin")
+    _git(origin, "checkout", "-q", "-b", "feature", step=2)
+    _write(origin, "feature.txt", b"feature\n")
+    _commit_all(origin, "feature work", 2)
+    clone = tmp_path / "clone"
+    # `git clone` runs in tmp_path. The file:// form makes --depth work. No network.
+    _git(tmp_path, "clone", "-q", "--depth=1", "--branch", "feature", origin.as_uri(), str(clone))
+    return clone
+
+
+def test_shallow_clone_without_the_base_branch_raises_with_the_fetch_depth_fix_and_the_command(
+    tmp_path: Path,
+) -> None:
+    clone = _make_shallow_clone(tmp_path)
+    with pytest.raises(BaseRefError) as excinfo:
+        read_base_score_file(clone, "origin/main")
+    assert excinfo.value.exit_code == ExitCode.USAGE_ERROR
+    # The exact text of 02 section 5.4, in the error-line form.
+    assert error_lines(excinfo.value) == [
+        "error: base ref `origin/main` not found. Use `actions/checkout` with `fetch-depth: 0`,"
+        " or run: git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main"
+    ]
+
+
+def test_shallow_clone_fetch_command_uses_the_branch_of_the_ref(tmp_path: Path) -> None:
+    clone = _make_shallow_clone(tmp_path)
+    with pytest.raises(BaseRefError) as excinfo:
+        read_base_score_file(clone, "origin/release/1.0")
+    text = "\n".join(error_lines(excinfo.value))
+    assert (
+        "git fetch --no-tags --depth=1 origin"
+        " +refs/heads/release/1.0:refs/remotes/origin/release/1.0" in text
+    )
+
+
+def test_shallow_clone_control_the_checked_out_branch_ref_resolves(tmp_path: Path) -> None:
+    """Control for the test above: the clone is valid and origin/feature is there."""
+    clone = _make_shallow_clone(tmp_path)
+    result = read_base_score_file(clone, "origin/feature")
+    assert result.path == ".evalpin/scores.json"
+    assert result.content == TOP_SCORES
+
+
+# ------------------------------------------------------------------ 6. other refs that do not resolve
+def test_unresolved_ref_that_is_not_origin_branch_says_not_found_without_a_fetch_hint(
+    repo: Path,
+) -> None:
+    with pytest.raises(BaseRefError) as excinfo:
+        read_base_score_file(repo, "v9.9")
+    assert excinfo.value.exit_code == ExitCode.USAGE_ERROR
+    text = "\n".join(error_lines(excinfo.value))
+    assert text == "error: base ref `v9.9` not found. Check the value of --base-ref."
+    assert "git fetch" not in text
+    assert "fetch-depth" not in text
+
+
+# ------------------------------------------------------------------ 7. not a git repository
+@pytest.mark.parametrize("call", ["git_prefix", "read_base_score_file"])
+def test_config_dir_outside_a_git_repository_raises_with_the_git_message(
+    call: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LC_ALL", "C")  # git messages in English
+    # The code under test removes GIT_CEILING_DIRECTORIES too, so tmp_path must be outside a repo.
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    calls: dict[str, Callable[[], object]] = {
+        "git_prefix": lambda: git_prefix(plain),
+        "read_base_score_file": lambda: read_base_score_file(plain, "origin/main"),
+    }
+    with pytest.raises(BaseRefError) as excinfo:
+        calls[call]()
+    assert excinfo.value.exit_code == ExitCode.USAGE_ERROR
+    assert int(excinfo.value.exit_code) == 2
+    assert "not a git repository" in "\n".join(error_lines(excinfo.value))
+
+
+# ------------------------------------------------------------------ 8. git is not installed
+@pytest.mark.parametrize("call", ["git_prefix", "read_base_score_file", "changed_recordings"])
+def test_git_missing_from_path_raises_base_ref_error(
+    call: str, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    empty = tmp_path / "empty-bin"
+    empty.mkdir()
+    monkeypatch.setenv("PATH", str(empty))
+    calls: dict[str, Callable[[], object]] = {
+        "git_prefix": lambda: git_prefix(repo),
+        "read_base_score_file": lambda: read_base_score_file(repo, "origin/main"),
+        "changed_recordings": lambda: changed_recordings(repo, "origin/main"),
+    }
+    with pytest.raises(BaseRefError) as excinfo:
+        calls[call]()
+    assert excinfo.value.exit_code == ExitCode.USAGE_ERROR
+    assert "git" in "\n".join(error_lines(excinfo.value))
+
+
+# ------------------------------------------------------------------ 9. changed recordings
+def _change_recordings(repo: Path) -> None:
+    """On top of the base commit: M b, D c, A d, rename old -> renamed, plus files outside."""
+    rec = f"{SUB}/.evalpin/recordings"
+    _write(repo, f"{rec}/b.json", b"b1 changed\n")
+    (repo / rec / "c.json").unlink()
+    _write(repo, f"{rec}/d.json", b"d1 new\n")
+    _git(repo, "mv", f"{rec}/old.json", f"{rec}/renamed.json")
+    _write(repo, f"{SUB}/other.json", b"other1 changed, outside recordings\n")
+    _write(repo, f"{SUB}/.evalpin/scores.json", b"scores changed, outside recordings\n")
+    _write(repo, ".evalpin/recordings/top.json", b"top-level recording, other prefix\n")
+    _commit_all(repo, "change recordings", 2)
+
+
+def test_changed_recordings_lists_status_and_repo_relative_path_sorted_by_path(
+    repo: Path, sub_dir: Path
+) -> None:
+    _change_recordings(repo)
+    rec = f"{SUB}/.evalpin/recordings"
+    expected = [
+        ("M", f"{rec}/b.json"),
+        ("D", f"{rec}/c.json"),
+        ("A", f"{rec}/d.json"),
+        ("D", f"{rec}/old.json"),  # --no-renames: a rename is D + A
+        ("A", f"{rec}/renamed.json"),
+    ]
+    assert changed_recordings(sub_dir, "origin/main") == expected
+
+
+def test_changed_recordings_ignores_changes_outside_the_recordings_folder_of_the_config(
+    repo: Path, sub_dir: Path
+) -> None:
+    _write(repo, f"{SUB}/other.json", b"other1\n")
+    _write(repo, f"{SUB}/.evalpin/scores.json", b"changed\n")
+    _write(repo, ".evalpin/recordings/top.json", b"belongs to the top-level config\n")
+    _commit_all(repo, "outside only", 2)
+    assert changed_recordings(sub_dir, "origin/main") == []
+
+
+def test_changed_recordings_is_empty_when_nothing_changed(sub_dir: Path) -> None:
+    assert changed_recordings(sub_dir, "origin/main") == []
+
+
+def test_changed_recordings_at_the_top_level_uses_the_top_level_prefix(repo: Path) -> None:
+    _write(repo, ".evalpin/recordings/top.json", b"new top recording\n")
+    _write(repo, f"{SUB}/.evalpin/recordings/b.json", b"belongs to the sub-folder config\n")
+    _commit_all(repo, "top recording", 2)
+    assert changed_recordings(repo, "origin/main") == [("A", ".evalpin/recordings/top.json")]
+
+
+def test_changed_recordings_is_the_same_when_the_cwd_is_elsewhere(
+    repo: Path, sub_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _change_recordings(repo)
+    expected = changed_recordings(sub_dir, "origin/main")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    assert changed_recordings(sub_dir, "origin/main") == expected
+    assert len(expected) == 5
+
+
+def test_changed_recordings_with_a_ref_that_does_not_resolve_raises(sub_dir: Path) -> None:
+    with pytest.raises(BaseRefError):
+        changed_recordings(sub_dir, "v9.9")
+
+
+def test_changed_recordings_keeps_a_space_in_the_file_name(repo: Path, sub_dir: Path) -> None:
+    _write(repo, f"{SUB}/.evalpin/recordings/with space.json", b"x\n")
+    _commit_all(repo, "space", 2)
+    assert changed_recordings(sub_dir, "origin/main") == [
+        ("A", f"{SUB}/.evalpin/recordings/with space.json")
+    ]
+
+
+def test_changed_recordings_gives_the_real_name_for_a_non_ascii_file(
+    repo: Path, sub_dir: Path
+) -> None:
+    """Beyond the spec: git quotes non-ASCII names unless core.quotepath=false or -z is used."""
+    _write(repo, f"{SUB}/.evalpin/recordings/café.json", b"x\n")
+    _commit_all(repo, "non-ascii", 2)
+    assert changed_recordings(sub_dir, "origin/main") == [
+        ("A", f"{SUB}/.evalpin/recordings/café.json")
+    ]
+
+
+# ------------------------------------------------------------------ 10. GIT_* variables in the parent
+@pytest.mark.parametrize(
+    "names",
+    [("GIT_DIR",), ("GIT_DIR", "GIT_WORK_TREE"), ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")],
+    ids=["git-dir", "git-dir-and-work-tree", "git-dir-work-tree-index"],
+)
+def test_git_variables_in_the_parent_environment_do_not_change_the_result(
+    names: tuple[str, ...],
+    repo: Path,
+    sub_dir: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _change_recordings(repo)
+    before_prefix = git_prefix(sub_dir)
+    before_file = read_base_score_file(sub_dir, "origin/main")
+    before_changes = changed_recordings(sub_dir, "origin/main")
+
+    other = _make_repo(tmp_path / "other-repo", sub_scores=OTHER_SCORES)
+    values = {
+        "GIT_DIR": str(other / ".git"),
+        "GIT_WORK_TREE": str(other),
+        "GIT_INDEX_FILE": str(other / ".git" / "index"),
+    }
+    for name in names:
+        monkeypatch.setenv(name, values[name])
+
+    assert git_prefix(sub_dir) == before_prefix == f"{SUB}/"
+    assert read_base_score_file(sub_dir, "origin/main") == before_file
+    assert before_file.content == SUB_SCORES
+    assert changed_recordings(sub_dir, "origin/main") == before_changes
+
+
+def test_a_git_dir_that_points_nowhere_does_not_break_the_calls(
+    sub_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GIT_DIR", str(tmp_path / "does-not-exist"))
+    assert git_prefix(sub_dir) == f"{SUB}/"
+    assert read_base_score_file(sub_dir, "origin/main").content == SUB_SCORES
+
+
+# ------------------------------------------------------------------ 11. "/" separators
+def test_paths_never_contain_a_backslash(repo: Path, sub_dir: Path) -> None:
+    _change_recordings(repo)
+    prefix = git_prefix(sub_dir)
+    result = read_base_score_file(sub_dir, "origin/main")
+    changes = changed_recordings(sub_dir, "origin/main")
+    assert "\\" not in prefix
+    assert "\\" not in result.path
+    assert result.path == prefix + ".evalpin/scores.json"
+    assert changes
+    assert all("\\" not in path and path.startswith(prefix) for _, path in changes)
+
+
+# ------------------------------------------------------------------ 12. result types
+def test_changed_recordings_returns_a_tuple_of_changed_recording_values(
+    repo: Path, sub_dir: Path
+) -> None:
+    _change_recordings(repo)
+    result = baseref.changed_recordings(sub_dir, "origin/main")
+    assert isinstance(result, tuple)
+    assert result[0] == ChangedRecording(status="M", path=f"{SUB}/.evalpin/recordings/b.json")
+    assert [c.path for c in result] == sorted(c.path for c in result)
+
+
+# ------------------------------------------------------------------ 13. refused refs, no git call
+@pytest.fixture
+def git_must_not_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("git was started")
+
+    monkeypatch.setattr("evalpin.baseref.subprocess.run", fail)
+
+
+@pytest.mark.parametrize("ref", ["", "   ", "-x", "--output=/tmp/x"])
+@pytest.mark.parametrize("call", ["read_base_score_file", "changed_recordings"])
+@pytest.mark.usefixtures("git_must_not_run")
+def test_a_ref_that_is_empty_or_looks_like_an_option_is_refused_before_git_runs(
+    call: str, ref: str, tmp_path: Path
+) -> None:
+    calls: dict[str, Callable[[], object]] = {
+        "read_base_score_file": lambda: read_base_score_file(tmp_path, ref),
+        "changed_recordings": lambda: changed_recordings(tmp_path, ref),
+    }
+    with pytest.raises(BaseRefError) as excinfo:
+        calls[call]()
+    assert excinfo.value.exit_code == ExitCode.USAGE_ERROR
+    text = "\n".join(error_lines(excinfo.value))
+    assert f"base ref `{ref}` is not valid" in text
+
+
+# ------------------------------------------------------------------ 14. timeout, env, bytes, errors
+def test_a_git_timeout_raises_base_ref_error(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def slow(*_args: object, **_kwargs: object) -> None:
+        raise subprocess.TimeoutExpired(cmd="git", timeout=60)
+
+    monkeypatch.setattr("evalpin.baseref.subprocess.run", slow)
+    with pytest.raises(BaseRefError) as excinfo:
+        git_prefix(repo)
+    assert excinfo.value.exit_code == ExitCode.USAGE_ERROR
+    assert "did not finish" in "\n".join(error_lines(excinfo.value))
+
+
+def test_the_child_has_no_git_variable_from_the_parent_and_no_prompt_and_no_stdin(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_run = subprocess.run
+    calls: list[dict[str, object]] = []
+
+    def spy(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        calls.append({"args": args, **kwargs})
+        return real_run(args, **kwargs)  # type: ignore[no-any-return,call-overload]
+
+    monkeypatch.setenv("GIT_DIR", str(repo / "nowhere"))
+    monkeypatch.setenv("GIT_INDEX_FILE", "x")
+    monkeypatch.setenv("GIT_TERMINAL_PROMPT", "1")
+    monkeypatch.setenv("KEEP_ME", "yes")
+    monkeypatch.setattr("evalpin.baseref.subprocess.run", spy)
+    read_base_score_file(repo, "origin/main")
+    assert len(calls) == 4  # show-prefix, rev-parse, ls-tree, cat-file
+    for call in calls:
+        env = call["env"]
+        assert isinstance(env, dict)
+        assert {k: v for k, v in env.items() if k.startswith("GIT_")} == {
+            "GIT_TERMINAL_PROMPT": "0"
+        }
+        assert env["KEEP_ME"] == "yes"
+        assert call["stdin"] == subprocess.DEVNULL
+        assert call["check"] is False
+        args = call["args"]
+        assert isinstance(args, list)
+        assert args[0] == "git"
+
+
+def test_the_base_file_keeps_crlf_and_trailing_bytes_unchanged(sub_dir: Path) -> None:
+    result = read_base_score_file(sub_dir, "origin/main")
+    assert result.content == b'{"format_version": 1, "where": "sub"}\r\n\n'
+
+
+def test_a_git_failure_gives_base_ref_error_with_the_git_message(repo: Path, sub_dir: Path) -> None:
+    """The score path is a directory in the ref: cat-file fails, and the error shows git's text."""
+    _git(repo, "rm", "-q", "-r", "--cached", f"{SUB}/.evalpin/scores.json")
+    (repo / SUB / ".evalpin" / "scores.json").unlink()
+    _write(repo, f"{SUB}/.evalpin/scores.json/inner.txt", b"x\n")
+    _commit_all(repo, "scores.json is a directory", 2)
+    with pytest.raises(BaseRefError) as excinfo:
+        read_base_score_file(sub_dir, "HEAD")
+    assert excinfo.value.exit_code == ExitCode.USAGE_ERROR
+    assert excinfo.value.why  # git's own text, not empty
+
+
+def test_a_config_dir_that_does_not_exist_is_not_reported_as_a_missing_git(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(BaseRefError) as excinfo:
+        git_prefix(tmp_path / "missing")
+    text = "\n".join(error_lines(excinfo.value))
+    assert "not found" in text
+    assert "not installed" not in text
+
+
+# ------------------------------------------------------------------ 15. review fixes
+def test_a_config_dir_that_starts_with_a_colon_is_not_read_as_pathspec_magic(
+    tmp_path: Path,
+) -> None:
+    repo = _make_repo(tmp_path / "colon-repo")
+    committed = b'{"format_version": 1, "where": "colon"}\n'
+    _write(repo, ":x/y/.evalpin/scores.json", committed)
+    _commit_all(repo, "colon dir", 2)
+    result = read_base_score_file(repo / ":x" / "y", "HEAD")
+    assert result.path == ":x/y/.evalpin/scores.json"
+    assert result.content == committed
+
+
+def test_diff_relative_in_the_git_config_does_not_change_the_paths(
+    repo: Path, sub_dir: Path
+) -> None:
+    _git(repo, "config", "diff.relative", "true")
+    _change_recordings(repo)
+    paths = [path for _, path in changed_recordings(sub_dir, "origin/main")]
+    assert len(paths) == 5
+    assert all(path.startswith(f"{SUB}/.evalpin/recordings/") for path in paths)
+
+
+@pytest.mark.parametrize("call", ["git_prefix", "read_base_score_file", "changed_recordings"])
+def test_a_config_path_that_is_a_file_raises_base_ref_error(call: str, tmp_path: Path) -> None:
+    a_file = tmp_path / "scores.json"
+    a_file.write_bytes(b"{}\n")
+    calls: dict[str, Callable[[], object]] = {
+        "git_prefix": lambda: git_prefix(a_file),
+        "read_base_score_file": lambda: read_base_score_file(a_file, "origin/main"),
+        "changed_recordings": lambda: changed_recordings(a_file, "origin/main"),
+    }
+    with pytest.raises(BaseRefError) as excinfo:
+        calls[call]()
+    text = "\n".join(error_lines(excinfo.value))
+    assert "not found" in text
+    assert "not installed" not in text
+
+
+def test_an_os_error_when_git_starts_gives_base_ref_error(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def denied(*_args: object, **_kwargs: object) -> None:
+        raise PermissionError("permission denied: " + "x" * 500)
+
+    monkeypatch.setattr("evalpin.baseref.subprocess.run", denied)
+    with pytest.raises(BaseRefError) as excinfo:
+        git_prefix(repo)
+    assert excinfo.value.exit_code == ExitCode.USAGE_ERROR
+    assert excinfo.value.what == "git could not start"
+    assert excinfo.value.why is not None
+    assert excinfo.value.why == ("permission denied: " + "x" * 500)[:200]
+    assert excinfo.value.fix == "Check that git is installed and that evalpin can run it."
+
+
+def test_a_diff_output_with_an_odd_field_count_gives_base_ref_error(
+    sub_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = baseref._run_git
+
+    def odd(
+        config_dir: Path, args: list[str], **kwargs: object
+    ) -> subprocess.CompletedProcess[bytes]:
+        if args[0] == "diff":
+            return subprocess.CompletedProcess(args, 0, stdout=b"M\0a\0X\0", stderr=b"")
+        return real(config_dir, args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr("evalpin.baseref._run_git", odd)
+    with pytest.raises(BaseRefError) as excinfo:
+        baseref.changed_recordings(sub_dir, "origin/main")
+    assert error_lines(excinfo.value) == [
+        "error: git diff gave output that evalpin cannot read."
+        " Run the git diff command by hand to see the problem."
+    ]
+
+
+@pytest.mark.parametrize(
+    "ref", ["origin/main^", "origin/main^{tree}", "origin/a;touch x", "origin/a b"]
+)
+def test_a_bad_branch_text_gets_no_fetch_hint(ref: str, repo: Path) -> None:
+    with pytest.raises(BaseRefError) as excinfo:
+        read_base_score_file(repo, ref)
+    assert error_lines(excinfo.value) == [
+        f"error: base ref `{ref}` not found. Check the value of --base-ref."
+    ]
+
+
+@pytest.mark.parametrize("branch", ["a..b", "a//b", "/a", ".a", "a/", "a.", "a.lock", ""], ids=repr)
+def test_branch_names_that_break_the_conservative_rule_get_no_fetch_hint(
+    branch: str, repo: Path
+) -> None:
+    with pytest.raises(BaseRefError) as excinfo:
+        read_base_score_file(repo, f"origin/{branch}")
+    assert "git fetch" not in "\n".join(error_lines(excinfo.value))
+
+
+def test_a_branch_with_a_slash_still_gets_the_fetch_hint(repo: Path) -> None:
+    with pytest.raises(BaseRefError) as excinfo:
+        read_base_score_file(repo, "origin/release/1.0")
+    assert error_lines(excinfo.value) == [
+        "error: base ref `origin/release/1.0` not found. Use `actions/checkout` with"
+        " `fetch-depth: 0`, or run: git fetch --no-tags --depth=1 origin"
+        " +refs/heads/release/1.0:refs/remotes/origin/release/1.0"
+    ]
+
+
+def test_each_git_failure_has_its_own_fix_text(repo: Path, sub_dir: Path, tmp_path: Path) -> None:
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    with pytest.raises(BaseRefError) as excinfo:
+        git_prefix(plain)
+    assert excinfo.value.fix == "Run evalpin in a git repository."
+    _git(repo, "rm", "-q", "-r", "--cached", f"{SUB}/.evalpin/scores.json")
+    (repo / SUB / ".evalpin" / "scores.json").unlink()
+    _write(repo, f"{SUB}/.evalpin/scores.json/inner.txt", b"x\n")
+    _commit_all(repo, "scores.json is a directory", 2)
+    with pytest.raises(BaseRefError) as excinfo:
+        read_base_score_file(sub_dir, "HEAD")
+    assert excinfo.value.fix == (
+        "Check that the base ref and the repository are complete, for example with: git fsck"
+    )
