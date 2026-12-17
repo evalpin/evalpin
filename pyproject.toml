@@ -73,16 +73,33 @@ src = ["src", "tests"]
 [tool.ruff.lint]
 select = [
   "E", "W", "F", "I", "UP", "B", "SIM", "C4", "PT", "S", "N", "A", "ARG",
-  "PTH", "T20", "DTZ", "TRY", "RET", "PERF", "TC", "RUF",
+  "PTH", "T20", "DTZ", "TRY", "RET", "PERF", "TC", "TID", "RUF",
 ]
 ignore = [
   "E501",   # the formatter owns the line length
   "TRY003", # long messages in exceptions are fine
 ]
 
+# 03 section 5.4, layer 2: network and process modules are banned in the package.
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"httpx".msg = "Only src/evalpin/providers/openai_compat.py may make HTTP calls (03 section 5.4)."
+"socket".msg = "No network access in the package (03 section 5.4)."
+"ssl".msg = "No network access in the package (03 section 5.4)."
+"urllib.request".msg = "No network access in the package (03 section 5.4)."
+"http.client".msg = "No network access in the package (03 section 5.4)."
+"requests".msg = "No network access in the package (03 section 5.4)."
+"subprocess".msg = "Only src/evalpin/baseref.py may run git (03 section 5.4)."
+
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = [
-  "S101", # pytest uses assert
+  "S101",   # pytest uses assert
+  "TID251", # not covered by 03 section 5.4: tests need socket (socket-block fixture) and subprocess (end-to-end runs)
+]
+"src/evalpin/providers/openai_compat.py" = [
+  "TID251", # the one place that may import httpx
+]
+"src/evalpin/baseref.py" = [
+  "TID251", # the one place that may run git through subprocess
 ]
 
 # ---------------------------------------------------------------- mypy (04 section 19.2)
