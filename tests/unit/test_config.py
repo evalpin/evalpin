@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import json
 import socket
 import textwrap
 from decimal import Decimal
@@ -496,6 +497,38 @@ def test_openai_compatible_missing_api_key_env(tmp_path: Path) -> None:
     )
     issue = single_issue(load_error(write_project(tmp_path, text)))
     assert issue.path == "providers.demo.api_key_env"
+
+
+def key_env_config(value: str) -> str:
+    return mutated(
+        "    type: fake\n",
+        "    type: openai-compatible\n"
+        "    base_url: https://example.test/v1\n"
+        f"    api_key_env: {json.dumps(value)}\n",
+    )
+
+
+@pytest.mark.parametrize("name", ["OPENAI_API_KEY", "_key", "k", "Key2"])
+def test_api_key_env_accepts_a_variable_name(tmp_path: Path, name: str) -> None:
+    provider = load_config(write_project(tmp_path, key_env_config(name))).config.providers["demo"]
+    assert isinstance(provider, OpenAICompatibleProviderConfig)
+    assert provider.api_key_env == name
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["sk-canary-0123", "", "2KEY", "MY KEY", "KEY\n", " KEY", "$KEY", "K\u00c9Y", "KEY\u0662"],
+)
+def test_api_key_env_that_is_not_a_variable_name_is_not_shown(tmp_path: Path, value: str) -> None:
+    error = load_error(write_project(tmp_path, key_env_config(value)))
+    issue = single_issue(error)
+    assert issue.path == "providers.demo.api_key_env"
+    assert issue.problem == (
+        "must be the name of an environment variable: letters, digits, and _, with no digit "
+        "first. Do not put the key itself here. The value is not shown, because it can be a key."
+    )
+    assert error.exit_code == 2
+    assert "canary" not in str(error)
 
 
 def test_negative_price_is_rejected(tmp_path: Path) -> None:
