@@ -2,7 +2,8 @@
 
 This is the only module of the package that starts a child process. It starts only `git`, with a
 fixed argument list. Every git call goes through `_run_git`. The child environment has no
-`GIT_*` variable from the parent, and git never asks for a prompt.
+`GIT_*` variable from the parent, and git never asks for a prompt. No git child uses the network,
+also not in a partial clone, where git gets a missing object from the remote by default.
 
 `resolve_commit` finds the commit of the base ref one time, and all reads use that commit. It does
 not let git select between two refs with one name: each person who can push a tag could then
@@ -36,6 +37,21 @@ _REPO_FIX: Final = (
 _NO_REPOSITORY: Final = "not a git repository"
 _NO_REPOSITORY_FIX: Final = "Run evalpin in a git repository."
 _CAUSE_FIX: Final = "Correct the cause that git gives, then run evalpin again."
+# git sets at least one of these when it makes a partial clone.
+_PARTIAL_CLONE_KEYS: Final = (
+    r"^(extensions\.partialclone|remote\..*\.(promisor|partialclonefilter))$"
+)
+_NO_NETWORK: Final = {
+    # No protocol is permitted. This variable has priority over each `protocol.*` setting.
+    "GIT_ALLOW_PROTOCOL": "",
+    # Do not start a fetch for a missing object. A git from before May 2024 ignores this.
+    "GIT_NO_LAZY_FETCH": "1",
+    # Such a git can read `fetch.bundleURI` before it looks at the permitted protocols. The empty
+    # value replaces the setting of the user.
+    "GIT_CONFIG_COUNT": "1",
+    "GIT_CONFIG_KEY_0": "fetch.bundleURI",
+    "GIT_CONFIG_VALUE_0": "",
+}
 _BRANCH_CHARS: Final = re.compile(r"[A-Za-z0-9._/-]+")
 _SUFFIX: Final = re.compile(r"[~^:]|@\{")  # no ref name has one of these
 _FULL_ID: Final = re.compile(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}")
@@ -95,11 +111,12 @@ def same_commit_notice(ref: str) -> str:
 
 
 def _child_env() -> dict[str, str]:
-    """Return the parent environment without any GIT_* variable, and with no git prompt.
+    """Return the parent environment without any GIT_* variable, with no prompt and no network.
 
     ``LC_ALL=C`` gives English messages, so ``git_prefix`` can find the case "no repository".
     """
     env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+    env |= _NO_NETWORK
     env["GIT_TERMINAL_PROMPT"] = "0"
     env["LC_ALL"] = "C"
     return env
@@ -163,6 +180,40 @@ def _run_git(
             fix=fix,
         )
     return result
+
+
+def _is_partial_clone(config_dir: Path) -> bool:
+    """Ask git if the clone was made with a filter, so that it can lack objects."""
+    args = ["config", "--get-regexp", _PARTIAL_CLONE_KEYS]
+    try:
+        return _run_git(config_dir, args, fix=_REPO_FIX, ok_codes=(0, 1)).returncode == 0
+    except BaseRefError:  # the error of the first command is the useful one
+        return False
+
+
+def _read_base(
+    config_dir: Path, args: list[str], *, fix: str
+) -> subprocess.CompletedProcess[bytes]:
+    """Run a git command that reads objects of the base commit.
+
+    The text of git for a missing object is different in each version. So if the command fails,
+    the state of the clone decides the message. The text of git stays in it, because a partial
+    clone can have a different problem.
+    """
+    try:
+        return _run_git(config_dir, args, fix=fix)
+    except BaseRefError as exc:
+        if not _is_partial_clone(config_dir):
+            raise
+        cause = "" if exc.why is None else f" ({' '.join(exc.why.split())})"
+        # The fix ends with the command, with no period.
+        raise BaseRefError(
+            "git cannot read the base commit in this partial clone",
+            why=f"{exc.what}{cause}. A clone that was made with a filter does not have all "
+            "objects, and `check` does not use the network",
+            fix="Use a clone with no filter: in `actions/checkout`, remove `filter` and "
+            "`sparse-checkout`. Or run: git fetch --refetch --no-filter origin",
+        ) from exc
 
 
 def _is_plain_branch(branch: str) -> bool:
@@ -294,7 +345,7 @@ def read_base_score_file(config_dir: Path, base: BaseCommit) -> BaseScoreFile:
     """Read `<prefix>.evalpin/scores.json` from the base. `content` is None if it is not there."""
     path = f"{base.prefix}{_SCORES_PATH}"
     # `:(top,literal)` stops a path that starts with ":" from being read as pathspec magic.
-    listing = _run_git(
+    listing = _read_base(
         config_dir,
         ["ls-tree", "--full-tree", "--name-only", "-z", base.commit, "--", f":(top,literal){path}"],
         fix=_REPO_FIX,
@@ -303,7 +354,7 @@ def read_base_score_file(config_dir: Path, base: BaseCommit) -> BaseScoreFile:
     wanted = path.encode("utf-8", errors="surrogateescape")
     if wanted not in listing.stdout.split(b"\0"):
         return BaseScoreFile(ref=base.ref, path=path, content=None)
-    blob = _run_git(config_dir, ["cat-file", "blob", f"{base.commit}:{path}"], fix=_REPO_FIX)
+    blob = _read_base(config_dir, ["cat-file", "blob", f"{base.commit}:{path}"], fix=_REPO_FIX)
     return BaseScoreFile(ref=base.ref, path=path, content=blob.stdout)
 
 
@@ -335,7 +386,7 @@ def _changes(
 ) -> tuple[ChangedRecording, ...]:
     """Return the changes between the base and the work tree, sorted by path."""
     options = ["--name-status", "--no-renames", "--no-relative", "-z"]
-    result = _run_git(
+    result = _read_base(
         config_dir,
         ["diff", *options, base.commit, "--", *pathspecs],
         fix="Check the git repository.",
