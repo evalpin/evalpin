@@ -22,7 +22,8 @@ There is no release yet. The current `key_version` is 1.
 - Providers: `fake` for scripted replies, and `openai-compatible` for an HTTP API.
 - Spend cap for live runs: `live.max_cost_usd` and `--max-cost`. A run whose worst case is above
   the cap makes no call.
-- Grader: `exact`.
+- Graders: `exact` (the reply is equal to the expected text) and `contains` (the expected text is in
+  the reply).
 - The output shows `***` in place of the API key, and `record` does not write a recording that
   holds the key.
 - `examples/quickstart/`, a small project that needs no API key.

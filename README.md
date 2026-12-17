@@ -193,7 +193,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.15"
-      - run: uvx --from git+https://github.com/evalpin/evalpin@af410d1bfdebf11cbb9f94d63cbdb3547ff5b422 evalpin check
+      - run: uvx --from git+https://github.com/evalpin/evalpin@7d38d30247da1e87ac60b8b114a10a3d11e63b04 evalpin check
 ```
 
 ## Exit codes
@@ -215,7 +215,8 @@ jobs:
   before you merge. A warning for such a change is planned
   ([#59](https://github.com/evalpin/evalpin/issues/59)).
 - `--report-md` exists, but it only prints a notice.
-- `exact` is the only grader.
+- There are two graders. `exact` compares the full reply with the expected text of the case, and
+  `contains` looks for the expected text in the reply. No grader uses a model.
 - `record` was tested only with the `fake` provider and with a local test server. It was not tested
   with a real provider yet.
 - Recordings have no signature. If a pull request changes the text of a recorded reply, `check`
