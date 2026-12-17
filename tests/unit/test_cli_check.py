@@ -1,0 +1,92 @@
+"""The ``check`` command: its arguments, its result, and its streams. The pipeline is replaced."""
+
+from __future__ import annotations
+
+import io
+import sys
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import pytest
+
+import evalpin.run_check
+from evalpin import cli
+from evalpin.errors import Findings
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        (
+            [],
+            {"config": Path("evalpin.yaml"), "suites": [], "base_ref": None, "report_md": None},
+        ),
+        (
+            [
+                *["--config", "x.yaml", "--suite", "b", "--suite", "a"],
+                *["--base-ref", "origin/main", "--report-md", "r.md"],
+            ],
+            {
+                "config": Path("x.yaml"),
+                "suites": ["b", "a"],
+                "base_ref": "origin/main",
+                "report_md": Path("r.md"),
+            },
+        ),
+    ],
+)
+def test_arguments_reach_the_pipeline(
+    args: list[str], expected: dict[str, object], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: dict[str, object] = {}
+
+    def run_check(**kwargs: object) -> Findings:
+        seen.update(kwargs)
+        return Findings()
+
+    monkeypatch.setattr(evalpin.run_check, "run_check", run_check)
+    assert cli.main(["check", *args]) == 0
+    assert seen.pop("emit") is cli._write_stdout
+    assert seen == expected
+
+
+@pytest.mark.parametrize(
+    ("findings", "code"),
+    [
+        (Findings(), 0),
+        (Findings(gate_failed=True), 1),
+        (Findings(stale=True), 3),
+        (Findings(score_file_mismatch=True), 3),
+        (Findings(stale=True, gate_failed=True), 3),
+    ],
+)
+def test_findings_become_the_exit_code(
+    findings: Findings, code: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(evalpin.run_check, "run_check", lambda **_kwargs: findings)
+    assert cli.main(["check"]) == code
+
+
+class _NoReader(io.TextIOBase):
+    """A stdout whose reader has gone away, as in ``evalpin check | head -1``."""
+
+    def write(self, s: str) -> int:
+        del s
+        raise BrokenPipeError(32, "Broken pipe")
+
+
+def test_failed_gate_stays_a_failure_when_nobody_reads_stdout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def run_check(*, emit: Callable[[str], None], **_kwargs: object) -> Findings:
+        emit("suite qa (4 cases)")
+        emit("result: exit 1 GATE_FAILED")
+        return Findings(gate_failed=True)
+
+    monkeypatch.setattr(evalpin.run_check, "run_check", run_check)
+    monkeypatch.setattr(sys, "stdout", _NoReader())
+    assert cli.main(["check"]) == 1
+    sys.stdout.close()  # the null device

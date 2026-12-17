@@ -195,7 +195,7 @@ def read_score_file(path: Path) -> ScoreFile | None:
     any other problem.
     """
     try:
-        raw = path.read_bytes()
+        raw = paths.read_bytes_nofollow(path)
     except FileNotFoundError:
         return None
     except OSError as exc:
