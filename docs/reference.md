@@ -258,7 +258,8 @@ in the config directory. A path that leaves this directory is an error, also thr
 
 ### Params
 
-evalpin sends `params` to the provider as you write them. It adds no default.
+evalpin sends the `params` of the config and adds no default. It normalizes their text and numbers as
+it does for the [request key](#canonical-json).
 
 - evalpin sets `model` and `messages`, so `params` must not contain them.
 - evalpin does not support these parameters: `stream`, `n`, `tools`, `tool_choice`, `functions`,
@@ -640,7 +641,8 @@ This is the canonical JSON of the recording above. It is one line.
 To calculate the key with other tools, put this line in a file with no line break at the end. Then run
 `sha256sum` on the file. The result is the `request_key` of the recording.
 
-The provider gets the normalized messages. It gets `model` and `params` as you write them in the config.
+The provider gets the same values that the key contains. Rules 1 to 3 apply to the messages, to `model`,
+and to `params` before evalpin sends them. The order of the keys in `params` stays as in the config.
 
 ### Grader fingerprint
 
