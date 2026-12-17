@@ -1,0 +1,221 @@
+"""Tests for the score file that ``record`` writes at the end of a run (#14)."""
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+import evalpin.providers
+from evalpin.errors import BudgetExceeded, ProviderFailure, UsageError
+from evalpin.messages import ProviderRequest, ProviderResponse
+from evalpin.paths import recording_path, score_file_path
+from evalpin.run_record import RecordResult, run_record
+
+_RULES = {"q-1": "one", "q-2": "two", "q-3": "three"}
+_NO_CALLS = "calls: 0, cost: $0.00, tokens: 0 in, 0 out, recordings written: 0"
+
+
+def make_project(root: Path, *suites: str, gate: str = "{min: 0.7}") -> Path:
+    """Write suites of 4 cases. The fake provider answers 3 of the 4 cases correctly."""
+    rules = "".join(f"      - {{match: {m}, reply: {r}}}\n" for m, r in _RULES.items())
+    text = f"version: 1\nproviders:\n  demo:\n    type: fake\n    rules:\n{rules}suites:\n"
+    cases = [*_RULES.items(), ("q-4", "four")]
+    for name in suites:
+        text += (
+            f"  - name: {name}\n    provider: demo\n    model: m-1\n"
+            f"    prompt: {name}.yaml\n    cases: {name}.jsonl\n"
+            f"    graders:\n      - {{id: exact-answer, type: exact, gate: {gate}}}\n"
+        )
+        (root / f"{name}.yaml").write_text("messages:\n  - {role: user, content: '{{ q }}'}\n")
+        lines = [json.dumps({"id": q, "vars": {"q": q}, "expected": a}) + "\n" for q, a in cases]
+        (root / f"{name}.jsonl").write_text("".join(lines))
+    (root / "evalpin.yaml").write_text(text)
+    return root / "evalpin.yaml"
+
+
+def go(config: Path, lines: list[str], *suites: str, max_calls: int | None = None) -> RecordResult:
+    return run_record(
+        config=config,
+        suites=suites,
+        max_cost=None,
+        max_calls=max_calls,
+        environ={},
+        emit=lines.append,
+    )
+
+
+def scores(root: Path) -> dict[str, Any]:
+    data: dict[str, Any] = json.loads(score_file_path(root).read_bytes())
+    return data
+
+
+def test_a_run_writes_the_score_file_and_the_score_lines(tmp_path: Path) -> None:
+    config = make_project(tmp_path, "qa")
+    lines: list[str] = []
+    go(config, lines)
+    assert lines[-2:] == [
+        "calls: 4, cost: $0.00, tokens: 4 in, 5 out, recordings written: 4",
+        "qa/exact-answer 0.7500",
+    ]
+    metric = scores(tmp_path)["suites"]["qa"]["metrics"]["exact-answer"]
+    assert metric.pop("grader_fingerprint").startswith("sha256:")
+    assert metric == {"case_count": 4, "gate": {"min_e4": 7000}, "score_e4": 7500}
+
+
+def test_no_call_and_no_change_keeps_the_bytes(tmp_path: Path) -> None:
+    config = make_project(tmp_path, "qa")
+    go(config, [])
+    path = score_file_path(tmp_path)
+    before = (path.read_bytes(), path.stat().st_mtime_ns)
+    lines: list[str] = []
+    go(config, lines)
+    assert lines == [_NO_CALLS, "qa/exact-answer 0.7500"]
+    assert (path.read_bytes(), path.stat().st_mtime_ns) == before
+
+
+def test_a_gate_change_is_written_with_no_call(tmp_path: Path) -> None:
+    go(make_project(tmp_path, "qa"), [])
+    config = make_project(tmp_path, "qa", gate="{min: 0.9}")
+    assert go(config, []).calls == 0
+    assert scores(tmp_path)["suites"]["qa"]["metrics"]["exact-answer"]["gate"] == {"min_e4": 9000}
+
+
+def test_a_score_edited_by_hand_is_written_again_with_no_call(tmp_path: Path) -> None:
+    config = make_project(tmp_path, "qa")
+    go(config, [])
+    path = score_file_path(tmp_path)
+    before = path.read_bytes()
+    path.write_bytes(before.replace(b"7500", b"9900"))
+    assert go(config, []).calls == 0
+    assert path.read_bytes() == before
+
+
+def test_suite_keeps_the_other_entries_and_a_removed_suite_goes(tmp_path: Path) -> None:
+    config = make_project(tmp_path, "a", "b")
+    go(config, [])
+    (tmp_path / "a.jsonl").write_text('{"id": "q-1", "vars": {"q": "q-1"}, "expected": "one"}\n')
+    old_b = scores(tmp_path)["suites"]["b"]
+    lines: list[str] = []
+    go(config, lines, "a")
+    assert lines == [_NO_CALLS, "a/exact-answer 1.0000"]
+    suites = scores(tmp_path)["suites"]
+    assert suites["a"]["metrics"]["exact-answer"]["case_count"] == 1
+    assert suites["b"] == old_b
+    go(make_project(tmp_path, "b"), [])
+    assert list(scores(tmp_path)["suites"]) == ["b"]
+
+
+def test_exit_4_keeps_the_old_score_file(tmp_path: Path) -> None:
+    config = make_project(tmp_path, "qa")
+    go(config, [])
+    before = score_file_path(tmp_path).read_bytes()
+    (tmp_path / "qa.yaml").write_text("messages:\n  - {role: user, content: 'New {{ q }}'}\n")
+    with pytest.raises(BudgetExceeded):
+        go(config, [], max_calls=2)
+    assert score_file_path(tmp_path).read_bytes() == before
+
+
+def test_exit_5_writes_no_score_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    class Bad:
+        def complete(self, _request: ProviderRequest) -> ProviderResponse:
+            # A JSON reply can hold a lone surrogate. UTF-8 cannot store it.
+            return ProviderResponse(
+                text="\ud800", usage=None, finish_reason=None, model=None, raw={}
+            )
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(evalpin.providers, "build_provider", lambda _c, **_kw: Bad())
+    lines: list[str] = []
+    with pytest.raises(ProviderFailure) as info:
+        go(make_project(tmp_path, "qa"), lines)
+    assert info.value.exit_code == 5
+    assert info.value.what == "qa/q-1: the provider response cannot be stored"
+    assert len(lines) == 1
+    assert lines[0].startswith("calls: 1, ")
+    assert not (tmp_path / ".evalpin").exists()
+
+
+def test_a_bad_score_file_is_written_again_by_a_full_run(tmp_path: Path) -> None:
+    config = make_project(tmp_path, "a", "b")
+    go(config, [])
+    path = score_file_path(tmp_path)
+    good = path.read_bytes()
+    path.write_bytes(b"<<<<<<< HEAD\n" + good)
+    go(config, [])
+    assert path.read_bytes() == good
+
+
+def test_a_bad_score_file_stops_a_suite_run_before_any_call(tmp_path: Path) -> None:
+    config = make_project(tmp_path, "a", "b")
+    path = score_file_path(tmp_path)
+    path.parent.mkdir()
+    path.write_bytes(b"<<<<<<< HEAD\n")
+    lines: list[str] = []
+    with pytest.raises(UsageError) as info:
+        go(config, lines, "a")
+    assert info.value.exit_code == 2
+    assert str(info.value).count("error: ") == 1
+    assert lines == []
+    assert path.read_bytes() == b"<<<<<<< HEAD\n"
+    assert not recording_path(tmp_path, "a", "q-1").exists()
+
+
+@pytest.mark.parametrize("suites", [(), ("a",)])
+def test_another_format_version_stops_the_run_before_any_call(
+    tmp_path: Path, suites: tuple[str, ...]
+) -> None:
+    config = make_project(tmp_path, "a", "b")
+    path = score_file_path(tmp_path)
+    path.parent.mkdir()
+    path.write_bytes(b'{"format_version": 2, "new": 0.5}\n')
+    lines: list[str] = []
+    with pytest.raises(UsageError) as info:
+        go(config, lines, *suites)
+    assert info.value.exit_code == 2
+    assert "the score file has format_version 2" in info.value.what
+    assert lines == []
+    assert path.read_bytes() == b'{"format_version": 2, "new": 0.5}\n'
+    assert not recording_path(tmp_path, "a", "q-1").exists()
+
+
+def test_another_format_version_during_the_run_is_not_replaced(tmp_path: Path) -> None:
+    config = make_project(tmp_path, "qa")
+    path = score_file_path(tmp_path)
+
+    def emit(line: str) -> None:
+        if line.startswith("calls: "):
+            path.write_bytes(b'{"format_version": 2}\n')
+
+    with pytest.raises(UsageError) as info:
+        run_record(config=config, suites=(), max_cost=None, max_calls=None, environ={}, emit=emit)
+    assert "the score file has format_version 2" in info.value.what
+    assert path.read_bytes() == b'{"format_version": 2}\n'
+
+
+def test_a_recording_that_changes_during_the_run_gives_no_score(tmp_path: Path) -> None:
+    config = make_project(tmp_path, "qa")
+
+    def emit(line: str) -> None:
+        if line.startswith("calls: "):
+            recording_path(tmp_path, "qa", "q-2").unlink()
+
+    with pytest.raises(UsageError) as info:
+        run_record(config=config, suites=(), max_cost=None, max_calls=None, environ={}, emit=emit)
+    assert info.value.exit_code == 2
+    assert info.value.what == (
+        "the recording .evalpin/recordings/qa/q-2.json changed during the run"
+    )
+    assert not score_file_path(tmp_path).exists()
+
+
+def test_a_score_file_that_cannot_be_written_is_a_usage_error(tmp_path: Path) -> None:
+    config = make_project(tmp_path, "qa")
+    score_file_path(tmp_path).mkdir(parents=True)
+    with pytest.raises(UsageError) as info:
+        go(config, [])
+    assert info.value.exit_code == 2
+    assert info.value.what == "cannot write the score file .evalpin/scores.json"
+    assert recording_path(tmp_path, "qa", "q-4").exists()
