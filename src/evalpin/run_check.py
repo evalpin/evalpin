@@ -9,6 +9,7 @@ import os
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Final
 
 from evalpin import baseref, paths, scorefile
 from evalpin.config import (
@@ -52,6 +53,7 @@ from evalpin.scoring import (
 from evalpin.stale import change_lines, crop, find_changes
 
 RECORD_HINT = "Run `evalpin record`, then commit the files in .evalpin/."
+MAX_PATHS: Final = 20
 
 
 @dataclass(frozen=True, slots=True)
@@ -173,9 +175,10 @@ class Base:
     changed: tuple[baseref.ChangedRecording, ...] = ()
 
 
-def read_base(config_dir: Path, ref: str | None) -> Base:
+def read_base(config_dir: Path, ref: str | None, suites: Sequence[str] = ()) -> Base:
     """Read the base score file and the list of changed recordings from the base ref.
 
+    ``suites`` limits the changed recordings to these suites. Empty means all recordings.
     Raise an ``EvalpinError`` with exit code 2 if the ref does not resolve, git fails, or the
     file cannot be read. ``scores`` is ``None`` only if the ref resolves and has no such file.
     """
@@ -185,7 +188,7 @@ def read_base(config_dir: Path, ref: str | None) -> Base:
     scores = None
     if found.content is not None:
         scores = scorefile.parse_base_score_file(found.content, where=f"{found.path} on {ref}")
-    return Base(ref, found.path, scores, baseref.changed_recordings(config_dir, ref))
+    return Base(ref, found.path, scores, baseref.changed_recordings(config_dir, ref, suites))
 
 
 def gate_metrics(metrics: Sequence[MetricScore], base: Base) -> tuple[GatedMetric, ...]:
@@ -294,6 +297,13 @@ def _compared_suites(
     return names
 
 
+def _path_list(names: Sequence[str]) -> str:
+    """Return the number of paths and the first ``MAX_PATHS`` paths."""
+    text = ", ".join(names[:MAX_PATHS])
+    more = len(names) - MAX_PATHS
+    return f"({len(names)}): {text}" + (f" and {more} more" if more > 0 else "")
+
+
 def _removed_suite_dirs(project: Project) -> list[Path]:
     """Return the recording folders of suites that are not in the config, sorted.
 
@@ -337,8 +347,8 @@ def orphan_lines(project: Project, *, all_suites: bool) -> list[str]:
         return [f"notice: the orphan recordings are not known; a folder cannot be read: {reason}"]
     if not orphans:
         return []
-    names = ", ".join(path.relative_to(root).as_posix() for path in orphans)
-    return [f"notice: orphan recordings ({len(orphans)}): {names}"]
+    names = [path.relative_to(root).as_posix() for path in orphans]
+    return [f"notice: orphan recordings {_path_list(names)}"]
 
 
 def _removed(project: Project, base: Base, *, all_suites: bool) -> list[str]:
@@ -413,7 +423,7 @@ def run_check(
         differences = scorefile.differences(
             committed, scorefile.from_metrics(evaluation.metrics), suites=compared
         )
-    base = read_base(project.loaded.root, ref)
+    base = read_base(project.loaded.root, ref, suites)
     gated = gate_metrics(evaluation.metrics, base)
     below_min = sum(item.below_min for item in gated)
     over_max_drop = sum(item.over_max_drop for item in gated)
@@ -437,8 +447,7 @@ def run_check(
         lines.append(RECORD_HINT)
     lines.extend(orphan_lines(project, all_suites=not suites))
     if base.changed:
-        changed = ", ".join(change.path for change in base.changed)
-        lines.append(f"changed recordings ({len(base.changed)}): {changed}")
+        lines.append(f"changed recordings {_path_list([c.path for c in base.changed])}")
     lines.extend(_base_lines(base, gated))
     removed = _removed(project, base, all_suites=not suites)
     lines.extend(f"notice: removed: {name}" for name in removed)

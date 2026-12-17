@@ -590,6 +590,15 @@ def test_folders_of_removed_suites_are_listed_in_name_order(tmp_path: Path) -> N
     )
 
 
+def test_orphan_line_has_at_most_20_paths(tmp_path: Path) -> None:
+    config = make_project(tmp_path)
+    for n in range(25):
+        (recordings_dir(tmp_path) / "qa" / f"x-{n:02d}.json").write_text("{}", encoding="utf-8")
+    _, lines = check(config)
+    names = ", ".join(f".evalpin/recordings/qa/x-{n:02d}.json" for n in range(20))
+    assert lines[2] == f"notice: orphan recordings (25): {names} and 5 more"
+
+
 @pytest.mark.parametrize("part", [".evalpin", ".evalpin/recordings"])
 def test_linked_data_folder_is_exit_2(tmp_path: Path, part: str) -> None:
     project = tmp_path / "project"
