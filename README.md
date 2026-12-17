@@ -214,7 +214,6 @@ jobs:
   `max_drop`, or remove the gate, the grader, or the suite. Read each change of `evalpin.yaml`
   before you merge. A warning for such a change is planned
   ([#59](https://github.com/evalpin/evalpin/issues/59)).
-- `--report-md` exists, but it only prints a notice.
 - There are two graders. `exact` compares the full reply with the expected text of the case, and
   `contains` looks for the expected text in the reply. No grader uses a model.
 - `record` was tested only with the `fake` provider and with a local test server. It was not tested

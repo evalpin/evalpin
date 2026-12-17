@@ -1,17 +1,18 @@
 """The ``check`` pipeline: replay the recordings, score them, and apply the gate (#13).
 
 ``evaluate`` is the one scoring path. ``check`` and ``record`` both call it, so a score that
-``record`` writes is the score that ``check`` calculates. Nothing here opens a socket, calls a
-provider, or writes a file.
+``record`` writes is the score that ``check`` calculates. Nothing here opens a socket or calls a
+provider. The Markdown report is the only file that ``check`` writes.
 """
 
+import contextlib
 import os
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
-from evalpin import baseref, paths, scorefile
+from evalpin import baseref, paths, report, scorefile
 from evalpin.config import (
     Case,
     Project,
@@ -26,6 +27,7 @@ from evalpin.errors import (
     ConfigIssue,
     Findings,
     KeyMaterialError,
+    UsageError,
     exit_code,
 )
 from evalpin.graders import build_grader
@@ -46,9 +48,12 @@ from evalpin.scoring import (
     MetricScore,
     NotCompared,
     apply_gate,
+    delta_text,
     format_units,
+    gate_units,
     min_gate_fails,
     score_metric,
+    units_or_dash,
 )
 from evalpin.stale import change_lines, crop, find_changes
 
@@ -225,17 +230,6 @@ def _short_metric_line(metric: MetricScore) -> str:
     return line
 
 
-def _units_or_dash(units: int | None) -> str:
-    return "-" if units is None else format_units(units)
-
-
-def _delta_text(delta: int | None) -> str:
-    if delta is None:
-        return "-"
-    sign = "-" if delta < 0 else "+" if delta > 0 else ""
-    return f"{sign}{format_units(abs(delta))}"
-
-
 def _metric_lines(item: GatedMetric, width: int) -> list[str]:
     """Return the row of one metric (02 section 5.3), then one line for each rule that fails."""
     metric, gate = item.metric, item.metric.gate
@@ -243,8 +237,8 @@ def _metric_lines(item: GatedMetric, width: int) -> list[str]:
     max_drop_e4 = None if gate is None else gate.max_drop_e4
     row = (
         f"  {metric.grader_id:<{width}}   {format_units(metric.score_e4)}"
-        f"  base {_units_or_dash(item.base_e4):<6}  delta {_delta_text(item.delta_e4):<7}"
-        f"  min {_units_or_dash(min_e4):<6}  max_drop {_units_or_dash(max_drop_e4):<6}"
+        f"  base {units_or_dash(item.base_e4):<6}  delta {delta_text(item.delta_e4):<7}"
+        f"  min {units_or_dash(min_e4):<6}  max_drop {units_or_dash(max_drop_e4):<6}"
         f"  {item.result}"
     )
     lines = [row if item.not_compared is None else f"{row} ({item.not_compared})"]
@@ -273,13 +267,25 @@ def suite_lines(files: SuiteFiles, gated: Sequence[GatedMetric]) -> list[str]:
     return lines
 
 
-def _stale_lines(prepared: PreparedCase, status: Stale) -> list[str]:
+def _stale_item(prepared: PreparedCase, status: Stale) -> report.StaleItem:
     """Return the reason, and for a changed request each changed field with its diff."""
-    lines = [f"STALE {prepared.label}: {crop(status.reason)}"]
+    lines: list[str] = []
     if status.reason == REQUEST_CHANGED and status.recording is not None:
-        changes = find_changes(status.recording.key_material, prepared.material)
-        lines.extend(change_lines(changes))
-    return lines
+        lines = change_lines(find_changes(status.recording.key_material, prepared.material))
+    return report.StaleItem(prepared.label, status.reason, lines)
+
+
+def _report_metrics(
+    project: Project, gated: Sequence[GatedMetric]
+) -> list[GatedMetric | report.UnscoredMetric]:
+    """Return every metric of the selected suites in config order, also those with no score."""
+    scored = {(item.metric.suite, item.metric.grader_id): item for item in gated}
+    return [
+        scored.get((files.suite.name, grader.id))
+        or report.UnscoredMetric(files.suite.name, grader.id, gate_units(grader.gate))
+        for files in project.suites
+        for grader in files.suite.graders
+    ]
 
 
 def _compared_suites(
@@ -390,13 +396,6 @@ def _base_lines(base: Base, gated: Sequence[GatedMetric]) -> list[str]:
     return lines
 
 
-def _notices(report_md: Path | None) -> list[str]:
-    lines: list[str] = []
-    if report_md is not None:
-        lines.append("notice: this version does not write the --report-md file")
-    return lines
-
-
 def run_check(
     *,
     config: Path,
@@ -410,10 +409,32 @@ def run_check(
 
     The base ref is ``base_ref``, else ``origin/$GITHUB_BASE_REF`` from ``environ`` (default:
     the process environment). Raise an ``EvalpinError`` with exit code 2 for a problem in the
-    config, the files, the score file, or the base ref. ``report_md`` has no effect yet, and a
-    notice says so.
+    config, the files, the score file, or the base ref.
+
+    The Markdown report goes to ``report_md`` and to the file that ``GITHUB_STEP_SUMMARY`` names.
+    A run that stops with an error writes a report with the error. A report file that cannot be
+    written is exit code 2. A bug in the report code is only a warning.
     """
-    ref = baseref.resolve_base_ref(base_ref, os.environ if environ is None else environ)
+    env = os.environ if environ is None else environ
+    summary = env.get(report.SUMMARY_VARIABLE, "")
+    try:
+        ref = baseref.resolve_base_ref(base_ref, env)
+        return _check(config, suites, ref, report_md, summary, emit)
+    except Exception as exc:
+        for warning in report.deliver_error(exc, report_md, summary):
+            with contextlib.suppress(Exception):  # the first error can come from emit
+                emit(warning)
+        raise
+
+
+def _check(
+    config: Path,
+    suites: Sequence[str],
+    ref: str | None,
+    report_md: Path | None,
+    summary: str,
+    emit: Callable[[str], None],
+) -> Findings:
     project = load_project(config, suites=suites)
     evaluation = evaluate(project)
     committed = scorefile.read_score_file(paths.score_file_path(project.loaded.root))
@@ -427,7 +448,8 @@ def run_check(
     gated = gate_metrics(evaluation.metrics, base)
     below_min = sum(item.below_min for item in gated)
     over_max_drop = sum(item.over_max_drop for item in gated)
-    stale, missing = evaluation.stale, evaluation.missing
+    stale = [_stale_item(prepared, status) for prepared, status in evaluation.stale]
+    missing = [prepared.label for prepared in evaluation.missing]
     findings = Findings(
         stale=bool(stale or missing),
         score_file_mismatch=bool(differences),
@@ -437,24 +459,51 @@ def run_check(
     lines: list[str] = []
     for files in project.suites:
         lines.extend(suite_lines(files, gated))
-    for prepared, status in stale:
-        lines.extend(_stale_lines(prepared, status))
-    lines.extend(f"MISSING {prepared.label}" for prepared in missing)
+    for item in stale:
+        lines.append(f"STALE {item.label}: {crop(item.reason)}")
+        lines.extend(item.lines)
+    lines.extend(f"MISSING {label}" for label in missing)
     if differences:
         lines.append(scorefile.MISMATCH)
         lines.extend(f"  {difference}" for difference in differences)
-    if findings.stale or findings.score_file_mismatch:
-        lines.append(RECORD_HINT)
-    lines.extend(orphan_lines(project, all_suites=not suites))
+    fix = RECORD_HINT if findings.stale or findings.score_file_mismatch else None
+    if fix is not None:
+        lines.append(fix)
+    orphans = orphan_lines(project, all_suites=not suites)
+    lines.extend(orphans)
     if base.changed:
         lines.append(f"changed recordings {_path_list([c.path for c in base.changed])}")
-    lines.extend(_base_lines(base, gated))
+    notes = _base_lines(base, gated)
     removed = _removed(project, base, all_suites=not suites)
-    lines.extend(f"notice: removed: {name}" for name in removed)
-    lines.extend(_notices(report_md))
-    lines.append(_result_line(findings, len(stale), len(missing), below_min, over_max_drop))
+    notes.extend(f"notice: removed: {name}" for name in removed)
+    lines.extend(notes)
+    result = _result_line(findings, len(stale), len(missing), below_min, over_max_drop)
+    lines.append(result)
     for line in lines:
         emit(one_line(line))
+    if report_md is None and not summary:
+        return findings
+    # After the console lines, so that a problem with the report does not hide the result.
+    try:
+        data = report.render(
+            report.Report(
+                result=result.removeprefix("result: "),
+                metrics=_report_metrics(project, gated),
+                stale=stale,
+                missing=missing,
+                differences=differences,
+                changed=None if base.ref is None else base.changed,
+                notes=[*orphans, *notes],
+                fix=fix,
+            )
+        )
+        warnings = report.deliver(data, report_md, summary)
+    except UsageError:  # the report file cannot be written
+        raise
+    except Exception as exc:
+        warnings = [report.bug_warning(exc)]
+    for warning in warnings:
+        emit(one_line(warning))
     return findings
 
 

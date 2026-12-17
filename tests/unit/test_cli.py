@@ -615,6 +615,30 @@ def test_write_stderr_shows_a_lone_surrogate_as_text(capsys: pytest.CaptureFixtu
     assert capsys.readouterr().err == "a\\udcffb\n"
 
 
+@pytest.mark.parametrize(
+    ("encoding", "shown"),
+    [
+        ("ascii", "caf\\xe9 \\u65e5 \\U0001f600"),
+        ("latin-1", "caf\u00e9 \\u65e5 \\U0001f600"),
+        ("cp1252", "caf\u00e9 \\u65e5 \\U0001f600"),
+        ("utf-8", "caf\u00e9 \u65e5 \U0001f600"),
+    ],
+)
+def test_character_that_stdout_cannot_print_is_escaped(
+    monkeypatch: pytest.MonkeyPatch, encoding: str, shown: str
+) -> None:
+    raw = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(raw, encoding=encoding, newline="\n"))
+
+    def run_check(*, emit: Callable[[str], None], **_kwargs: object) -> errors.Findings:
+        emit("caf\u00e9 \u65e5 \U0001f600")
+        return errors.Findings()
+
+    monkeypatch.setattr(evalpin.run_check, "run_check", run_check)
+    assert cli.main(["check"]) == 0
+    assert raw.getvalue().decode(encoding) == f"{shown}\n"
+
+
 def test_lone_surrogate_in_an_error_keeps_the_exit_code(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

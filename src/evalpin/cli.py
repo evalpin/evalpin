@@ -58,13 +58,19 @@ def _console(*, stderr: bool) -> Console:
     return _PlainConsole(markup=False, highlight=False, emoji=False, soft_wrap=True, stderr=stderr)
 
 
-def _safe_text(text: str) -> str:
-    """Return the text that may leave the process: redacted, and always encodable as UTF-8.
+def _safe_text(text: str, encoding: str = "utf-8") -> str:
+    """Return the text that may leave the process: redacted, and always encodable.
 
-    A lone surrogate (a path from git with bytes that are not UTF-8) becomes a visible
-    ``\\udcxx``, so the strict stdout never raises UnicodeEncodeError.
+    A character that the encoding does not have becomes a visible escape, so the strict stdout
+    never raises UnicodeEncodeError. Examples: a lone surrogate (a path from git with bytes that
+    are not UTF-8) is ``\\udcxx``, and ``\u00e9`` is ``\\xe9`` on an ASCII stdout.
     """
-    return errors.redact(text).encode("utf-8", "backslashreplace").decode("utf-8")
+    safe = errors.redact(text)
+    try:
+        safe.encode(encoding)
+    except UnicodeEncodeError:
+        return safe.encode(encoding, "backslashreplace").decode(encoding)
+    return safe
 
 
 def _write_stdout(text: str) -> None:
@@ -279,7 +285,8 @@ class _SafeStream:
         if not text:
             return
         try:
-            self._stream.write(_safe_text(text))
+            # A stream with no encoding, such as StringIO, takes every text.
+            self._stream.write(_safe_text(text, self._stream.encoding or "utf-8"))
         except OSError as exc:
             self._keep(exc)
             raise
@@ -400,7 +407,7 @@ def _dispatch(args: list[str], run: _Run, stdout: _SafeStream | None) -> int:
         # Any other exit comes from a library: treat it as an unexpected error. Name the
         # real cause when it is an OS error (for example a broken pipe to a child process).
         return _report_internal(cause if isinstance(cause, OSError) else exc)
-    except Exception as exc:  # the only broad handler of the package (03 section 8.5)
+    except Exception as exc:  # every unexpected error ends here (03 section 8.5)
         return _report_internal(exc)
     else:
         code = result if isinstance(result, int) else int(errors.ExitCode.OK)

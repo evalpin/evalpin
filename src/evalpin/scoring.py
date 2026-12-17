@@ -58,6 +58,19 @@ def format_units(units: int) -> str:
     return f"{whole}.{part:04d}"
 
 
+def units_or_dash(units: int | None) -> str:
+    """Return the text of a score, or ``-`` for no score."""
+    return "-" if units is None else format_units(units)
+
+
+def delta_text(delta: int | None) -> str:
+    """Return the text of a difference of scores with its sign, or ``-`` for no difference."""
+    if delta is None:
+        return "-"
+    sign = "-" if delta < 0 else "+" if delta > 0 else ""
+    return f"{sign}{format_units(abs(delta))}"
+
+
 @dataclass(frozen=True, slots=True)
 class GateUnits:
     """A gate in units. A key that is not set is ``None``."""
