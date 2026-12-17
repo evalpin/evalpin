@@ -1,0 +1,410 @@
+{
+  "key_version": 1,
+  "rejects": [
+    {
+      "error": "KeyMaterialError",
+      "input_text": "{\"params\": {\"x\": NaN}}",
+      "name": "nan"
+    },
+    {
+      "error": "KeyMaterialError",
+      "input_text": "{\"params\": {\"x\": Infinity}}",
+      "name": "infinity"
+    },
+    {
+      "error": "KeyMaterialError",
+      "input_text": "{\"messages\": [{\"content\": \"\\ud800\", \"role\": \"user\"}]}",
+      "name": "lone-surrogate"
+    }
+  ],
+  "vectors": [
+    {
+      "canonical_json": "{\"base_url\":\"https://api.openai.com/v1\",\"key_version\":1,\"kind\":\"completion\",\"messages\":[{\"content\":\"You are a support agent. Answer in one sentence.\",\"role\":\"system\"},{\"content\":\"Question: How do I reset my password?\\n\",\"role\":\"user\"}],\"model\":\"gpt-6-luna\",\"params\":{\"max_tokens\":300,\"temperature\":0},\"provider_type\":\"openai-compatible\"}",
+      "key_material": {
+        "base_url": "https://api.openai.com/v1",
+        "key_version": 1,
+        "kind": "completion",
+        "messages": [
+          {
+            "content": "You are a support agent. Answer in one sentence.",
+            "role": "system"
+          },
+          {
+            "content": "Question: How do I reset my password?\n",
+            "role": "user"
+          }
+        ],
+        "model": "gpt-6-luna",
+        "params": {
+          "max_tokens": 300,
+          "temperature": 0
+        },
+        "provider_type": "openai-compatible"
+      },
+      "name": "completion-basic",
+      "request_key": "sha256:bc9aa9c989c6fb048619c53143754c7a73539093ad5c288240a26177011e16d1"
+    },
+    {
+      "canonical_json": "{\"base_url\":null,\"fake\":{\"default_reply\":\"unknown\",\"rules\":[{\"match\":\"2+2\",\"reply\":\"4\"}]},\"key_version\":1,\"kind\":\"completion\",\"messages\":[{\"content\":\"Answer briefly. 2+2?\",\"role\":\"user\"}],\"model\":\"fake-1\",\"params\":{\"temperature\":0},\"provider_type\":\"fake\"}",
+      "key_material": {
+        "base_url": null,
+        "fake": {
+          "default_reply": "unknown",
+          "rules": [
+            {
+              "match": "2+2",
+              "reply": "4"
+            }
+          ]
+        },
+        "key_version": 1,
+        "kind": "completion",
+        "messages": [
+          {
+            "content": "Answer briefly. 2+2?",
+            "role": "user"
+          }
+        ],
+        "model": "fake-1",
+        "params": {
+          "temperature": 0
+        },
+        "provider_type": "fake"
+      },
+      "name": "fake-init",
+      "request_key": "sha256:c8dfe85758681f8a930cbb58522cd093d0bfef2b155e5c974fd9e99515497674"
+    },
+    {
+      "canonical_json": "{\"base_url\":\"https://api.openai.com/v1\",\"key_version\":1,\"kind\":\"completion\",\"messages\":[{\"content\":\"a\\nb\\rc\\n\\nd\",\"role\":\"user\"}],\"model\":\"gpt-6-luna\",\"params\":{\"temperature\":0},\"provider_type\":\"openai-compatible\"}",
+      "key_material": {
+        "base_url": "https://api.openai.com/v1",
+        "key_version": 1,
+        "kind": "completion",
+        "messages": [
+          {
+            "content": "a\r\nb\rc\r\n\r\nd",
+            "role": "user"
+          }
+        ],
+        "model": "gpt-6-luna",
+        "params": {
+          "temperature": 0
+        },
+        "provider_type": "openai-compatible"
+      },
+      "name": "crlf-to-lf",
+      "request_key": "sha256:6961d34793c6fb4a9e8eecab82265e1020aefa24bd3e7eb504f6c3bc760b2394"
+    },
+    {
+      "canonical_json": "{\"base_url\":\"https://api.openai.com/v1\",\"key_version\":1,\"kind\":\"completion\",\"messages\":[{\"content\":\"R\u00e9sum\u00e9 caf\u00e9\",\"role\":\"user\"}],\"model\":\"gpt-6-luna\",\"params\":{\"caf\u00e9\":1,\"temperature\":0},\"provider_type\":\"openai-compatible\"}",
+      "key_material": {
+        "base_url": "https://api.openai.com/v1",
+        "key_version": 1,
+        "kind": "completion",
+        "messages": [
+          {
+            "content": "Re\u0301sume\u0301 cafe\u0301",
+            "role": "user"
+          }
+        ],
+        "model": "gpt-6-luna",
+        "params": {
+          "cafe\u0301": 1,
+          "temperature": 0
+        },
+        "provider_type": "openai-compatible"
+      },
+      "name": "nfd-to-nfc",
+      "request_key": "sha256:4f922c5c4cdd077f51719f25aa42b1517600cb12a4c573036cbe2c0645c24b01"
+    },
+    {
+      "canonical_json": "{\"base_url\":\"https://api.openai.com/v1\",\"key_version\":1,\"kind\":\"completion\",\"messages\":[{\"content\":\"Gr\u00fc\u00dfe, \u65e5\u672c\u8a9e, \u041f\u0440\u0438\u0432\u0435\u0442\",\"role\":\"user\"}],\"model\":\"gpt-6-luna\",\"params\":{\"temperature\":0},\"provider_type\":\"openai-compatible\"}",
+      "key_material": {
+        "base_url": "https://api.openai.com/v1",
+        "key_version": 1,
+        "kind": "completion",
+        "messages": [
+          {
+            "content": "Gr\u00fc\u00dfe, \u65e5\u672c\u8a9e, \u041f\u0440\u0438\u0432\u0435\u0442",
+            "role": "user"
+          }
+        ],
+        "model": "gpt-6-luna",
+        "params": {
+          "temperature": 0
+        },
+        "provider_type": "openai-compatible"
+      },
+      "name": "non-ascii-unescaped",
+      "request_key": "sha256:0263d5fb82432843bf43556d05d04702883b3c767c9c8cde45c1a1dab75a96c1"
+    },
+    {
+      "canonical_json": "{\"base_url\":\"https://api.openai.com/v1\",\"key_version\":1,\"kind\":\"completion\",\"messages\":[{\"content\":\"ok \ud83d\ude00 end\",\"role\":\"user\"}],\"model\":\"gpt-6-luna\",\"params\":{\"temperature\":0},\"provider_type\":\"openai-compatible\"}",
+      "key_material": {
+        "base_url": "https://api.openai.com/v1",
+        "key_version": 1,
+        "kind": "completion",
+        "messages": [
+          {
+            "content": "ok \ud83d\ude00 end",
+            "role": "user"
+          }
+        ],
+        "model": "gpt-6-luna",
+        "params": {
+          "temperature": 0
+        },
+        "provider_type": "openai-compatible"
+      },
+      "name": "emoji-non-bmp",
+      "request_key": "sha256:fcc1ea15541cbf0c6adca090e0ed6e2f2e404f1c992c514396fff3b490890a9d"
+    },
+    {
+      "canonical_json": "{\"base_url\":\"https://api.openai.com/v1\",\"key_version\":1,\"kind\":\"completion\",\"messages\":[{\"content\":\"\\u0000\\u0001\\u0002\\u0003\\u0004\\u0005\\u0006\\u0007\\b\\t\\n\\u000b\\f\\r\\u000e\\u000f\\u0010\\u0011\\u0012\\u0013\\u0014\\u0015\\u0016\\u0017\\u0018\\u0019\\u001a\\u001b\\u001c\\u001d\\u001e\\u001f\u007f\\\"\\\\\",\"role\":\"user\"}],\"model\":\"gpt-6-luna\",\"params\":{\"temperature\":0},\"provider_type\":\"openai-compatible\"}",
+      "key_material": {
+        "base_url": "https://api.openai.com/v1",
+        "key_version": 1,
+        "kind": "completion",
+        "messages": [
+          {
+            "content": "\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f\u007f\"\\",
+            "role": "user"
+          }
+        ],
+        "model": "gpt-6-luna",
+        "params": {
+          "temperature": 0
+        },
+        "provider_type": "openai-compatible"
+      },
+      "name": "control-chars",
+      "request_key": "sha256:9898b92d26e6e48599bb9cdf21a9cbd80bdbb69ff7da3a3cafb72ab268efd973"
+    },
+    {
+      "canonical_json": "{\"base_url\":\"https://api.openai.com/v1\",\"key_version\":1,\"kind\":\"completion\",\"messages\":[{\"content\":\"hi\",\"role\":\"user\"}],\"model\":\"gpt-6-luna\",\"params\":{\"a\":1,\"b\":0,\"c\":10000000000000000000000},\"provider_type\":\"openai-compatible\"}",
+      "key_material": {
+        "base_url": "https://api.openai.com/v1",
+        "key_version": 1,
+        "kind": "completion",
+        "messages": [
+          {
+            "content": "hi",
+            "role": "user"
+          }
+        ],
+        "model": "gpt-6-luna",
+        "params": {
+          "a": 1.0,
+          "b": -0.0,
+          "c": 1e+22
+        },
+        "provider_type": "openai-compatible"
+      },
+      "name": "float-integral",
+      "request_key": "sha256:9a1873d661ced73ed7e1440863571a3a76bcc9e4c3f97b5dfd7641382252ab5f"
+    },
+    {
+      "canonical_json": "{\"base_url\":\"https://api.openai.com/v1\",\"key_version\":1,\"kind\":\"completion\",\"messages\":[{\"content\":\"hi\",\"role\":\"user\"}],\"model\":\"gpt-6-luna\",\"params\":{\"a\":0.1,\"b\":0.30000000000000004,\"c\":1e-07},\"provider_type\":\"openai-compatible\"}",
+      "key_material": {
+        "base_url": "https://api.openai.com/v1",
+        "key_version": 1,
+        "kind": "completion",
+        "messages": [
+          {
+            "content": "hi",
+            "role": "user"
+          }
+        ],
+        "model": "gpt-6-luna",
+        "params": {
+          "a": 0.1,
+          "b": 0.30000000000000004,
+          "c": 1e-07
+        },
+        "provider_type": "openai-compatible"
+      },
+      "name": "float-shortest",
+      "request_key": "sha256:9f6376bed6b1dd11d9600ce168ea52f1b4a1346e7efc884febf92feb275003c7"
+    },
+    {
+      "canonical_json": "{\"base_url\":\"https://api.openai.com/v1\",\"key_version\":1,\"kind\":\"completion\",\"messages\":[{\"content\":\"hi\",\"role\":\"user\"}],\"model\":\"gpt-6-luna\",\"params\":{\"neg\":-9223372036854775809,\"seed\":18446744073709551617},\"provider_type\":\"openai-compatible\"}",
+      "key_material": {
+        "base_url": "https://api.openai.com/v1",
+        "key_version": 1,
+        "kind": "completion",
+        "messages": [
+          {
+            "content": "hi",
+            "role": "user"
+          }
+        ],
+        "model": "gpt-6-luna",
+        "params": {
+          "neg": -9223372036854775809,
+          "seed": 18446744073709551617
+        },
+        "provider_type": "openai-compatible"
+      },
+      "name": "big-integer",
+      "request_key": "sha256:bb2d5358eedfd8011ddc2fad006a097799c1536323f5d7c45c3ea278101df308"
+    },
+    {
+      "canonical_json": "{\"base_url\":\"https://api.openai.com/v1\",\"key_version\":1,\"kind\":\"completion\",\"messages\":[{\"content\":\"hi\",\"role\":\"user\"}],\"model\":\"gpt-6-luna\",\"params\":{\"B\":1,\"Z\":2,\"a\":3,\"\u00e9\":{\"x\":1,\"y\":2},\"\u65e5\":true,\"\uff5e\":false,\"\ud83d\ude00\":null},\"provider_type\":\"openai-compatible\"}",
+      "key_material": {
+        "base_url": "https://api.openai.com/v1",
+        "key_version": 1,
+        "kind": "completion",
+        "messages": [
+          {
+            "content": "hi",
+            "role": "user"
+          }
+        ],
+        "model": "gpt-6-luna",
+        "params": {
+          "B": 1,
+          "Z": 2,
+          "a": 3,
+          "\u00e9": {
+            "x": 1,
+            "y": 2
+          },
+          "\u65e5": true,
+          "\uff5e": false,
+          "\ud83d\ude00": null
+        },
+        "provider_type": "openai-compatible"
+      },
+      "name": "key-order-unicode",
+      "request_key": "sha256:c2a0c2778305fafab72fc5f955a21dcef47f2a7ad8b62d0eb5256d116cd0bd91"
+    },
+    {
+      "base_url_input": "HTTPS://API.OpenAI.com:443/v1/",
+      "canonical_json": "{\"base_url\":\"https://api.openai.com/v1\",\"key_version\":1,\"kind\":\"completion\",\"messages\":[{\"content\":\"hi\",\"role\":\"user\"}],\"model\":\"gpt-6-luna\",\"params\":{\"temperature\":0},\"provider_type\":\"openai-compatible\"}",
+      "key_material": {
+        "base_url": "https://api.openai.com/v1",
+        "key_version": 1,
+        "kind": "completion",
+        "messages": [
+          {
+            "content": "hi",
+            "role": "user"
+          }
+        ],
+        "model": "gpt-6-luna",
+        "params": {
+          "temperature": 0
+        },
+        "provider_type": "openai-compatible"
+      },
+      "name": "base-url-normalized",
+      "request_key": "sha256:cce0fcae973f8f0ab60a82a53ca416d2e86c95ab1e50024b702cbb06593753c5"
+    },
+    {
+      "canonical_json": "{\"base_url\":\"https://api.openai.com/v1\",\"key_version\":1,\"kind\":\"completion\",\"messages\":[{\"content\":\"You are a support agent. Answer in one sentence.\",\"role\":\"system\"},{\"content\":\"Question: How do I reset my password?\\n\",\"role\":\"user\"}],\"model\":\"gpt-6-luna\",\"params\":{\"max_tokens\":300},\"provider_type\":\"openai-compatible\"}",
+      "key_material": {
+        "base_url": "https://api.openai.com/v1",
+        "key_version": 1,
+        "kind": "completion",
+        "messages": [
+          {
+            "content": "You are a support agent. Answer in one sentence.",
+            "role": "system"
+          },
+          {
+            "content": "Question: How do I reset my password?\n",
+            "role": "user"
+          }
+        ],
+        "model": "gpt-6-luna",
+        "params": {
+          "max_tokens": 300
+        },
+        "provider_type": "openai-compatible"
+      },
+      "name": "params-no-default",
+      "request_key": "sha256:18e1286942cccbd5e23da9d4d47ca90576693e8926f1677a188fc1cb1b87d128"
+    },
+    {
+      "canonical_json": "{\"base_url\":null,\"fake\":{\"default_reply\":\"fake reply\",\"rules\":[{\"match\":\"b\",\"reply\":\"first\"},{\"match\":\"a\",\"reply\":\"second\"}]},\"key_version\":1,\"kind\":\"completion\",\"messages\":[{\"content\":\"hi\",\"role\":\"user\"}],\"model\":\"fake-1\",\"params\":{\"temperature\":0},\"provider_type\":\"fake\"}",
+      "key_material": {
+        "base_url": null,
+        "fake": {
+          "default_reply": "fake reply",
+          "rules": [
+            {
+              "match": "b",
+              "reply": "first"
+            },
+            {
+              "match": "a",
+              "reply": "second"
+            }
+          ]
+        },
+        "key_version": 1,
+        "kind": "completion",
+        "messages": [
+          {
+            "content": "hi",
+            "role": "user"
+          }
+        ],
+        "model": "fake-1",
+        "params": {
+          "temperature": 0
+        },
+        "provider_type": "fake"
+      },
+      "name": "fake-rules-order",
+      "request_key": "sha256:0c0fa19bc673b0c39530192cf7bb2b5da209b7e00ff3cc81773ec1153c50da7c"
+    },
+    {
+      "canonical_json": "{\"base_url\":null,\"fake\":{\"default_reply\":\"fake reply\",\"rules\":[]},\"key_version\":1,\"kind\":\"completion\",\"messages\":[{\"content\":\"line one\\nline two\\n\",\"role\":\"user\"}],\"model\":\"fake-1\",\"params\":{\"temperature\":0},\"provider_type\":\"fake\"}",
+      "key_material": {
+        "base_url": null,
+        "fake": {
+          "default_reply": "fake reply",
+          "rules": []
+        },
+        "key_version": 1,
+        "kind": "completion",
+        "messages": [
+          {
+            "content": "line one\r\r\nline two\r\n",
+            "role": "user"
+          }
+        ],
+        "model": "fake-1",
+        "params": {
+          "temperature": 0
+        },
+        "provider_type": "fake"
+      },
+      "name": "fake-empty-rules-crlf",
+      "request_key": "sha256:b05de9394d61bb260dcff9b2be1f2ae7d4e2bb6cea60068099d360aa20b55f1a"
+    },
+    {
+      "canonical_json": "{\"base_url\":\"https://api.openai.com/v1\",\"key_version\":1,\"kind\":\"completion\",\"messages\":[{\"content\":\"hi\",\"role\":\"user\"}],\"model\":\"gpt-6-luna\",\"params\":{\"a\\nb\":1,\"temperature\":0},\"provider_type\":\"openai-compatible\"}",
+      "key_material": {
+        "base_url": "https://api.openai.com/v1",
+        "key_version": 1,
+        "kind": "completion",
+        "messages": [
+          {
+            "content": "hi",
+            "role": "user"
+          }
+        ],
+        "model": "gpt-6-luna",
+        "params": {
+          "a\r\nb": 1,
+          "temperature": 0
+        },
+        "provider_type": "openai-compatible"
+      },
+      "name": "cr-in-object-key",
+      "request_key": "sha256:e5cc9c6338a911b6e815f6f5c10606bb4e74d9eb496fa94714f390e648cb0dce"
+    }
+  ]
+}

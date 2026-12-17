@@ -47,6 +47,7 @@ Security = "https://github.com/evalpin/evalpin/security/policy"
 
 [dependency-groups]
 dev = [
+  "hypothesis>=6.177.0",
   "mypy>=2.4.1",
   "pre-commit>=4.7.0",
   "pytest>=9.2.0",
