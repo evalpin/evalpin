@@ -84,7 +84,7 @@ def failure(content: str, case_vars: dict[str, object] | None = None) -> ConfigE
 
 def test_environment_options() -> None:
     env = make_environment()
-    assert type(env) is ImmutableSandboxedEnvironment
+    assert isinstance(env, ImmutableSandboxedEnvironment)
     assert env.undefined is StrictUndefined
     assert env.autoescape is False
     assert env.keep_trailing_newline is True
