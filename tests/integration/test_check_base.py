@@ -509,7 +509,11 @@ def test_folder_of_another_owner_gives_the_cause(
     repo = tmp_path / "repo"
     config = write_project(repo, {"qa": suite()})
     commit_base(repo)
-    env = {**baseref._child_env(), "GIT_TEST_ASSUME_DIFFERENT_OWNER": "1"}
+    env = {
+        **baseref._child_env(),
+        "GIT_TEST_ASSUME_DIFFERENT_OWNER": "1",
+        "GIT_CONFIG_NOSYSTEM": "1",  # the CI runner has safe.directory = * for the system
+    }
     monkeypatch.setattr(baseref, "_child_env", lambda: env)
     error = usage_error(config)
     assert "dubious ownership" in error
