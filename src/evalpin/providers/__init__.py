@@ -3,7 +3,10 @@
 Only ``run_record.py`` imports this package, inside a function body (03 section 5.4).
 """
 
+from collections.abc import Mapping
 from typing import ClassVar, Protocol
+
+from pydantic import SecretStr
 
 from evalpin.config import FakeProviderConfig, OpenAICompatibleProviderConfig
 from evalpin.messages import ProviderRequest, ProviderResponse, Usage
@@ -30,8 +33,12 @@ class ProviderError(Exception):
     These are not evalpin errors, so no code maps a raw provider error to an exit code
     by accident. A message never contains the request body, the headers, or an API key.
     Raise with `from None`, or from a cause that holds no request data: an HTTP library
-    exception can hold the URL or the headers.
+    exception can hold the URL or the headers. ``status_code`` is the HTTP status, if any.
     """
+
+    def __init__(self, message: str, *, status_code: int | None = None) -> None:
+        super().__init__(message)
+        self.status_code = status_code
 
 
 class RetryableProviderError(ProviderError):
@@ -45,8 +52,14 @@ class FatalProviderError(ProviderError):
 class RateLimited(RetryableProviderError):  # noqa: N818  (03 section 5.3 fixes the name)
     """The provider answered HTTP 429. ``retry_after_s`` holds the Retry-After header, if any."""
 
-    def __init__(self, message: str, *, retry_after_s: float | None = None) -> None:
-        super().__init__(message)
+    def __init__(
+        self,
+        message: str,
+        *,
+        retry_after_s: float | None = None,
+        status_code: int | None = None,
+    ) -> None:
+        super().__init__(message, status_code=status_code)
         self.retry_after_s = retry_after_s
 
 
@@ -80,15 +93,26 @@ class MalformedResponse(FatalProviderError):  # noqa: N818  (03 section 5.3 fixe
     ``usage`` holds the token counts if the body has them. The ledger then adds their cost.
     """
 
-    def __init__(self, message: str, *, usage: Usage | None = None) -> None:
-        super().__init__(message)
+    def __init__(
+        self,
+        message: str,
+        *,
+        usage: Usage | None = None,
+        status_code: int | None = None,
+    ) -> None:
+        super().__init__(message, status_code=status_code)
         self.usage = usage
 
 
-def build_provider(config: FakeProviderConfig | OpenAICompatibleProviderConfig) -> Provider:
+def build_provider(
+    config: FakeProviderConfig | OpenAICompatibleProviderConfig,
+    *,
+    environ: Mapping[str, str],
+) -> Provider:
     """Build one provider from its config.
 
-    The API key is read at construction (later, for ``openai-compatible``).
+    ``openai-compatible`` reads its API key from ``environ`` here. A missing or empty key
+    raises ValueError that names the variable, never a value.
     ``run_record`` calls this inside a function body.
     """
     if isinstance(config, FakeProviderConfig):
@@ -96,4 +120,12 @@ def build_provider(config: FakeProviderConfig | OpenAICompatibleProviderConfig) 
             rules=[(rule.match, rule.reply) for rule in config.rules],
             default_reply=config.default_reply,
         )
-    raise NotImplementedError("the openai-compatible provider is not built yet (#22)")
+    # Import here: only this provider needs httpx (03 section 5.4).
+    from evalpin.providers.openai_compat import OpenAICompatibleProvider
+
+    key = environ.get(config.api_key_env)
+    if not key:
+        raise ValueError(f"The environment variable {config.api_key_env} is not set or is empty.")
+    return OpenAICompatibleProvider(
+        base_url=config.base_url, api_key=SecretStr(key), environ=environ
+    )
