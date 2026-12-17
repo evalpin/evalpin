@@ -14,6 +14,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -164,6 +165,26 @@ def test_params_must_not_set_model_or_messages(name: str) -> None:
 
     with _provider(handler) as provider, pytest.raises(ValueError, match="model or messages"):
         provider.complete(_request({name: "evil", "top_p": 1}))
+    assert calls == []
+
+
+@pytest.mark.parametrize("place", ["message", "param"])
+def test_a_lone_surrogate_gives_a_safe_error_and_no_request_goes_out(place: str) -> None:
+    calls: list[int] = []
+
+    def handler(_: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        return _resp(200, json=_ok_body())
+
+    request = _request({"stop": "\ud800"} if place == "param" else {})
+    if place == "message":
+        request = replace(request, messages=(Message("user", "private \ud800"),))
+    with _provider(handler) as provider, pytest.raises(ValueError, match="surrogate") as info:
+        provider.complete(request)
+    assert type(info.value) is ValueError  # not UnicodeEncodeError, which holds the request
+    assert str(info.value) == "the request must not have a lone surrogate"
+    assert info.value.__cause__ is None
+    assert info.value.__suppress_context__
     assert calls == []
 
 

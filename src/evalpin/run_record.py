@@ -11,6 +11,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 from evalpin import scorefile
@@ -52,6 +53,9 @@ from evalpin.recordings import (
 from evalpin.render import make_environment, render_suite
 from evalpin.run_check import evaluate
 from evalpin.scoring import MetricScore, format_units
+
+if TYPE_CHECKING:
+    from evalpin.providers import Provider
 
 # The provider refused the request, so it bills nothing (02 section 11.1 rule 4).
 _FREE_STATUSES = frozenset({400, 401, 403, 404, 429})
@@ -147,6 +151,22 @@ def _register_keys(configs: Iterable[ProviderConfig], environ: Mapping[str, str]
     for config in configs:
         if isinstance(config, OpenAICompatibleProviderConfig):
             register_secret(environ.get(config.api_key_env, ""))
+
+
+def _close_all(built: Mapping[str, "Provider"], emit: Callable[[str], None]) -> None:
+    """Close each provider. A failure gives a warning: it has no effect on the recordings.
+
+    An exception from here would replace the error that stopped the run. The warning has only the
+    type of the exception, because its text can hold private data.
+    """
+    failed: list[str] = []
+    for name, provider in built.items():
+        try:
+            provider.close()
+        except Exception as exc:
+            failed.append(f"warning: provider {name} did not close ({type(exc).__name__})")
+    for line in failed:
+        emit(line)
 
 
 def _refuse_keys_in_requests(planned: Sequence[_PlannedCall]) -> None:
@@ -470,8 +490,7 @@ def run_record(
                         f"{usage.output_tokens} out, {_usd(cost)}"
                     )
         finally:
-            for provider in built.values():
-                provider.close()
+            _close_all(built, emit)
     finally:
         emit(_summary(ledger, tokens_in, tokens_out, written))
     _finish(plan, old_scores, emit)

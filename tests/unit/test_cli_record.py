@@ -11,6 +11,7 @@ import pytest
 import evalpin.providers
 import evalpin.run_record
 from evalpin import cli
+from evalpin.messages import ProviderResponse
 from evalpin.run_record import RecordResult
 
 if TYPE_CHECKING:
@@ -123,6 +124,100 @@ def test_provider_error_exits_5(
     err = capsys.readouterr().err
     assert err.startswith("error: s1/c1: the provider call failed. ")
     assert err.count("\n") == 1
+
+
+class BadClose:
+    """A provider whose ``close`` fails. ``error`` is what ``complete`` raises."""
+
+    def __init__(self, error: BaseException | None = None) -> None:
+        self.error = error
+        self.closed = 0
+
+    def complete(self, request: object) -> ProviderResponse:
+        del request
+        if self.error is not None:
+            raise self.error
+        return ProviderResponse(text="ok", usage=None, finish_reason="stop", model=None, raw={})
+
+    def close(self) -> None:
+        self.closed += 1
+        raise RuntimeError("private text of the close error")
+
+
+@pytest.mark.parametrize(
+    ("error", "code", "stderr"),
+    [
+        pytest.param(
+            evalpin.providers.ServerError("HTTP 500"),
+            5,
+            "error: s1/c1: the provider call failed. HTTP 500.",
+            id="provider",
+        ),
+        pytest.param(KeyboardInterrupt(), 130, "interrupted\n", id="interrupt"),
+    ],
+)
+def test_an_error_of_close_does_not_replace_the_real_error(
+    error: BaseException,
+    code: int,
+    stderr: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(evalpin.providers, "build_provider", lambda *_a, **_k: BadClose(error))
+    assert cli.main(["record", "--config", str(make_project(tmp_path))]) == code
+    captured = capsys.readouterr()
+    assert captured.err.startswith(stderr)
+    assert "private text" not in captured.out + captured.err
+    warning, summary = captured.out.splitlines()[-2:]
+    assert warning.startswith("warning: provider ")
+    assert warning.endswith(" did not close (RuntimeError)")
+    assert summary.endswith("recordings written: 0")
+
+
+def test_an_error_of_close_does_not_lose_a_complete_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The recordings are paid and written. So the score file is written too, and all close."""
+    built: list[BadClose] = []
+
+    def build(*_args: object, **_kwargs: object) -> BadClose:
+        built.append(BadClose())
+        return built[-1]
+
+    monkeypatch.setattr(evalpin.providers, "build_provider", build)
+    config = make_project(tmp_path)
+    text = config.read_text(encoding="utf-8")
+    assert text.count("provider: demo") == 2
+    text = text.replace("provider: demo", "provider: other", 1)
+    config.write_text(
+        text.replace("  demo:", "  other: {type: fake, default_reply: ok}\n  demo:", 1),
+        encoding="utf-8",
+    )
+    assert cli.main(["record", "--config", str(config)]) == 0
+    assert (tmp_path / ".evalpin" / "scores.json").exists()
+    assert [provider.closed for provider in built] == [1, 1]
+    captured = capsys.readouterr()
+    assert captured.out.count(" did not close (RuntimeError)\n") == 2
+    assert captured.err == ""
+
+
+@pytest.mark.parametrize("command", ["record", "check"])
+def test_a_lone_surrogate_from_a_template_exits_2(
+    command: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The loader refuses one in a file, but a template expression can make one."""
+    config = make_project(tmp_path)
+    for prompt in tmp_path.rglob("p*.yaml"):
+        prompt.write_text(
+            "messages:\n  - {role: user, content: '{{ \"%c\" % 55296 }}'}\n", encoding="utf-8"
+        )
+    assert cli.main([command, "--config", str(config)]) == 2
+    captured = capsys.readouterr()
+    assert captured.err.startswith("error: s1/c1: the request ")
+    assert captured.err.endswith("has a lone surrogate.\n")
+    assert captured.out == ""
+    assert recorded(tmp_path) == []
 
 
 def test_interrupt_exits_130_after_the_summary(

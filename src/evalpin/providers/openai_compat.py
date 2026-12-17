@@ -205,10 +205,11 @@ class OpenAICompatibleProvider:
             **request.params,
         }
         try:
-            text = json_text(body)  # the request key uses the same function
+            return json_text(body).encode("utf-8")  # the request key uses the same function
+        except UnicodeEncodeError:  # its `object` holds the full request
+            raise ValueError("the request must not have a lone surrogate") from None
         except ValueError:
             raise ValueError("params must hold only finite JSON numbers") from None
-        return text.encode("utf-8")
 
     def _read_body(
         self, response: httpx.Response, deadline: float, timeout_s: float
