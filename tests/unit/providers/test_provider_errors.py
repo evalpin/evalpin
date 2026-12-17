@@ -68,3 +68,17 @@ def test_malformed_response_usage() -> None:
     assert MalformedResponse("m").usage is None
     usage = Usage(input_tokens=3, output_tokens=4)
     assert MalformedResponse("m", usage=usage).usage == usage
+
+
+@pytest.mark.parametrize("cls", ALL)
+def test_status_code(cls: type[ProviderError]) -> None:
+    assert cls("m").status_code is None
+    assert cls("m", status_code=503).status_code == 503
+
+
+def test_extra_keywords_with_status_code() -> None:
+    usage = Usage(input_tokens=1, output_tokens=2)
+    limited = RateLimited("m", retry_after_s=1.0, status_code=429)
+    assert (limited.retry_after_s, limited.status_code) == (1.0, 429)
+    malformed = MalformedResponse("m", usage=usage, status_code=200)
+    assert (malformed.usage, malformed.status_code) == (usage, 200)

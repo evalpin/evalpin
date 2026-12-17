@@ -100,7 +100,9 @@ WATCHED = (
     "litellm",
 )
 
-provider = evalpin.providers.build_provider(FakeProviderConfig.model_validate({"type": "fake"}))
+provider = evalpin.providers.build_provider(
+    FakeProviderConfig.model_validate({"type": "fake"}), environ={}
+)
 response = provider.complete(
     ProviderRequest(
         model="fake-1", messages=(Message("user", "hi"),), params={}, timeout_s=30.0
