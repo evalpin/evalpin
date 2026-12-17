@@ -26,7 +26,7 @@ from typer._click.exceptions import ClickException  # private: typer 0.29.3 does
 from evalpin import __version__, errors
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable
     from types import FrameType
 
 _PROG_NAME = "evalpin"
@@ -58,10 +58,19 @@ def _console(*, stderr: bool) -> Console:
     return _PlainConsole(markup=False, highlight=False, emoji=False, soft_wrap=True, stderr=stderr)
 
 
+def _safe_text(text: str) -> str:
+    """Return the text that may leave the process: redacted, and always encodable as UTF-8.
+
+    A lone surrogate (a path from git with bytes that are not UTF-8) becomes a visible
+    ``\\udcxx``, so the strict stdout never raises UnicodeEncodeError.
+    """
+    return errors.redact(text).encode("utf-8", "backslashreplace").decode("utf-8")
+
+
 def _write_stdout(text: str) -> None:
     """Write one line to stdout. A closed pipe never changes the exit code (03 section 8.3)."""
     try:
-        _console(stderr=False).print(text)
+        _console(stderr=False).print(_safe_text(text))
     except BrokenPipeError:
         _redirect_stdout_to_devnull()
     except OSError:
@@ -74,7 +83,7 @@ def _write_stdout(text: str) -> None:
 def _write_stderr(text: str) -> None:
     """Write one line to stderr. A closed stderr is ignored."""
     with contextlib.suppress(BrokenPipeError):
-        _console(stderr=True).print(text)
+        _console(stderr=True).print(_safe_text(text))
 
 
 def _redirect_stdout_to_devnull() -> None:
@@ -202,42 +211,68 @@ class _Run:
     """State of one call of main."""
 
     interrupt_reported: bool = False
-    stdout_error: OSError | None = None  # the last EPIPE that stdout raised
 
 
-class _StdoutProxy:
-    """A stdout that keeps its last EPIPE. All other attributes are the ones of the real stream.
+class _SafeStream:
+    """A text stream that redacts every write. All other attributes are the ones of the real stream.
 
-    Typer turns an EPIPE on any stream into SystemExit(1). Main compares the error that typer
-    converted with the kept one. The same error means that stdout broke (exit code unchanged).
-    Another error means that another stream broke (a bug: exit 70). A flag "stdout broke" is
-    not enough: it stays set, and then a later EPIPE of a child process gave exit 0.
+    Every text of the process passes here: the output of the commands, the help of typer, and
+    also warnings, log lines and tracebacks, because they all write to ``sys.stderr`` (03
+    section 9.2). The stream keeps an incomplete line until the line or a flush ends it, so a
+    secret that arrives in two writes is still found.
+
+    ``error`` is the last EPIPE of the stream. Typer turns an EPIPE on any stream into
+    SystemExit(1). Main compares the error that typer converted with the one that stdout kept.
+    The same error means that stdout broke (exit code unchanged). Another error means that
+    another stream broke (a bug: exit 70). A flag "stdout broke" is not enough: it stays set,
+    and then a later EPIPE of a child process gave exit 0.
     """
 
-    def __init__(self, stream: TextIO, run: _Run) -> None:
+    def __init__(self, stream: TextIO) -> None:
         self._stream = stream
-        self._run = run
+        self._line = ""
+        self.error: OSError | None = None
 
     def __getattr__(self, name: str) -> object:
         return getattr(self._stream, name)
 
-    def _mark(self, exc: OSError) -> None:
-        if _is_broken_pipe(exc):
-            self._run.stdout_error = exc
-
     def write(self, s: str) -> int:
-        try:
-            return self._stream.write(s)
-        except OSError as exc:
-            self._mark(exc)
-            raise
+        self._line += s
+        if "\n" in s:
+            end = self._line.rindex("\n") + 1
+            self._send(end)
+        return len(s)
+
+    def writelines(self, lines: Iterable[str]) -> None:
+        for line in lines:
+            self.write(line)
 
     def flush(self) -> None:
+        self._send(len(self._line))
         try:
             self._stream.flush()
         except OSError as exc:
-            self._mark(exc)
+            self._keep(exc)
             raise
+
+    def _send(self, end: int) -> None:
+        text, self._line = self._line[:end], self._line[end:]
+        if not text:
+            return
+        try:
+            self._stream.write(_safe_text(text))
+        except OSError as exc:
+            self._keep(exc)
+            raise
+
+    def _keep(self, exc: OSError) -> None:
+        if _is_broken_pipe(exc):
+            self.error = exc
+
+
+def _safe_stream(stream: TextIO | None) -> _SafeStream | None:
+    """Wrap a standard stream. Python sets the stream to None when it is closed: then keep None."""
+    return None if stream is None else _SafeStream(stream)
 
 
 def _lower_first(message: str) -> str:
@@ -309,19 +344,24 @@ def _install_sigint_handler(
 
 
 def _run_app(args: list[str], run: _Run) -> int:
-    """Run the app with a stdout proxy, so a broken stdout can be told from another broken pipe."""
-    real_stdout = sys.stdout
-    proxy = cast("TextIO", _StdoutProxy(real_stdout, run))
-    sys.stdout = proxy
+    """Run the app with safe streams. Put the real streams back after it."""
+    real_stdout, real_stderr = sys.stdout, sys.stderr
+    stdout, stderr = _safe_stream(real_stdout), _safe_stream(real_stderr)
+    sys.stdout, sys.stderr = cast("TextIO", stdout), cast("TextIO", stderr)
     try:
-        return _dispatch(args, run)
+        return _dispatch(args, run, stdout)
     finally:
-        # _redirect_stdout_to_devnull may have replaced the proxy: keep that stream
-        if sys.stdout is proxy:
+        for stream in (stdout, stderr):
+            if stream is not None:
+                with contextlib.suppress(OSError, ValueError):  # a broken or closed stream
+                    stream.flush()
+        # _redirect_stdout_to_devnull may have replaced stdout: keep that stream
+        if cast("object", sys.stdout) is stdout:
             sys.stdout = real_stdout
+        sys.stderr = real_stderr
 
 
-def _dispatch(args: list[str], run: _Run) -> int:
+def _dispatch(args: list[str], run: _Run, stdout: _SafeStream | None) -> int:
     try:
         result = app(args=args, prog_name=_PROG_NAME, standalone_mode=False)
     except ClickException as exc:  # UsageError is a ClickException
@@ -336,7 +376,7 @@ def _dispatch(args: list[str], run: _Run) -> int:
         # out, so an EPIPE here is typer help output or another stream. Only the error that
         # stdout raised keeps the exit code (03 section 8.3); another stream is a bug.
         cause = exc.__context__
-        if cause is not None and cause is run.stdout_error:
+        if cause is not None and stdout is not None and cause is stdout.error:
             return int(errors.ExitCode.OK)
         # Any other exit comes from a library: treat it as an unexpected error. Name the
         # real cause when it is an OS error (for example a broken pipe to a child process).
@@ -361,3 +401,14 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         if previous is not None:
             signal.signal(signal.SIGINT, previous)
+
+
+def run() -> int:
+    """Run evalpin as a process (the ``evalpin`` command and ``python -m evalpin``).
+
+    The safe streams stay until the process ends. So a traceback after ``main`` (an exception
+    in a ``__del__`` method, an error at exit) is redacted too.
+    """
+    sys.stdout = cast("TextIO", _safe_stream(sys.stdout))
+    sys.stderr = cast("TextIO", _safe_stream(sys.stderr))
+    return main()

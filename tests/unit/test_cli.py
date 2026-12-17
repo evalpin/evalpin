@@ -11,6 +11,7 @@ import signal
 import subprocess
 import sys
 import threading
+import traceback
 from importlib.metadata import version
 from pathlib import Path
 from typing import TYPE_CHECKING, NoReturn
@@ -26,6 +27,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 ISSUES_URL = "https://github.com/evalpin/evalpin/issues"
+CANARY = "sk-canary-0123456789abcdef01234567"
 BOX_CHARS = "┌┐└┘│─╭╮╰╯┃━"
 LATER_FLAGS = ["--report-json", "--write-scores", "--dry-run", "--all", "--prune", "--verbose"]
 
@@ -54,6 +56,30 @@ def test_version_prints_the_package_version(capsys: pytest.CaptureFixture[str]) 
     captured = capsys.readouterr()
     assert captured.out == f"evalpin {version('evalpin')}\n"
     assert captured.err == ""
+
+
+def test_version_and_help_work_with_a_registered_secret(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    errors.register_secret(CANARY)
+    assert cli.main(["--version"]) == 0
+    assert capsys.readouterr().out == f"evalpin {version('evalpin')}\n"
+    assert cli.main(["--help"]) == 0
+    captured = capsys.readouterr()
+    assert "A pull-request gate for LLM changes" in captured.out
+    assert "check" in captured.out
+    assert captured.err == ""
+
+
+def test_registered_value_error_does_not_change_the_exit_code(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    errors.register_secret("error")
+    assert cli.main(["--no-such-flag"]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.startswith("***: ")
+    assert "error" not in captured.err
 
 
 def test_short_version_flag_is_a_usage_error(capsys: pytest.CaptureFixture[str]) -> None:
@@ -538,7 +564,130 @@ def test_integer_result_of_a_command_is_the_exit_code(
     assert cli.main([]) == 3
 
 
+# ---------------------------------------------------------------- secrets and encoding
+
+
+@pytest.mark.parametrize(
+    ("exc", "code"),
+    [
+        (errors.UsageError(f"bad key {CANARY}", where=CANARY, why=CANARY, fix=CANARY), 2),
+        (errors.ConfigError([errors.ConfigIssue("evalpin.yaml", "key", f"bad {CANARY}")]), 2),
+        (RuntimeError(f"boom {CANARY}"), 70),
+        (RuntimeError("x" * 195 + CANARY), 70),
+    ],
+)
+def test_no_output_holds_a_registered_secret(
+    exc: BaseException,
+    code: int,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    errors.register_secret(CANARY)
+    _inject(monkeypatch, exc)
+    assert cli.main(["check"]) == code
+    captured = capsys.readouterr()
+    assert CANARY not in captured.out
+    assert CANARY not in captured.err
+    assert "sk-canary" not in captured.err
+    assert captured.out == ""
+    assert captured.err.startswith("error: " if code == 2 else "internal error: ")
+
+
+def test_write_stdout_redacts(capsys: pytest.CaptureFixture[str]) -> None:
+    errors.register_secret(CANARY)
+    cli._write_stdout(f"key is Bearer {CANARY} and {CANARY}")
+    assert capsys.readouterr().out == "key is *** and ***\n"
+
+
+def test_write_stderr_redacts(capsys: pytest.CaptureFixture[str]) -> None:
+    errors.register_secret(CANARY)
+    cli._write_stderr(f"interrupted {CANARY}")
+    assert capsys.readouterr().err == "interrupted ***\n"
+
+
+def test_write_stdout_shows_a_lone_surrogate_as_text(capsys: pytest.CaptureFixture[str]) -> None:
+    cli._write_stdout("a\udcffb")
+    assert capsys.readouterr().out == "a\\udcffb\n"
+
+
+def test_write_stderr_shows_a_lone_surrogate_as_text(capsys: pytest.CaptureFixture[str]) -> None:
+    cli._write_stderr("a\udcffb")
+    assert capsys.readouterr().err == "a\\udcffb\n"
+
+
+def test_lone_surrogate_in_an_error_keeps_the_exit_code(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _inject(monkeypatch, errors.UsageError("bad path", where="dir/a\udcffb"))
+    assert cli.main(["check"]) == 2
+    assert capsys.readouterr().err == "error: dir/a\\udcffb: bad path.\n"
+
+
 def test_usage_error_text_keeps_a_capital_letter_before_a_capital_letter() -> None:
     assert cli._lower_first("No such option") == "no such option"
     assert cli._lower_first("URL is bad") == "URL is bad"
     assert cli._lower_first("x") == "x"
+
+
+# ---------------------------------------------------------------- safe streams
+
+
+def _command(monkeypatch: pytest.MonkeyPatch, action: Callable[[], object]) -> None:
+    """Replace the app, so that ``main`` runs the action."""
+
+    def app(**_kwargs: object) -> int:
+        action()
+        return 0
+
+    monkeypatch.setattr(cli, "app", app)
+
+
+@pytest.mark.parametrize(
+    "action",
+    [
+        lambda: sys.stdout.write(f"key {CANARY}\n"),
+        lambda: sys.stdout.writelines(["key ", CANARY, "\n"]),
+        lambda: (sys.stdout.write("key " + CANARY[:9]), sys.stdout.write(CANARY[9:] + "\n")),
+        lambda: sys.stdout.write(f"key {CANARY}"),
+    ],
+)
+def test_direct_write_to_stdout_is_redacted(
+    action: Callable[[], object],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    errors.register_secret(CANARY)
+    _command(monkeypatch, action)
+    assert cli.main([]) == 0
+    assert capsys.readouterr().out.rstrip("\n") == "key ***"
+
+
+def test_traceback_on_stderr_is_redacted(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # tests/integration/test_redacted_streams.py covers warnings, logs and the hooks of Python
+    errors.register_secret(CANARY)
+    _command(monkeypatch, lambda: traceback.print_exception(ValueError(f"bad {CANARY}")))
+    assert cli.main([]) == 0
+    assert capsys.readouterr().err == "ValueError: bad ***\n"
+
+
+def test_closed_streams_do_not_change_the_exit_code(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Python sets a standard stream to None when its file descriptor is closed.
+    monkeypatch.setattr(sys, "stdout", None)
+    monkeypatch.setattr(sys, "stderr", None)
+    assert cli.main(["--version"]) == 0
+    assert cli.main(["nonsense"]) == 2
+
+
+def test_run_keeps_the_safe_streams(monkeypatch: pytest.MonkeyPatch) -> None:
+    stdout, stderr = io.StringIO(), io.StringIO()
+    monkeypatch.setattr(sys, "stdout", stdout)
+    monkeypatch.setattr(sys, "stderr", stderr)
+    monkeypatch.setattr(sys, "argv", ["evalpin", "--version"])
+    assert cli.run() == 0
+    errors.register_secret(CANARY)
+    sys.stdout.write(f"late {CANARY}\n")
+    sys.stderr.write(f"late {CANARY}\n")
+    assert stdout.getvalue() == f"evalpin {version('evalpin')}\nlate ***\n"
+    assert stderr.getvalue() == "late ***\n"

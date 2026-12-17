@@ -5,6 +5,7 @@ This module imports only the standard library. Every other module imports it.
 
 from __future__ import annotations
 
+import json
 import unicodedata
 from dataclasses import dataclass
 from enum import IntEnum
@@ -35,6 +36,91 @@ _MESSAGE_LIMIT: Final = 200
 _SENTENCE_END: Final = (".", "!", "?")
 _INVISIBLE_CATEGORIES: Final = frozenset({"Cf", "Zl", "Zp"})
 _UNKNOWN_ERROR: Final = "unknown error"
+
+# What replaces the value of a secret in every text that leaves the process (03 section 9.2).
+REDACTED: Final = "***"
+_BEARER_PREFIX: Final = "Bearer "
+# value -> the forms in which the value can occur in a text (see `_forms`)
+_SECRETS: dict[str, tuple[str, ...]] = {}
+
+
+def _forms(value: str) -> tuple[str, ...]:
+    """Return the forms of a value: raw, and as the inside of a JSON string (two styles).
+
+    A serialized recording holds the escaped form of a value with a quote, a backslash, a
+    control character or a non-ASCII character.
+    """
+    forms = {
+        value,
+        json.dumps(value)[1:-1],
+        json.dumps(value, ensure_ascii=False)[1:-1],
+    }
+    return tuple(sorted(forms))
+
+
+def register_secret(value: str) -> None:
+    """Remember the value of a loaded secret. `redact` replaces it from now on.
+
+    An empty string is ignored: replacing "" would break every text. Every other value is
+    kept, also a short one. The same value twice is fine.
+    """
+    if value and value not in _SECRETS:
+        _SECRETS[value] = _forms(value)
+
+
+def clear_secrets() -> None:
+    """Forget every registered value. For tests, and for a second run in one process."""
+    _SECRETS.clear()
+
+
+def _all_needles() -> list[str]:
+    needles: list[str] = []
+    for forms in _SECRETS.values():
+        for form in forms:
+            needles.append(form)
+            needles.append(_BEARER_PREFIX + form)
+    return needles
+
+
+def _mark(mask: bytearray, text: str, needle: str) -> None:
+    """Mark every occurrence of the needle in the text, overlapping ones included."""
+    index = text.find(needle)
+    while index != -1:
+        mask[index : index + len(needle)] = b"\x01" * len(needle)
+        index = text.find(needle, index + 1)
+
+
+def redact(text: str) -> str:
+    """Return the text with every registered value replaced by ``***``.
+
+    Each occurrence of a value (in every form, and also with "Bearer " in front) marks its
+    characters, overlapping occurrences included. Each run of marked characters becomes one
+    ``***``, so no fragment of a value stays when values overlap. With no registered value
+    the text is returned as is.
+    """
+    if not _SECRETS:
+        return text
+    mask = bytearray(len(text))
+    for needle in _all_needles():
+        _mark(mask, text, needle)
+    if not any(mask):
+        return text
+    parts: list[str] = []
+    in_run = False
+    for char, marked in zip(text, mask, strict=True):
+        if marked:
+            if not in_run:
+                parts.append(REDACTED)
+                in_run = True
+        else:
+            parts.append(char)
+            in_run = False
+    return "".join(parts)
+
+
+def contains_secret(text: str) -> bool:
+    """Return True if any registered value occurs in the text, in any of its forms."""
+    return any(form in text for forms in _SECRETS.values() for form in forms)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -90,11 +176,16 @@ def _escape(char: str) -> str:
     return char
 
 
+def _safe(text: str) -> str:
+    """Redact the raw text, then make it one safe line. The order matters: see `_one_line`."""
+    return _one_line(redact(text))
+
+
 def _sentence(text: str | None) -> str:
     """Return the text as one line with a final period, or "" when the text is empty."""
     if text is None:
         return ""
-    clean = _one_line(text).rstrip()
+    clean = _safe(text).rstrip()
     if not clean:
         return ""
     return clean if clean.endswith(_SENTENCE_END) else clean + "."
@@ -103,7 +194,7 @@ def _sentence(text: str | None) -> str:
 def _render(what: str, where: str | None, why: str | None, fix: str | None) -> str:
     """Join the parts of one error. The result has no "error: " prefix and no newline."""
     parts: list[str] = []
-    where_text = _one_line(where) if where else ""
+    where_text = _safe(where) if where else ""
     what_text = _sentence(what)
     if where_text and what_text:
         what_text = f"{where_text}: {what_text}"
@@ -111,9 +202,13 @@ def _render(what: str, where: str | None, why: str | None, fix: str | None) -> s
         what_text = _sentence(where_text)
     parts.append(what_text)
     parts.append(_sentence(why))
-    parts.append(_one_line(fix) if fix else "")
+    parts.append(_safe(fix) if fix else "")
     body = " ".join(part for part in parts if part)
     return body or _sentence(_UNKNOWN_ERROR)
+
+
+def _redact_optional(text: str | None) -> str | None:
+    return None if text is None else redact(text)
 
 
 class EvalpinError(Exception):
@@ -129,18 +224,22 @@ class EvalpinError(Exception):
         why: str | None = None,
         fix: str | None = None,
     ) -> None:
-        self.what = what
-        self.where = where
-        self.why = why
-        self.fix = fix
-        super().__init__(what)
+        # The fields keep no secret. `lines` redacts again: a value can be registered later.
+        self.what = redact(what)
+        self.where = _redact_optional(where)
+        self.why = _redact_optional(why)
+        self.fix = _redact_optional(fix)
+        super().__init__(self.what)
 
     def lines(self) -> list[str]:
         """Return the lines to print on stderr: one for each error, with "error: ", no newline."""
-        return [f"error: {_render(self.what, self.where, self.why, self.fix)}"]
+        return [redact(f"error: {_render(self.what, self.where, self.why, self.fix)}")]
 
     def __str__(self) -> str:
         return "\n".join(self.lines())
+
+    def __repr__(self) -> str:
+        return f"{type(self).__name__}({str(self)!r})"
 
 
 class UsageError(EvalpinError):
@@ -166,10 +265,10 @@ class ConfigIssue:
 
     def render(self) -> str:
         """Return the issue as one line of text for the user."""
-        file, problem = _one_line(self.file), _one_line(self.problem)
+        file, problem = _safe(self.file), _safe(self.problem)
         if self.path:
-            return f"error: {file}: {_one_line(self.path)}: {problem}"
-        return f"error: {file}: {problem}"
+            return redact(f"error: {file}: {_safe(self.path)}: {problem}")
+        return redact(f"error: {file}: {problem}")
 
 
 class ConfigError(UsageError):
@@ -181,7 +280,10 @@ class ConfigError(UsageError):
         if not issues:
             msg = "ConfigError needs at least one issue"
             raise ValueError(msg)
-        self.issues = tuple(issues)
+        self.issues = tuple(
+            ConfigIssue(file=redact(i.file), path=redact(i.path), problem=redact(i.problem))
+            for i in issues
+        )
         first = self.issues[0]
         super().__init__(
             first.problem, where=f"{first.file}: {first.path}" if first.path else first.file
@@ -236,6 +338,21 @@ class ProviderFailure(EvalpinError):  # noqa: N818
         super().__init__(what, where=where, why=why, fix=fix)
 
 
+def ensure_no_secret(text: str, *, where: str) -> None:
+    """Raise LiveRulesError (exit 2) if the text holds the value of a registered secret.
+
+    The record pipeline calls this before it writes a recording (03 section 9.2). The
+    message never holds the secret.
+    """
+    if contains_secret(text):
+        raise LiveRulesError(
+            "the recording contains the value of a secret",
+            where=where,
+            why="A prompt, a case, or the model response holds the value of an API key",
+            fix="Remove the secret from the prompt or the case, then run `evalpin record` again.",
+        )
+
+
 class InternalError(Exception):
     """An unexpected error in evalpin. It is not an EvalpinError."""
 
@@ -269,10 +386,11 @@ def internal_error_line(exc: BaseException) -> str:
     if isinstance(exc, EvalpinError):
         # str() of an evalpin error starts with "error: "; the line already says "internal error".
         text = text.removeprefix("error: ")
-    message = _one_line(text).strip()[:_MESSAGE_LIMIT]
+    # Redact before the cut, so that the cut cannot split a secret.
+    message = redact(_safe(text).strip())[:_MESSAGE_LIMIT]
     head = f"internal error: {type(exc).__name__}"
     if message:
         head += f": {message}"
     if not head.endswith(_SENTENCE_END):
         head += "."
-    return f"{head} This is a bug in evalpin. Report it at {_issues_url()}."
+    return redact(f"{head} This is a bug in evalpin. Report it at {_issues_url()}.")
