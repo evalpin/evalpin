@@ -1,0 +1,665 @@
+# Reference
+
+This page describes the config file, the other files of a project, the exit codes, and the request
+key. The commands and their flags are in `evalpin --help`, `evalpin check --help`, and
+`evalpin record --help`.
+
+There is no release yet, so a format can still change. The [changelog](../CHANGELOG.md) lists each
+change.
+
+A test runs the examples on this page and compares the field tables with the code.
+
+- [Files of a project](#files-of-a-project)
+- [Config file](#config-file)
+- [Prompt template](#prompt-template)
+- [Cases file](#cases-file)
+- [Recording](#recording)
+- [Score file](#score-file)
+- [Exit codes](#exit-codes)
+- [Request key](#request-key)
+
+## Files of a project
+
+| Path | Content | Who writes it |
+|------|---------|---------------|
+| `evalpin.yaml` | The config | You |
+| A path from the config, such as `prompts/math.yaml` | The prompt template of a suite | You |
+| A path from the config, such as `cases/math.jsonl` | The cases of a suite | You |
+| `.evalpin/recordings/<suite>/<case id>.json` | One recorded model reply | `evalpin record` |
+| `.evalpin/scores.json` | The scores of all suites | `evalpin record` |
+
+Commit all these files. The config directory is the directory of `evalpin.yaml`. The folder
+`.evalpin/` is always in the config directory.
+
+Rules for all files:
+
+- evalpin reads each file as UTF-8. It accepts a byte order mark.
+- evalpin writes UTF-8 with the line end `\n` and no byte order mark.
+- evalpin writes a temporary file in the same folder and then replaces the old file. So each file is
+  always complete.
+- `.evalpin/` and the files in it must not be symbolic links. A link is an error (exit 2).
+
+## Config file
+
+This small config is complete. It needs no API key. The other examples on this page use it.
+
+<!-- example: config small -->
+```yaml
+version: 1
+
+providers:
+  demo:
+    type: fake
+    rules:
+      - match: "2+2"
+        reply: "4"
+    default_reply: unknown
+
+suites:
+  - name: math
+    provider: demo
+    model: fake-1
+    params:
+      temperature: 0
+    prompt: prompts/math.yaml
+    cases: cases/math.jsonl
+    graders:
+      - id: exact-answer
+        type: exact
+        gate:
+          min: 0.5
+```
+
+This config shows every key. The prices are examples. Use the real prices of your provider.
+
+<!-- example: config full -->
+```yaml
+version: 1
+
+providers:
+  demo:
+    type: fake
+    rules:
+      - match: "2+2"
+        reply: "4"
+    default_reply: unknown
+  openai:
+    type: openai-compatible
+    base_url: https://api.openai.com/v1
+    api_key_env: OPENAI_API_KEY   # the name of the variable, not the key
+    prices:
+      your-model:
+        input_per_mtok: 0.10
+        output_per_mtok: 0.50
+
+live:
+  max_cost_usd: 0.50
+  max_calls: 200
+  timeout_s: 30
+
+suites:
+  - name: math
+    provider: openai
+    model: your-model
+    params:
+      temperature: 0
+      max_tokens: 300
+    prompt: prompts/math.yaml
+    cases: cases/math.jsonl
+    graders:
+      - id: exact-answer
+        type: exact
+        options:
+          strip: true
+          casefold: true
+          collapse_whitespace: true
+        gate:
+          min: 0.7
+          max_drop: 0.05
+      - id: has-answer
+        type: contains
+        options:
+          casefold: true
+        gate:
+          min: 0.9
+          max_drop: 0.05
+```
+
+### YAML rules
+
+The config and the prompt templates are YAML files. evalpin is stricter than usual YAML. Each of
+these items is an error (exit 2):
+
+- An unknown key, or the same key two times.
+- An anchor, an alias, a merge key (`<<`), or a tag such as `!!str`.
+- An unquoted `yes`, `no`, `on`, `off`, `y`, or `n`. Write `true` or `false`, or quote the word.
+- An unquoted date.
+- A number in a form such as `010`, `0x10`, `1_000`, `1e-3`, or `.inf`. Write a plain decimal
+  number, such as `0.001`.
+- A key that is not text. Quote a key such as `"1"`.
+
+evalpin does not convert types. The text `"5"` is not a number.
+
+### Top level
+
+<!-- fields: Config -->
+| Key | Required | Rule |
+|-----|----------|------|
+| `version` | Yes | The integer 1. |
+| `providers` | Yes | A map from provider id to [provider](#providers). |
+| `live` | No | The [limits of `record`](#live). |
+| `suites` | Yes | A list of one or more [suites](#suites). |
+
+### Names
+
+| Name | Characters | Maximum length |
+|------|------------|----------------|
+| Provider id | `a` to `z`, `0` to `9`, `_`, `-`. It starts with a letter. | 40 |
+| Suite name, grader id | `a` to `z`, `0` to `9`, `-`. It starts with a letter. | 40 |
+| Case id | `a` to `z`, `0` to `9`, `_`, `-`. It starts with a letter or a digit. | 80 |
+
+Each suite name is unique in the config, each grader id in its suite, and each case id in its file.
+A suite name, a grader id, or a case id must not be a device name of Windows, such as `con`, `nul`,
+or `com1`.
+
+### Providers
+
+The key `type` selects the provider: `fake` or `openai-compatible`.
+
+**`fake`** gives scripted replies. It uses no network and costs nothing.
+
+<!-- fields: FakeProviderConfig -->
+| Key | Required | Rule |
+|-----|----------|------|
+| `type` | Yes | `fake` |
+| `rules` | No | A list of rules. Default: an empty list. |
+| `default_reply` | No | The reply when no rule matches. Default: `fake reply`. |
+
+<!-- fields: FakeRule -->
+| Key of a rule | Required | Rule |
+|---------------|----------|------|
+| `match` | Yes | The rule matches when the last `user` message contains this text. |
+| `reply` | Yes | The reply. The first rule that matches gives it. |
+
+**`openai-compatible`** sends each request to `<base_url>/chat/completions`.
+
+<!-- fields: OpenAICompatibleProviderConfig -->
+| Key | Required | Rule |
+|-----|----------|------|
+| `type` | Yes | `openai-compatible` |
+| `base_url` | Yes | An `http` or `https` URL. It has no user name, password, query, or fragment. |
+| `api_key_env` | Yes | The name of the environment variable that holds the API key. Do not write the key here. |
+| `prices` | No | A map from model name to price. `record` needs the price of each model that it calls. |
+
+<!-- fields: ModelPrice -->
+| Key of a price | Required | Rule |
+|----------------|----------|------|
+| `input_per_mtok` | Yes | USD for 1 million input tokens. 0 or more. |
+| `output_per_mtok` | Yes | USD for 1 million output tokens. 0 or more. |
+
+Rules for the API key:
+
+- Only `record` reads the variable. `check` does not read it.
+- `record` sends the key only to `api.openai.com`, `localhost`, and `127.0.0.1`. To permit more
+  hosts, put their names in the environment variable `EVALPIN_ALLOWED_HOSTS`. Put a comma between two
+  names. The config cannot permit a host.
+- An `http` URL is an error for a host that is not a loopback host. `record` uses `http` only with
+  `localhost` and `127.0.0.1`.
+- The key must contain only printable ASCII characters and no space.
+- `record` does not write a recording that contains the key (exit 2).
+
+`record` does not read proxy variables such as `HTTPS_PROXY`, and it does not follow redirects.
+
+### Live
+
+These limits apply to `record` only.
+
+<!-- fields: LiveConfig -->
+| Key | Required | Rule |
+|-----|----------|------|
+| `max_cost_usd` | No | The spend cap of one run in USD. More than 0. `--max-cost` replaces it. |
+| `max_calls` | No | The call cap of one run. 1 or more. Default: 1000. `--max-calls` replaces it. |
+| `timeout_s` | No | The maximum time of one call in seconds. More than 0. Default: 60. |
+
+A run that calls an `openai-compatible` provider needs all these items. If one is missing, `record`
+makes no call (exit 2).
+
+- A spend cap.
+- `max_tokens` or `max_completion_tokens` in `params`, 1 or more. If both are set, the cost
+  calculation uses the larger number.
+- A price for the model.
+- An API key, and a host that can get it.
+
+The worst-case cost of a call is the sum of two products:
+
+- Input tokens multiplied by the input price. The number of input tokens is the UTF-8 bytes of all
+  messages, plus 16 for each message, plus 16. If `params` has `response_format`, its bytes also count.
+- The output limit multiplied by the output price.
+
+Before the first call, `record` adds the worst-case costs of all calls. If the sum is above the cap,
+it makes no call (exit 4). Before each call, it adds the worst case of that call to the cost until
+then. If the result is above the cap, it stops (exit 4).
+
+### Suites
+
+<!-- fields: SuiteConfig -->
+| Key | Required | Rule |
+|-----|----------|------|
+| `name` | Yes | The [name](#names) of the suite. |
+| `provider` | Yes | An id from `providers`. |
+| `model` | Yes | The name of the model. |
+| `params` | No | The [parameters](#params) of the request. Default: none. |
+| `prompt` | Yes | The path of the [prompt template](#prompt-template). |
+| `cases` | Yes | The path of the [cases file](#cases-file). |
+| `graders` | Yes | A list of one or more [graders](#graders). |
+
+The two paths are relative to the config directory, with `/` as the separator. The file must exist
+in the config directory. A path that leaves this directory is an error, also through a symbolic link.
+
+### Params
+
+evalpin sends `params` to the provider as you write them. It adds no default.
+
+- evalpin sets `model` and `messages`, so `params` must not contain them.
+- evalpin does not support these parameters: `stream`, `n`, `tools`, `tool_choice`, `functions`,
+  `service_tier`, `web_search_options`, `prediction`, `audio`, `modalities`.
+- `temperature` and `top_p` are numbers. `max_tokens`, `max_completion_tokens`, and `seed` are
+  integers.
+- An integer is not more than 9007199254740991 (2^53 - 1), and not less than the negative of it.
+- evalpin does not check other parameters. If the provider bills one of them separately, the spend
+  cap does not include that cost.
+
+### Graders
+
+A grader gives each case a score from 0 to 1. The score of a grader in a suite is the mean of these
+scores, rounded to 4 decimal places. A half is rounded up.
+
+The key `type` selects the grader: `exact` or `contains`. The two types have the same keys.
+
+<!-- fields: ExactGraderConfig ContainsGraderConfig -->
+| Key | Required | Rule |
+|-----|----------|------|
+| `id` | Yes | The [id](#names) of the grader. |
+| `type` | Yes | `exact` or `contains` |
+| `options` | No | The options of the grader. |
+| `gate` | No | The [gate](#gate). With no gate, `check` prints the score and it cannot fail. |
+
+The two graders compare the reply with `expected` of the case. They do not change Unicode forms.
+
+**`exact`** gives 1 when the reply and `expected` are equal, and 0 when they are not equal. It
+applies the options to both texts, in the order of this table.
+
+<!-- fields: ExactOptions -->
+| Option | Default | Effect |
+|--------|---------|--------|
+| `strip` | `true` | Removes white space at the start and at the end. |
+| `collapse_whitespace` | `false` | Changes each group of white space to one space. |
+| `casefold` | `false` | Ignores upper case and lower case. |
+
+**`contains`** gives 1 when `expected` is a part of the reply, and 0 when it is not. White space
+counts in both texts.
+
+<!-- fields: ContainsOptions -->
+| Option | Default | Effect |
+|--------|---------|--------|
+| `casefold` | `false` | Ignores upper case and lower case. |
+
+### Gate
+
+<!-- fields: Gate -->
+| Key | Required | Rule |
+|-----|----------|------|
+| `min` | No | The gate fails when the score is below this value. An equal score passes. |
+| `max_drop` | No | The gate fails when the score dropped by more than this value from the base branch. An equal drop passes. |
+
+Each value is from 0 to 1 with a maximum of 4 decimal places.
+
+`check` gets the base score from `.evalpin/scores.json` on the base branch. It uses the first of these
+refs that is set:
+
+1. The value of `--base-ref`.
+2. `origin/` and the value of the environment variable `GITHUB_BASE_REF`. GitHub Actions sets this
+   variable for a pull request.
+
+`check` does not run `git fetch`. If the ref is not in the clone, the result is exit 2. In GitHub
+Actions, use `fetch-depth: 0` for the checkout.
+
+`check` cannot compare the scores in these conditions. It prints a notice or a warning, and it
+applies only `min`:
+
+- There is no base ref.
+- The base branch has no score file, or the file has no score for this grader.
+- The type or an option of the grader is different on the base branch.
+
+## Prompt template
+
+<!-- example: prompt -->
+```yaml
+messages:
+  - role: user
+    content: "Answer briefly. {{ question }}"
+```
+
+<!-- fields: PromptTemplate -->
+| Key | Required | Rule |
+|-----|----------|------|
+| `messages` | Yes | A list of one or more messages. |
+
+<!-- fields: PromptMessage -->
+| Key of a message | Required | Rule |
+|------------------|----------|------|
+| `role` | Yes | `system`, `user`, or `assistant` |
+| `content` | Yes | A [Jinja](https://jinja.palletsprojects.com/) template. It gets the `vars` of the case. |
+
+- A variable that is not in `vars` is an error (exit 2). A variable that the template does not use is
+  not an error.
+- The template runs in a sandbox. It cannot load other files, so `include`, `import`, and `extends`
+  do not work.
+- The filter `random` and the functions `lipsum`, `cycler`, and `joiner` are not available. They can
+  give a different text in each run.
+- `range` gives a maximum of 100000 items.
+- A template can print text, numbers, booleans, `none`, lists, and maps. Other objects are an error.
+- Jinja keeps the line break at the end of the text and the spaces around blocks.
+
+evalpin normalizes the rendered text: `\r\n` becomes `\n`, and the text gets the Unicode form NFC. The
+provider gets the normalized text.
+
+## Cases file
+
+The file has one JSON object on each line (JSON Lines). evalpin ignores empty lines. The file has one
+or more cases.
+
+<!-- example: cases -->
+```json
+{"id": "q-1", "vars": {"question": "2+2?"}, "expected": "4"}
+{"id": "q-2", "vars": {"question": "3+3?"}, "expected": "6"}
+```
+
+<!-- fields: Case -->
+| Key | Required | Rule |
+|-----|----------|------|
+| `id` | Yes | The [id](#names) of the case. It is also the name of the recording file. |
+| `vars` | Yes | A JSON object with the variables of the prompt template. |
+| `expected` | For `exact` and `contains` | The expected text. With a `contains` grader in the suite, it must not be empty. |
+
+These items are errors (exit 2): an unknown key, the same key two times in an object, a number that is
+not finite, and more than 64 nested levels.
+
+## Recording
+
+`evalpin record` writes one recording for each case. This is
+`.evalpin/recordings/math/q-1.json` of the example:
+
+<!-- example: recording -->
+```json
+{
+  "cost_usd": 0,
+  "evalpin_version": "0.0.0",
+  "format_version": 1,
+  "key_material": {
+    "base_url": null,
+    "fake": {
+      "default_reply": "unknown",
+      "rules": [
+        {
+          "match": "2+2",
+          "reply": "4"
+        }
+      ]
+    },
+    "key_version": 1,
+    "kind": "completion",
+    "messages": [
+      {
+        "content": "Answer briefly. 2+2?",
+        "role": "user"
+      }
+    ],
+    "model": "fake-1",
+    "params": {
+      "temperature": 0
+    },
+    "provider_type": "fake"
+  },
+  "request_key": "sha256:c8dfe85758681f8a930cbb58522cd093d0bfef2b155e5c974fd9e99515497674",
+  "response": {
+    "finish_reason": "stop",
+    "model": "fake-1",
+    "text": "4"
+  },
+  "usage": {
+    "input_tokens": 3,
+    "output_tokens": 1
+  }
+}
+```
+
+<!-- fields: Recording -->
+| Field | Type | Content |
+|-------|------|---------|
+| `cost_usd` | Number, 0 or more | The cost of the call from `usage` and your prices. If `usage` is `null`, it is the worst-case cost. |
+| `evalpin_version` | Text | The version that wrote the file. `check` ignores it. |
+| `format_version` | Integer | 1 |
+| `key_material` | Object | The [key material](#key-material) of the request. |
+| `request_key` | Text | The [request key](#request-key). |
+| `response` | Object | The reply. See the next table. |
+| `usage` | Object or `null` | The tokens. `null` if the provider gave no correct token counts. |
+
+<!-- fields: RecordedResponse -->
+| Field of `response` | Type | Content |
+|---------------------|------|---------|
+| `finish_reason` | Text or `null` | The reason from the provider, such as `stop` or `length`. |
+| `model` | Text or `null` | The model name from the provider. It can be different from the name in the config. |
+| `text` | Text | The reply of the model. The graders read this field. |
+
+<!-- fields: RecordedUsage -->
+| Field of `usage` | Type | Content |
+|------------------|------|---------|
+| `input_tokens` | Integer, 0 or more | `prompt_tokens` of the provider. |
+| `output_tokens` | Integer, 0 or more | `completion_tokens` of the provider. |
+
+The keys are sorted, and the indent is 2 spaces. The file has no time, so a second recording of the
+same reply gives the same bytes.
+
+`check` finds one of these conditions for each case:
+
+| Condition | Cause |
+|-----------|-------|
+| Fresh | The request key of the file is the key of the request that your files give now. |
+| `MISSING` | There is no file for the case. |
+| `STALE`: `request changed` | The key is different. `check` prints the changed fields. |
+| `STALE`: `file edited by hand` | `request_key` is not the key of `key_material` in the file. |
+| `STALE`: `key_version changed` | Another version of the key rules wrote the file. |
+| `STALE`: `unreadable` | The file is not valid, or it has another `format_version`. |
+
+`record` makes a call for each case that is not fresh, and it writes a new file.
+
+> A recording has no signature. `check` cannot see that a person changed `response`. It finds such a
+> change only when a score changes. Read each change in `.evalpin/` before you merge.
+
+## Score file
+
+`evalpin record` writes `.evalpin/scores.json` from the recordings. This is the file of the example:
+
+<!-- example: scores -->
+```json
+{
+  "evalpin_version": "0.0.0",
+  "format_version": 1,
+  "suites": {
+    "math": {
+      "metrics": {
+        "exact-answer": {
+          "case_count": 2,
+          "gate": {
+            "min_e4": 5000
+          },
+          "grader_fingerprint": "sha256:21468f42b541ae9167c3db020e66b704e5da96f646e60e2fba9c7deb902bd710",
+          "score_e4": 5000
+        }
+      }
+    }
+  }
+}
+```
+
+<!-- fields: ScoreFile -->
+| Field | Type | Content |
+|-------|------|---------|
+| `evalpin_version` | Text | The version that wrote the file. `check` ignores it. |
+| `format_version` | Integer | 1 |
+| `suites` | Object | A map from suite name to suite. |
+
+<!-- fields: SuiteEntry -->
+| Field of a suite | Type | Content |
+|------------------|------|---------|
+| `metrics` | Object | A map from grader id to metric. |
+
+<!-- fields: MetricEntry -->
+| Field of a metric | Type | Content |
+|-------------------|------|---------|
+| `case_count` | Integer, 1 or more | The number of cases. |
+| `gate` | Object | The gate of the config. It is not in the file if the config has no gate value. |
+| `grader_fingerprint` | Text | The [fingerprint](#grader-fingerprint) of the grader. |
+| `score_e4` | Integer, 0 to 10000 | The score in units of 0.0001. The value 7500 is the score 0.7500. |
+
+<!-- fields: GateEntry -->
+| Field of `gate` | Type | Content |
+|-----------------|------|---------|
+| `max_drop_e4` | Integer, 0 to 10000 | `max_drop` in units of 0.0001. It is in the file only if the config sets it. |
+| `min_e4` | Integer, 0 to 10000 | `min` in units of 0.0001. It is in the file only if the config sets it. |
+
+All numbers in this file are integers. The keys are sorted, and the indent is 2 spaces.
+
+- `check` calculates the scores again and compares them with the file. A difference in a suite, a
+  metric, or a field of a metric is exit 3. A score file that is missing is also exit 3.
+- `check` does not compare a suite that has a stale or missing recording, because it has no scores.
+- `record` writes the file only when one of the compared fields changes. If not, the bytes stay the
+  same, with the old `evalpin_version`.
+- `record --suite` keeps the entries of the other suites. An entry goes when its suite is not in the
+  config.
+- A file that is not valid, or that has another `format_version`, is exit 2 in `check`. `record` for
+  all suites replaces a file that is not valid. It never replaces a file with another
+  `format_version`.
+
+## Exit codes
+
+| Code | Name | Command | Cause |
+|------|------|---------|-------|
+| 0 | `OK` | `check`, `record` | `check` found no problem, or `record` finished. `record` does not apply the gate. |
+| 1 | `GATE_FAILED` | `check` | A score is below `min`, or it dropped by more than `max_drop`. |
+| 2 | `USAGE_ERROR` | `check`, `record` | You can correct the problem. See the list below. |
+| 3 | `STALE` | `check` | A recording is stale or missing, or the score file does not match the recordings. Run `evalpin record` and commit the result. |
+| 4 | `BUDGET_EXCEEDED` | `record` | The worst-case cost is above the spend cap, or the run reached the spend cap or the call cap. |
+| 5 | `PROVIDER_ERROR` | `record` | A call failed, or evalpin cannot store the reply. evalpin does not retry a call. |
+| 70 | `INTERNAL_ERROR` | `check`, `record` | evalpin has a bug. The message shows where to report it. |
+| 130 | None | `check`, `record` | You stopped the run with Ctrl-C. |
+
+If more than one condition occurs, evalpin uses the first code in this order: 2, 70, 5, 4, 3, 1, 0.
+For example, if one suite is stale and another suite fails its gate, the code is 3. The output shows
+both problems.
+
+Causes of exit 2:
+
+- The command line, the config, a prompt template, or a cases file is not correct.
+- A template does not render for a case.
+- The base ref is not found, or `git` fails.
+- The score file of the project or of the base branch is not valid, or has another `format_version`.
+- A path under `.evalpin/` is a symbolic link.
+- A live run does not have all [necessary items](#live).
+- A request or a reply contains the API key.
+- `record` cannot write a file.
+
+After exit 4, exit 5, or Ctrl-C, the complete recordings stay, and the score file does not change. Run
+`evalpin record` again to continue. It makes calls only for the other cases.
+
+## Request key
+
+The request key decides if a recording is fresh. `check` builds the key material from your files,
+calculates the key, and compares it with the key in the recording.
+
+The current `key_version` is 1. A change to the rules in this section is a change of `key_version`. It
+makes every recording stale, and the [changelog](../CHANGELOG.md) lists it under **Breaking**.
+
+The file [`tests/vectors/request_key_v1.json`](../tests/vectors/request_key_v1.json) has examples of
+key material with the canonical JSON and the key. The expected values come from the rules below, not
+from evalpin code. The file also has examples that evalpin refuses.
+
+### Key material
+
+| Field | Type | Content |
+|-------|------|---------|
+| `key_version` | Integer | 1 |
+| `kind` | Text | `completion` |
+| `provider_type` | Text | The `type` of the provider. |
+| `base_url` | Text or `null` | The normalized `base_url`. `null` for `fake`. |
+| `model` | Text | `model` of the suite. |
+| `params` | Object | `params` of the suite. An empty object if there are none. |
+| `messages` | List | The rendered messages. Each item has `role` and `content`. |
+| `fake` | Object | Only for `fake`: `default_reply` and `rules`. Each rule has `match` and `reply`. |
+
+The normalized `base_url` has the scheme and the host in lower case. It has no default port (80 for
+`http`, 443 for `https`) and no `/` at the end.
+
+These values are not in the key material, so a change of them makes no recording stale:
+
+- The API key, `api_key_env`, the prices, and all values of `live`.
+- The provider id, the suite name, and the case id. The last two are in the path of the recording, so a
+  new name gives a missing recording.
+- `expected`, the graders, and the gates. A change of one of them can change the score file. Then run
+  `evalpin record`. It makes no call.
+- The version of evalpin and the time.
+
+### Canonical JSON
+
+evalpin writes the key material as JSON with these rules:
+
+1. In all text and in all object keys, change `\r\n` to `\n`. All `\r` characters directly before a
+   `\n` go. A different `\r` stays.
+2. Change all text and all object keys to the Unicode form NFC.
+3. Write a number with an integer value as an integer. So `1.0` and `1` give the same key, and `-0.0`
+   is `0`.
+4. Write all other numbers as `json.dumps` of Python writes them, for example `0.7` and `1e-05`.
+5. Sort the keys of each object by Unicode code point. Do not change the order of a list.
+6. Write no white space between the parts. The separators are `,` and `:`.
+7. Escape only `"`, `\`, and the characters below U+0020. Write all other characters as they are.
+8. Encode the text as UTF-8 with no byte order mark.
+
+evalpin refuses a number that is not finite, a lone surrogate, and an object that has two equal keys
+after rules 1 and 2 (exit 2).
+
+The request key is `sha256:` and the SHA-256 of these bytes, in lower-case hexadecimal digits.
+
+This is the canonical JSON of the recording above. It is one line.
+
+<!-- example: canonical -->
+```json
+{"base_url":null,"fake":{"default_reply":"unknown","rules":[{"match":"2+2","reply":"4"}]},"key_version":1,"kind":"completion","messages":[{"content":"Answer briefly. 2+2?","role":"user"}],"model":"fake-1","params":{"temperature":0},"provider_type":"fake"}
+```
+
+To calculate the key with other tools, put this line in a file with no line break at the end. Then run
+`sha256sum` on the file. The result is the `request_key` of the recording.
+
+The provider gets the normalized messages. It gets `model` and `params` as you write them in the config.
+
+### Grader fingerprint
+
+The grader fingerprint shows if two scores come from the same grader. It is `sha256:` and the SHA-256
+of the canonical JSON of this object:
+
+<!-- example: fingerprint -->
+```json
+{
+  "fingerprint_version": 1,
+  "id": "exact-answer",
+  "options": {
+    "casefold": false,
+    "collapse_whitespace": false,
+    "strip": true
+  },
+  "type": "exact"
+}
+```
+
+`options` has all options of the grader, also the ones that the config does not set. The gate is not
+in the fingerprint.
