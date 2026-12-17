@@ -69,13 +69,15 @@ def test_record_writes_the_recordings_and_prints_to_stdout(
     captured = capsys.readouterr()
     assert captured.err == ""
     lines = captured.out.splitlines()
-    assert [line.split(" ")[0] for line in lines[:-1]] == ["s1/c1", "s1/c2", "s2/c1", "s2/c2"]
-    assert lines[-1].startswith("calls: 4, cost: $0.00, tokens: ")
-    assert lines[-1].endswith(", recordings written: 4")
+    assert [line.split(" ")[0] for line in lines[:4]] == ["s1/c1", "s1/c2", "s2/c1", "s2/c2"]
+    assert lines[4].startswith("calls: 4, cost: $0.00, tokens: ")
+    assert lines[4].endswith(", recordings written: 4")
+    assert lines[5:] == ["s1/g 1.0000", "s2/g 1.0000"]
 
     assert cli.main(["record"]) == 0
     assert capsys.readouterr().out == (
         "calls: 0, cost: $0.00, tokens: 0 in, 0 out, recordings written: 0\n"
+        "s1/g 1.0000\ns2/g 1.0000\n"
     )
 
 
@@ -183,10 +185,6 @@ def test_arguments_reach_the_pipeline(
     assert seen == {"config": config, **expected}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="config.ConfigError is not an evalpin.errors class yet, so the CLI gives exit 70 "
-    "(#113 switches it after #115). Remove this mark then.",
-)
-def test_bad_config_exits_2(tmp_path: Path) -> None:
+def test_bad_config_exits_2(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert cli.main(["record", "--config", str(tmp_path / "missing.yaml")]) == 2
+    assert capsys.readouterr().err.startswith("error: ")
