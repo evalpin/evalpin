@@ -3,6 +3,10 @@
 This is the only module of the package that starts a child process. It starts only `git`, with a
 fixed argument list. Every git call goes through `_run_git`. The child environment has no
 `GIT_*` variable from the parent, and git never asks for a prompt.
+
+`resolve_commit` finds the commit of the base ref one time, and all reads use that commit. It does
+not let git select between two refs with one name: each person who can push a tag could then
+replace the base branch.
 """
 
 from __future__ import annotations
@@ -33,6 +37,24 @@ _NO_REPOSITORY: Final = "not a git repository"
 _NO_REPOSITORY_FIX: Final = "Run evalpin in a git repository."
 _CAUSE_FIX: Final = "Correct the cause that git gives, then run evalpin again."
 _BRANCH_CHARS: Final = re.compile(r"[A-Za-z0-9._/-]+")
+_SUFFIX: Final = re.compile(r"[~^:]|@\{")  # no ref name has one of these
+_FULL_ID: Final = re.compile(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}")
+# Also the form of `git describe`. No id has more than 64 digits, and a new git aborts on more.
+_SHORT_ID: Final = re.compile(r"(?:.*-g)?([0-9a-fA-F]{4,64})")
+
+
+@dataclass(frozen=True, slots=True)
+class BaseCommit:
+    """The commit of the base ref. Every read of the base uses it, so all reads agree.
+
+    `ref` is the text for messages. `prefix` is the result of `git_prefix`. `is_head` is True if
+    HEAD is the same commit, so only changes that are not committed can differ from the base.
+    """
+
+    ref: str
+    commit: str
+    prefix: str
+    is_head: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,6 +87,11 @@ def resolve_base_ref(cli_value: str | None, environ: Mapping[str, str]) -> str |
 def missing_base_file_warning(path: str, ref: str) -> str:
     """Return the warning for a ref that has no score file at the path."""
     return f"no base score file at {path} on {ref}; only `min` is checked"
+
+
+def same_commit_notice(ref: str) -> str:
+    """Return the notice for a base ref that is the commit of HEAD."""
+    return f"base ref `{ref}` is the same commit as HEAD; only uncommitted changes are compared"
 
 
 def _child_env() -> dict[str, str]:
@@ -171,20 +198,85 @@ def git_prefix(config_dir: Path) -> str:
     return _text(result.stdout).removesuffix("\n")
 
 
-def _resolve_commit(config_dir: Path, ref: str) -> str:
-    """Return the commit id of the ref, or raise BaseRefError."""
-    _check_ref_form(ref)
+def _commit_id(config_dir: Path, revision: str) -> str | None:
+    """Return the commit id of the revision, or None if git does not find a commit."""
     result = _run_git(
         config_dir,
-        ["rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
+        ["rev-parse", "--verify", "--quiet", f"{revision}^{{commit}}"],
         ok_codes=(0, 1),
         fix="Check the git repository.",
     )
-    commit = _text(result.stdout).strip()
-    if result.returncode == 0 and commit:
-        return commit
-    branch = ref[len(_ORIGIN) :]
-    if ref.startswith(_ORIGIN) and _is_plain_branch(branch):
+    return _text(result.stdout).strip() or None
+
+
+def _existing_refs(config_dir: Path, names: Sequence[str]) -> list[str]:
+    """Return the full ref names that exist. `rev-parse` cannot do this: it also tries others."""
+    result = _run_git(
+        config_dir, ["for-each-ref", "--format=%(refname)", *names], fix="Check the git repository."
+    )
+    # A name is also a pattern for git, and it finds the refs below it. Keep only equal names.
+    found = set(_text(result.stdout).splitlines())
+    return [name for name in names if name in found]
+
+
+def _commits_with_short_id(config_dir: Path, name: str) -> list[str]:
+    """Return the commits that the name can mean as a short commit id."""
+    match = _SHORT_ID.fullmatch(name)
+    if match is None:
+        return []
+    fix = "Check the git repository."
+    ids = _run_git(config_dir, ["rev-parse", f"--disambiguate={match[1]}"], fix=fix).stdout.split()
+    if not ids:
+        return []
+    # rev-list leaves out the ids of files and folders.
+    listing = _run_git(config_dir, ["rev-list", "--no-walk", *map(_text, ids)], fix=fix)
+    return _text(listing.stdout).split()
+
+
+def _exact_revision(config_dir: Path, ref: str) -> str | None:
+    """Return a revision that has one meaning for git, or None if its ref does not exist.
+
+    `origin/<branch>` is only the remote branch. Raise BaseRefError if another short name has
+    more than one meaning: git then takes a tag before a branch, and a ref before a commit id.
+    """
+    suffix = _SUFFIX.search(ref)
+    name, rest = (ref[: suffix.start()], ref[suffix.start() :]) if suffix else (ref, "")
+    if name.removeprefix("remotes/").startswith(_ORIGIN):
+        name = f"refs/remotes/{name.removeprefix('remotes/')}"
+    if name.startswith("refs/"):
+        return f"{name}{rest}" if _existing_refs(config_dir, [name]) else None
+    if _FULL_ID.fullmatch(name):
+        return ref
+    # The rules of `git rev-parse` for a short name, in its order.
+    places = ("refs/{}", "refs/tags/{}", "refs/heads/{}", "refs/remotes/{}", "refs/remotes/{}/HEAD")
+    meanings = _existing_refs(config_dir, [place.format(name) for place in places])
+    if not meanings:
+        return ref
+    commit = _commit_id(config_dir, meanings[0])
+    # git takes a special ref such as FETCH_HEAD before all refs in `places`.
+    others = [_commit_id(config_dir, name), *_commits_with_short_id(config_dir, name)]
+    meanings += sorted({other for other in others if other is not None and other != commit})
+    if len(meanings) > 1:
+        raise BaseRefError(
+            f"base ref `{ref}` is ambiguous",
+            why=f"In this repository, `{name}` can be {' or '.join(meanings)}",
+            fix="Use one full name: "
+            + " or ".join(f"--base-ref {meaning}{rest}" for meaning in meanings),
+        )
+    return ref
+
+
+def resolve_commit(config_dir: Path, ref: str) -> BaseCommit:
+    """Return the commit of the ref. Raise BaseRefError if there is none, or more than one."""
+    _check_ref_form(ref)
+    prefix = git_prefix(config_dir)
+    revision = _exact_revision(config_dir, ref)
+    commit = None if revision is None else _commit_id(config_dir, revision)
+    if commit is not None:
+        return BaseCommit(ref, commit, prefix, is_head=commit == _commit_id(config_dir, "HEAD"))
+    branch = ref.removeprefix("refs/").removeprefix("remotes/")
+    if branch.startswith(_ORIGIN) and _is_plain_branch(branch.removeprefix(_ORIGIN)):
+        branch = branch.removeprefix(_ORIGIN)
         # The text of 02 section 5.4. The fix ends with the command, with no period.
         raise BaseRefError(
             f"base ref `{ref}` not found",
@@ -198,37 +290,33 @@ def _resolve_commit(config_dir: Path, ref: str) -> str:
     raise BaseRefError(f"base ref `{ref}` not found", fix="Check the value of --base-ref.")
 
 
-def read_base_score_file(config_dir: Path, ref: str) -> BaseScoreFile:
-    """Read `<prefix>.evalpin/scores.json` from the ref. `content` is None if it is not there."""
-    _check_ref_form(ref)
-    path = f"{git_prefix(config_dir)}{_SCORES_PATH}"
-    commit = _resolve_commit(config_dir, ref)
+def read_base_score_file(config_dir: Path, base: BaseCommit) -> BaseScoreFile:
+    """Read `<prefix>.evalpin/scores.json` from the base. `content` is None if it is not there."""
+    path = f"{base.prefix}{_SCORES_PATH}"
     # `:(top,literal)` stops a path that starts with ":" from being read as pathspec magic.
     listing = _run_git(
         config_dir,
-        ["ls-tree", "--full-tree", "--name-only", "-z", commit, "--", f":(top,literal){path}"],
+        ["ls-tree", "--full-tree", "--name-only", "-z", base.commit, "--", f":(top,literal){path}"],
         fix=_REPO_FIX,
     )
     # Compare bytes, not decoded text: a path with a non-UTF-8 byte must still match itself.
     wanted = path.encode("utf-8", errors="surrogateescape")
     if wanted not in listing.stdout.split(b"\0"):
-        return BaseScoreFile(ref=ref, path=path, content=None)
-    blob = _run_git(config_dir, ["cat-file", "blob", f"{commit}:{path}"], fix=_REPO_FIX)
-    return BaseScoreFile(ref=ref, path=path, content=blob.stdout)
+        return BaseScoreFile(ref=base.ref, path=path, content=None)
+    blob = _run_git(config_dir, ["cat-file", "blob", f"{base.commit}:{path}"], fix=_REPO_FIX)
+    return BaseScoreFile(ref=base.ref, path=path, content=blob.stdout)
 
 
 def changed_recordings(
-    config_dir: Path, ref: str, suites: Sequence[str] = ()
+    config_dir: Path, base: BaseCommit, suites: Sequence[str] = ()
 ) -> tuple[ChangedRecording, ...]:
-    """Return the recordings that changed between the ref and the work tree, sorted by path.
+    """Return the recordings that changed between the base and the work tree, sorted by path.
 
     ``suites`` limits the list to the folders of these suites. Empty means all recordings.
     """
-    _check_ref_form(ref)
-    prefix = git_prefix(config_dir)
-    commit = _resolve_commit(config_dir, ref)
+    commit = base.commit
     # A pathspec is relative to the top level, so it does not depend on config_dir.
-    folder = f":(top,literal){prefix}{_RECORDINGS_PATH}"
+    folder = f":(top,literal){base.prefix}{_RECORDINGS_PATH}"
     pathspecs = [f"{folder}{suite}/" for suite in suites] or [folder]
     result = _run_git(
         config_dir,

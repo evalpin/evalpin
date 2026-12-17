@@ -25,14 +25,18 @@ if TYPE_CHECKING:
 NO_BASE_REF_NOTICE = baseref.NO_BASE_REF_NOTICE
 resolve_base_ref = baseref.resolve_base_ref
 git_prefix = baseref.git_prefix
-read_base_score_file = baseref.read_base_score_file
 missing_base_file_warning = baseref.missing_base_file_warning
 ChangedRecording = baseref.ChangedRecording
 
 
+def read_base_score_file(config_dir: Path, ref: str) -> baseref.BaseScoreFile:
+    return baseref.read_base_score_file(config_dir, baseref.resolve_commit(config_dir, ref))
+
+
 def changed_recordings(config_dir: Path, ref: str) -> list[tuple[str, str]]:
     """Call the module and return (status, path) pairs, to keep the expected values short."""
-    return [(c.status, c.path) for c in baseref.changed_recordings(config_dir, ref)]
+    base = baseref.resolve_commit(config_dir, ref)
+    return [(c.status, c.path) for c in baseref.changed_recordings(config_dir, base)]
 
 
 # ------------------------------------------------------------------ constants
@@ -504,7 +508,8 @@ def test_changed_recordings_returns_a_tuple_of_changed_recording_values(
     repo: Path, sub_dir: Path
 ) -> None:
     _change_recordings(repo)
-    result = baseref.changed_recordings(sub_dir, "origin/main")
+    base = baseref.resolve_commit(sub_dir, "origin/main")
+    result = baseref.changed_recordings(sub_dir, base)
     assert isinstance(result, tuple)
     assert result[0] == ChangedRecording(status="M", path=f"{SUB}/.evalpin/recordings/b.json")
     assert [c.path for c in result] == sorted(c.path for c in result)
@@ -564,7 +569,8 @@ def test_the_child_has_no_git_variable_from_the_parent_and_no_prompt_and_no_stdi
     monkeypatch.setenv("KEEP_ME", "yes")
     monkeypatch.setattr("evalpin.baseref.subprocess.run", spy)
     read_base_score_file(repo, "origin/main")
-    assert len(calls) == 4  # show-prefix, rev-parse, ls-tree, cat-file
+    # show-prefix, the refs, the commit, HEAD, ls-tree, cat-file
+    assert len(calls) == 6
     for call in calls:
         env = call["env"]
         assert isinstance(env, dict)
@@ -675,7 +681,7 @@ def test_a_diff_output_with_an_odd_field_count_gives_base_ref_error(
 
     monkeypatch.setattr("evalpin.baseref._run_git", odd)
     with pytest.raises(BaseRefError) as excinfo:
-        baseref.changed_recordings(sub_dir, "origin/main")
+        changed_recordings(sub_dir, "origin/main")
     assert error_lines(excinfo.value) == [
         "error: git diff gave output that evalpin cannot read."
         " Run the git diff command by hand to see the problem."
@@ -727,3 +733,152 @@ def test_each_git_failure_has_its_own_fix_text(repo: Path, sub_dir: Path, tmp_pa
     assert excinfo.value.fix == (
         "Check that the base ref and the repository are complete, for example with: git fsck"
     )
+
+
+# ------------------------------------------------------------------ 16. one name, more meanings
+def _next_commit(repo: Path, text: bytes = b"next\n") -> str:
+    """Commit a change on top of the base. Return the commit id."""
+    _write(repo, "next.txt", text)
+    return _commit_all(repo, "next", 2)
+
+
+def _resolve_error(repo: Path, ref: str) -> str:
+    with pytest.raises(BaseRefError) as excinfo:
+        baseref.resolve_commit(repo, ref)
+    assert excinfo.value.exit_code == ExitCode.USAGE_ERROR
+    return "\n".join(error_lines(excinfo.value))
+
+
+def test_origin_branch_is_only_the_remote_branch(repo: Path) -> None:
+    base = _git(repo, "rev-parse", "HEAD").strip()
+    head = _next_commit(repo)
+    for rival in ("refs/origin/main", "refs/tags/origin/main", "refs/heads/origin/main"):
+        _git(repo, "update-ref", rival, head)
+    _git(repo, "update-ref", "refs/tags/refs/remotes/origin/main", head)
+    _git(repo, "update-ref", "refs/tags/remotes/origin/main", head)
+    for ref in ("origin/main", "remotes/origin/main", "refs/remotes/origin/main"):
+        assert baseref.resolve_commit(repo, ref) == baseref.BaseCommit(ref, base, "", is_head=False)
+    _git(repo, "update-ref", "-d", "refs/remotes/origin/main")
+    for ref in ("origin/main", "remotes/origin/main", "refs/remotes/origin/main"):
+        error = _resolve_error(repo, ref)
+        assert f"base ref `{ref}` not found" in error
+        assert error.endswith("+refs/heads/main:refs/remotes/origin/main")
+
+
+def test_a_branch_below_the_name_is_not_the_branch(repo: Path) -> None:
+    """for-each-ref takes a name also as a folder and as a pattern."""
+    _git(repo, "update-ref", "refs/remotes/origin/release/1.0", "HEAD")
+    for ref in ("origin/release", "origin/*", "origin/", "refs/heads", "refs/heads/*"):
+        assert f"base ref `{ref}` not found" in _resolve_error(repo, ref)
+
+
+def test_a_suffix_goes_to_the_remote_branch(repo: Path) -> None:
+    base = _git(repo, "rev-parse", "HEAD").strip()
+    head = _next_commit(repo)
+    _git(repo, "update-ref", "refs/remotes/origin/main", head)
+    _git(repo, "update-ref", "refs/tags/origin/main", base)
+    assert baseref.resolve_commit(repo, "origin/main~1").commit == base
+    assert baseref.resolve_commit(repo, "origin/main^0").commit == head
+
+
+@pytest.mark.parametrize("same_commit", [False, True])
+def test_a_tag_and_a_branch_with_one_name_are_refused(repo: Path, same_commit: bool) -> None:
+    base = _git(repo, "rev-parse", "HEAD").strip()
+    head = _next_commit(repo)
+    _git(repo, "update-ref", "refs/heads/v1", base)
+    _git(repo, "update-ref", "refs/tags/v1", base if same_commit else head)
+    assert _resolve_error(repo, "v1") == (
+        "error: base ref `v1` is ambiguous. In this repository, `v1` can be refs/tags/v1 or"
+        " refs/heads/v1. Use one full name: --base-ref refs/tags/v1 or --base-ref refs/heads/v1"
+    )
+    assert "--base-ref refs/heads/v1~1" in _resolve_error(repo, "v1~1")
+    assert baseref.resolve_commit(repo, "refs/heads/v1").commit == base
+    assert baseref.resolve_commit(repo, "heads/v1").commit == base
+
+
+def test_the_git_configuration_cannot_hide_an_ambiguous_name(repo: Path) -> None:
+    _git(repo, "config", "core.warnAmbiguousRefs", "false")
+    _git(repo, "tag", "main")
+    assert "`main` is ambiguous" in _resolve_error(repo, "main")
+
+
+@pytest.mark.parametrize("ref", ["upstream/main", "upstream"])
+def test_a_tag_with_the_name_of_another_remote_is_refused(repo: Path, ref: str) -> None:
+    _git(repo, "update-ref", "refs/remotes/upstream/main", "HEAD")
+    _git(repo, "symbolic-ref", "refs/remotes/upstream/HEAD", "refs/remotes/upstream/main")
+    assert baseref.resolve_commit(repo, ref).ref == ref
+    _git(repo, "tag", ref)
+    assert "is ambiguous" in _resolve_error(repo, ref)
+
+
+@pytest.mark.parametrize("form", ["{}", "v1.0-3-g{}"], ids=["short-id", "describe"])
+def test_a_tag_with_the_name_of_a_short_commit_id_is_refused(repo: Path, form: str) -> None:
+    """git takes the tag first, and it prints no warning for a short id."""
+    base = _git(repo, "rev-parse", "HEAD").strip()
+    head = _next_commit(repo)
+    name = form.format(base[:10])
+    assert baseref.resolve_commit(repo, name).commit == base
+    _git(repo, "tag", name, head)
+    assert _resolve_error(repo, name).endswith(
+        f"Use one full name: --base-ref refs/tags/{name} or --base-ref {base}"
+    )
+
+
+def test_a_tag_whose_name_is_the_short_id_of_a_file_is_not_ambiguous(repo: Path) -> None:
+    """A file is not a commit, so the name has one meaning. A name in hexadecimal is also fine."""
+    blob = _git(repo, "rev-parse", "HEAD:.evalpin/scores.json").strip()[:10]
+    head = _next_commit(repo)
+    for name in (blob, "deadbeef"):
+        _git(repo, "tag", name, head)
+        assert baseref.resolve_commit(repo, name).commit == head
+
+
+def test_a_full_commit_id_is_always_that_commit(repo: Path) -> None:
+    base = _git(repo, "rev-parse", "HEAD").strip()
+    head = _next_commit(repo)
+    _git(repo, "update-ref", f"refs/tags/{base}", head)
+    assert baseref.resolve_commit(repo, base).commit == base
+
+
+def test_a_tag_with_the_name_of_a_special_ref_is_refused(repo: Path) -> None:
+    """`git fetch origin main` and then `--base-ref FETCH_HEAD` is a usual way to get the base."""
+    base = _git(repo, "rev-parse", "HEAD").strip()
+    head = _next_commit(repo)
+    _git(repo, "fetch", "-q", ".", "refs/remotes/origin/main")
+    assert baseref.resolve_commit(repo, "FETCH_HEAD").commit == base
+    _git(repo, "update-ref", "refs/tags/FETCH_HEAD", head)
+    assert f"refs/tags/FETCH_HEAD or {base}" in _resolve_error(repo, "FETCH_HEAD")
+
+
+def test_forms_with_no_ref_name_and_the_upstream_form_resolve(repo: Path) -> None:
+    base = _git(repo, "rev-parse", "HEAD").strip()
+    _git(repo, "config", "branch.main.remote", "origin")
+    _git(repo, "config", "branch.main.merge", "refs/heads/main")
+    _git(repo, "config", "remote.origin.url", "https://example.invalid/x")
+    _git(repo, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
+    _next_commit(repo)
+    for ref in ("@{upstream}", "main@{upstream}", "HEAD~1", "@~1"):
+        assert baseref.resolve_commit(repo, ref).commit == base
+
+
+def test_same_commit_notice_text_is_exact() -> None:
+    assert baseref.same_commit_notice("origin/main") == (
+        "base ref `origin/main` is the same commit as HEAD; only uncommitted changes are compared"
+    )
+
+
+@pytest.mark.parametrize("digits", [4, 41, 63, 65])
+def test_a_tag_with_a_long_or_short_name_in_hexadecimal_resolves(repo: Path, digits: int) -> None:
+    for name in ("0" * digits, f"v1-3-g{'0' * digits}"):
+        assert f"base ref `{name}` not found" in _resolve_error(repo, name)
+        _git(repo, "tag", name)
+        assert baseref.resolve_commit(repo, name).is_head is True
+
+
+def test_is_head_tells_if_the_base_is_the_commit_of_head(repo: Path, sub_dir: Path) -> None:
+    for ref in ("HEAD", "origin/main", "main"):
+        assert baseref.resolve_commit(sub_dir, ref).is_head is True
+    _next_commit(repo)
+    assert baseref.resolve_commit(sub_dir, "origin/main").is_head is False
+    _git(repo, "checkout", "-q", "--orphan", "empty")  # HEAD has no commit
+    assert baseref.resolve_commit(sub_dir, "origin/main").is_head is False

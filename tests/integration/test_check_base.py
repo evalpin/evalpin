@@ -97,11 +97,15 @@ def write_project(
 
 
 def commit_base(repo: Path) -> None:
-    """Commit everything as the base branch, and create ``origin/main`` with no network."""
+    """Commit everything as the base branch, and create ``origin/main`` with no network.
+
+    HEAD is one empty commit after the base, as in a pull request.
+    """
     git(repo, "init", "-q")
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "base")
     git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    git(repo, "commit", "-q", "--allow-empty", "-m", "pull request")
 
 
 def check(
@@ -457,6 +461,128 @@ def test_changed_recording_name_cannot_print_a_second_line(tmp_path: Path) -> No
     )
 
 
+# --- one name, two refs: no tag and no local branch replaces the base branch ---
+
+
+def drop_project(repo: Path) -> Path:
+    """Commit a score of 0.9 as the base branch, and a score of 0.8 as HEAD. The gate fails."""
+    write_project(repo, {"qa": suite()}, correct=18)
+    commit_base(repo)
+    config = write_project(repo, {"qa": suite()}, correct=16)
+    git(repo, "commit", "-q", "-a", "-m", "drop")
+    return config
+
+
+BOTH_WAYS = pytest.mark.parametrize(
+    ("flag", "environ"),
+    [
+        pytest.param("origin/main", {}, id="flag"),
+        pytest.param(None, {"GITHUB_BASE_REF": "main"}, id="github"),
+    ],
+)
+
+
+@BOTH_WAYS
+@pytest.mark.parametrize(
+    "rival", ["refs/tags/origin/main", "refs/heads/origin/main", "refs/origin/main"]
+)
+def test_a_ref_with_the_name_of_the_base_branch_does_not_replace_it(
+    tmp_path: Path, rival: str, flag: str | None, environ: dict[str, str]
+) -> None:
+    """git takes each of these refs for the short name ``origin/main``. They are on the head."""
+    config = drop_project(tmp_path / "repo")
+    git(tmp_path / "repo", "update-ref", rival, "HEAD")
+    findings, lines = check(config, base_ref=flag, environ=environ)
+    assert exit_code(findings) == 1
+    assert "    drop 0.1000 > max_drop 0.0500 FAIL" in lines
+
+
+@BOTH_WAYS
+def test_a_head_branch_with_the_name_of_the_base_branch_does_not_replace_it(
+    tmp_path: Path, flag: str | None, environ: dict[str, str]
+) -> None:
+    config = drop_project(tmp_path / "repo")
+    git(tmp_path / "repo", "checkout", "-q", "-b", "origin/main")
+    assert exit_code(check(config, base_ref=flag, environ=environ)[0]) == 1
+
+
+@BOTH_WAYS
+@pytest.mark.parametrize(
+    "rival",
+    ["refs/tags/origin/main", "refs/heads/origin/main", "refs/tags/refs/remotes/origin/main"],
+)
+def test_no_other_ref_is_used_when_the_base_branch_is_not_in_the_clone(
+    tmp_path: Path, rival: str, flag: str | None, environ: dict[str, str]
+) -> None:
+    repo = tmp_path / "repo"
+    config = drop_project(repo)
+    git(repo, "update-ref", "-d", "refs/remotes/origin/main")
+    git(repo, "update-ref", rival, "HEAD")
+    with pytest.raises(EvalpinError) as info:
+        check(config, base_ref=flag, environ=environ)
+    assert info.value.exit_code == 2
+    assert error_lines(info.value) == [
+        "error: base ref `origin/main` not found. Use `actions/checkout` with `fetch-depth: 0`,"
+        " or run: git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main"
+    ]
+
+
+def test_an_ambiguous_base_ref_is_exit_2(tmp_path: Path) -> None:
+    config = drop_project(tmp_path / "repo")
+    git(tmp_path / "repo", "branch", "base", "refs/remotes/origin/main")
+    assert exit_code(check(config, base_ref="base")[0]) == 1
+    git(tmp_path / "repo", "tag", "base")
+    assert "--base-ref refs/heads/base" in usage_error(config, "base")
+
+
+def test_all_reads_of_the_base_use_one_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A `git fetch` can move the branch while `check` runs."""
+    repo = tmp_path / "repo"
+    write_project(repo, {"qa": suite()}, correct=18, total=20)
+    commit_base(repo)
+    config = write_project(repo, {"qa": suite()}, correct=16, total=20, prompt="Tell")
+    git(repo, "commit", "-q", "-a", "-m", "drop")
+    expected = check(config)
+    real = baseref.read_base_score_file
+
+    def read_then_move(config_dir: Path, base: baseref.BaseCommit) -> baseref.BaseScoreFile:
+        found = real(config_dir, base)
+        git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+        return found
+
+    monkeypatch.setattr(baseref, "read_base_score_file", read_then_move)
+    assert check(config) == expected
+    assert any(line.startswith("changed recordings (20): ") for line in expected[1])
+
+
+@pytest.mark.parametrize("ref", ["HEAD", "origin/main"])
+def test_a_base_that_is_head_has_a_notice(tmp_path: Path, ref: str) -> None:
+    """A run after a push to main has this state. Only an uncommitted change can fail the gate."""
+    repo = tmp_path / "repo"
+    config = write_project(repo, {"qa": suite()}, correct=18)
+    commit_base(repo)
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    notice = f"notice: base ref `{ref}` is the same commit as HEAD; only uncommitted changes are compared"
+    findings, lines = check(config, base_ref=ref)
+    assert exit_code(findings) == 0
+    assert lines[2:] == [notice, "result: exit 0 OK"]
+    findings, lines = check(write_project(repo, {"qa": suite()}, correct=16), base_ref=ref)
+    assert exit_code(findings) == 1
+    assert notice in lines
+
+
+def test_a_base_that_is_head_with_no_score_file_has_both_lines(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "README").write_text("x", encoding="utf-8")
+    commit_base(repo)
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    _, lines = check(write_project(repo, {"qa": suite()}))
+    assert [line.split(":")[0] for line in lines[-3:]] == ["notice", "warning", "result"]
+
+
 # --- exit 2: a base that cannot be read is never a pass ---
 
 
@@ -597,3 +723,19 @@ def test_command_on_a_pull_request_checkout(tmp_path: Path) -> None:
     assert (shallow.returncode, shallow.stdout) == (2, "")
     assert "base ref `origin/main` not found" in shallow.stderr
     assert "git fetch --no-tags --depth=1 origin" in shallow.stderr
+
+
+def test_command_with_a_pushed_tag_that_has_the_name_of_the_base_branch(tmp_path: Path) -> None:
+    """A clone gets all tags. A tag on the head of the pull request must not turn the gate off."""
+    origin = tmp_path / "origin"
+    write_project(origin / SUB, {"qa": suite()}, correct=18)
+    commit_base(origin)
+    git(origin, "checkout", "-q", "-b", "feature")
+    write_project(origin / SUB, {"qa": suite()}, correct=16)
+    git(origin, "commit", "-q", "-a", "-m", "change")
+    git(origin, "tag", "origin/main")
+    git(tmp_path, "clone", "-q", "--branch", "feature", origin.as_uri(), "clone")
+    git(tmp_path / "clone", "show-ref", "--verify", "refs/tags/origin/main")
+    result = evalpin_check(tmp_path / "clone", GITHUB_BASE_REF="main")
+    assert (result.returncode, result.stderr) == (1, "")
+    assert "    drop 0.1000 > max_drop 0.0500 FAIL\n" in result.stdout
