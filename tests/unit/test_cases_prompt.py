@@ -1,4 +1,4 @@
-"""Tests for the cases loader, the prompt loader, and load_project (EG-019 Part A).
+"""Tests for the cases loader, the prompt loader, and load_project (#7).
 
 Expected values come from the interface spec and from the product spec, not from the code.
 """
@@ -21,6 +21,8 @@ from evalpin.config import (
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from evalpin.config import Case
 
 LS = chr(0x2028)
 
@@ -61,6 +63,12 @@ def one_line(root: Path, text: str, *, require_expected: bool = False) -> str:
     lines = cases_lines(root, text, require_expected=require_expected)
     assert len(lines) == 1
     return lines[0]
+
+
+def load_one_case(root: Path, text: str) -> Case:
+    """Load a valid cases file with one case."""
+    (case,) = load_cases(write_bytes(root, text.encode("utf-8")), "c.jsonl", require_expected=False)
+    return case
 
 
 # --- cases: valid files ---
@@ -203,15 +211,69 @@ def test_not_an_object(tmp_path: Path, text: str) -> None:
     assert line == "error: cases/c.jsonl: line 1: a case must be a JSON object."
 
 
-def test_deeply_nested_line(tmp_path: Path) -> None:
-    # Python 3.12 and 3.13 raise RecursionError at this depth. Python 3.14 and later parse
-    # the depth and stop at the missing value. Both give one issue at line 1 (exit 2).
-    line = one_line(tmp_path, "[" * 100000 + "\n")
-    assert line in {
-        "error: cases/c.jsonl: line 1: the line is nested too deeply. Use fewer nested levels.",
-        "error: cases/c.jsonl: line 1: not valid JSON: Expecting value (column 100001)."
-        " Write one JSON object on each line.",
-    }
+TOO_DEEP = (
+    "error: cases/c.jsonl: line 1: the line is nested too deeply. Use at most 64 nested levels."
+)
+
+
+def nested_case(levels: int, opening: str, closing: str) -> str:
+    """Return a case line with ``levels`` nested levels. The case and ``vars`` are two of them."""
+    inner = opening * (levels - 2) + "1" + closing * (levels - 2)
+    return '{"id": "q-001", "vars": {"n": ' + inner + '}, "expected": "x"}\n'
+
+
+@pytest.mark.parametrize(("opening", "closing"), [("[", "]"), ('{"k":', "}")])
+def test_64_nested_levels_are_accepted(tmp_path: Path, opening: str, closing: str) -> None:
+    case = load_one_case(tmp_path, nested_case(64, opening, closing))
+    assert case.id == "q-001"
+
+
+# 500 to 3000 levels pass the parser of Python 3.12 and 3.13. A later walk of the value
+# raised RecursionError for them.
+@pytest.mark.parametrize("levels", [65, 500, 900, 3000, 100000])
+@pytest.mark.parametrize(("opening", "closing"), [("[", "]"), ('{"k":', "}")])
+def test_more_nested_levels_give_one_issue(
+    tmp_path: Path, opening: str, closing: str, levels: int
+) -> None:
+    assert one_line(tmp_path, nested_case(levels, opening, closing)) == TOO_DEEP
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["[" * 65, "[" * 100000, '{"k":' * 100000],
+    ids=["65-arrays", "100000-arrays", "100000-objects"],
+)
+def test_deep_line_with_no_end_is_too_deep(tmp_path: Path, text: str) -> None:
+    assert one_line(tmp_path, text + "\n") == TOO_DEEP
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param('"' + "[" * 200 + '"', id="brackets-in-a-string"),
+        pytest.param('"\\"' + "{" * 200 + '"', id="brackets-after-an-escaped-quote"),
+        pytest.param('"\\\\", "m": "' + "[" * 200 + '"', id="string-that-ends-with-a-backslash"),
+        pytest.param("[" + ", ".join(["[]"] * 200) + "]", id="many-brackets-side-by-side"),
+    ],
+)
+def test_brackets_that_are_not_nested_are_accepted(tmp_path: Path, value: str) -> None:
+    line = '{"id": "q-001", "vars": {"n": ' + value + '}, "expected": "x"}\n'
+    assert load_one_case(tmp_path, line).id == "q-001"
+
+
+def test_many_brackets_in_a_string_with_no_end_is_a_json_error(tmp_path: Path) -> None:
+    line = one_line(tmp_path, '{"id": "' + "[" * 200 + "\n")
+    assert line.startswith("error: cases/c.jsonl: line 1: not valid JSON: ")
+
+
+@pytest.mark.parametrize("sign", ["", "-"])
+def test_integer_over_4300_digits_is_one_issue(tmp_path: Path, sign: str) -> None:
+    number = sign + "9" * 4301
+    line = one_line(tmp_path, '{"id": "q-001", "vars": {"n": ' + number + "}}\n")
+    assert line == (
+        "error: cases/c.jsonl: line 1: the line has a number that is too large."
+        " Write a smaller number."
+    )
 
 
 def test_recursion_error_of_the_parser_is_reported(
@@ -391,7 +453,7 @@ def test_prompt_bad_role(tmp_path: Path) -> None:
 
 
 def test_prompt_content_bool_is_an_error(tmp_path: Path) -> None:
-    text = "messages:\n  - role: user\n    content: no\n"
+    text = "messages:\n  - role: user\n    content: true\n"
     assert prompt_lines(tmp_path, text) == [
         "error: prompts/p.yaml: messages[0].content: Input should be a valid string"
     ]

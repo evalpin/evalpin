@@ -7,11 +7,13 @@ checks a few rules that involve more than one field. Every problem becomes a
 
 import json
 import math
+import re
+import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
-from typing import Annotated, ClassVar, Final, Literal
+from typing import Annotated, Any, ClassVar, Final, Literal
 
 import yaml
 from pydantic import (
@@ -24,6 +26,8 @@ from pydantic import (
     ValidationError,
 )
 from pydantic_core import PydanticCustomError
+
+from evalpin.urls import base_url_problem, is_loopback_host, scheme_and_host
 
 CONFIG_VERSION: Final = 1
 PROVIDER_ID_PATTERN: Final = r"^[a-z][a-z0-9_-]{0,39}$"
@@ -196,6 +200,14 @@ class LoadedConfig:
         """Return a path from the config, relative to the config directory."""
         return self.root / relative
 
+    def inside(self, relative: str) -> bool:
+        """Return True if the real path of ``relative`` is inside the config directory."""
+        try:
+            target = (self.root / relative).resolve()
+            return target.is_relative_to(self.root.resolve())
+        except (OSError, ValueError, RuntimeError):
+            return False
+
 
 def read_text(path: Path, display: str) -> str:
     """Read a UTF-8 file (a BOM is accepted). Raise ``ConfigError`` if it cannot be read."""
@@ -215,10 +227,183 @@ def read_text(path: Path, display: str) -> str:
         raise ConfigError([ConfigIssue(display, "", message)]) from exc
 
 
-def load_yaml(text: str, display: str) -> object:
-    """Parse YAML text. Raise ``ConfigError`` for a syntax error."""
+_ESCAPES: Final = {"\n": "\\n", "\r": "\\r", "\t": "\\t", "\b": "\\b", "\f": "\\f"}
+
+
+_ESCAPED_CATEGORIES: Final = frozenset({"Cc", "Cf", "Cs", "Zl", "Zp"})
+
+
+def _one_line(text: str) -> str:
+    """Escape each control, format, surrogate, and line or paragraph separator character."""
+    out: list[str] = []
+    for ch in text:
+        code = ord(ch)
+        if ch in _ESCAPES:
+            out.append(_ESCAPES[ch])
+        elif unicodedata.category(ch) in _ESCAPED_CATEGORIES:
+            out.append(f"\\u{code:04x}")
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def _quote(text: str) -> str:
+    """Quote user text on one line: control characters become escapes."""
+    return _one_line(json.dumps(text, ensure_ascii=False))
+
+
+def _issue(file: str, path: str, problem: str) -> ConfigIssue:
+    """Build an issue whose path and problem are on one line."""
+    return ConfigIssue(file=file, path=_one_line(path), problem=_one_line(problem))
+
+
+# Strict YAML loader (#21). Parser gaps are a security risk: the config can come from a fork.
+
+_YAML = "tag:yaml.org,2002:"
+_BOOL_WORDS: Final = frozenset({"yes", "no", "on", "off", "y", "n"})
+_PLAIN_INT: Final = re.compile(r"^[-+]?(0|[1-9][0-9]*)$")
+_NUMBER_AS_TEXT: Final = re.compile(r"^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$")
+_LONE_SURROGATE: Final = re.compile("[\ud800-\udfff]")
+_OCTAL_O: Final = re.compile(r"^[-+]?0[oO][0-7_]+$")
+_INF_NAN: Final = frozenset({".inf", ".nan"})
+
+
+class _StrictError(yaml.MarkedYAMLError):
+    """A YAML rule of evalpin is broken. ``problem`` holds the text with the fix."""
+
+
+def _strict(mark: Any, problem: str) -> _StrictError:
+    return _StrictError(problem=problem, problem_mark=mark)
+
+
+def _tag_text(tag: str) -> str:
+    return "!!" + tag.removeprefix(_YAML) if tag.startswith(_YAML) else tag
+
+
+def _check_plain_scalar(node: yaml.ScalarNode) -> None:
+    """Reject a plain (unquoted) scalar that YAML 1.1 reads in a surprising way (A5 to A8)."""
+    text = node.value
+    lower = text.lower()
+    if lower in _BOOL_WORDS:
+        raise _strict(
+            node.start_mark,
+            f'the unquoted word "{text}" is not allowed (YAML 1.1 reads it as a boolean). '
+            "Write true or false, or quote the word.",
+        )
+    number = (
+        f'the number "{text}" is not allowed. '
+        "Write a plain decimal number such as 10 or 0.5, or quote the text."
+    )
+    if (node.tag == _YAML + "int" and not _PLAIN_INT.match(text)) or _OCTAL_O.match(text):
+        raise _strict(node.start_mark, number)
+    if node.tag == _YAML + "float" and ("_" in text or ":" in text):
+        raise _strict(node.start_mark, number)
+    if lower.lstrip("+-") in _INF_NAN:
+        raise _strict(node.start_mark, number)
+    if node.tag == _YAML + "str" and _NUMBER_AS_TEXT.match(text):
+        raise _strict(
+            node.start_mark,
+            f'the number "{text}" is read as text by YAML 1.1. '
+            f"Write {_decimal_form(text)}, or quote the text.",
+        )
+    if node.tag in (_YAML + "value", _YAML + "merge"):
+        raise _strict(node.start_mark, f'the unquoted "{text}" is not allowed. Quote the text.')
+    if node.tag == _YAML + "timestamp":
+        raise _strict(
+            node.start_mark,
+            f'the unquoted date "{text}" is not allowed (YAML 1.1 reads it as a date). '
+            "Quote the text.",
+        )
+
+
+def _decimal_form(text: str) -> str:
+    """Return the number of ``text`` in plain decimal form, or ``a plain decimal number``."""
     try:
-        return yaml.load(text, Loader=yaml.SafeLoader)  # SafeLoader: no Python objects
+        value = Decimal(text)
+        exponent = int(value.as_tuple().exponent)
+        if abs(exponent) > 30 or value.adjusted() > 30:
+            return "a plain decimal number"
+        return format(value, "f")
+    except (ArithmeticError, ValueError):
+        return "a plain decimal number"
+
+
+class _StrictLoader(yaml.SafeLoader):
+    """``SafeLoader`` with strict rules: no duplicate key, anchor, alias, merge key, or tag."""
+
+    def compose_node(self, parent: yaml.Node | None, index: object) -> yaml.Node | None:
+        event: Any = self.peek_event()  # type: ignore[no-untyped-call]
+        anchor = getattr(event, "anchor", None)
+        if isinstance(event, yaml.AliasEvent) or anchor is not None:
+            raise _strict(event.start_mark, _anchor_text(str(anchor)))
+        tag = getattr(event, "tag", None)
+        if tag is not None and tag != "!":
+            raise _strict(
+                event.start_mark, f'the tag "{_tag_text(tag)}" is not allowed. Remove the tag.'
+            )
+        return super().compose_node(parent, index)  # type: ignore[arg-type]
+
+    def construct_object(self, node: yaml.Node, deep: bool = False) -> object:
+        plain = isinstance(node, yaml.ScalarNode) and node.style is None
+        if plain:
+            _check_plain_scalar(node)  # type: ignore[arg-type]
+        try:
+            result: object = super().construct_object(node, deep=deep)
+        except ValueError as exc:
+            if isinstance(node, yaml.ScalarNode) and node.tag == _YAML + "int":
+                raise _strict(node.start_mark, "the number is too large.") from exc
+            raise
+        if isinstance(result, float) and not math.isfinite(result):
+            raise _strict(node.start_mark, "the number is too large.")
+        if isinstance(result, str) and _LONE_SURROGATE.search(result):
+            raise _strict(
+                node.start_mark,
+                "the text has a lone surrogate (an escape such as \\ud800). "
+                "Write valid Unicode text.",
+            )
+        return result
+
+    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[object, object]:
+        result: dict[object, object] = {}
+        for key_node, value_node in node.value:
+            if key_node.tag == _YAML + "merge":
+                raise _strict(
+                    key_node.start_mark,
+                    'the merge key "<<" is not allowed. Write the keys in full.',
+                )
+            key = self.construct_object(key_node, deep=True)
+            if not isinstance(key, str):
+                raise _strict(
+                    key_node.start_mark,
+                    f'the key "{_key_text(key_node)}" is not text. Quote the key.',
+                )
+            if key in result:
+                raise _strict(
+                    key_node.start_mark,
+                    f"duplicate key {_quote(key)}. Remove one of the two keys.",
+                )
+            result[key] = self.construct_object(value_node, deep=deep)
+        return result
+
+
+def _anchor_text(name: str) -> str:
+    return f'an anchor or alias ("&{name}", "*{name}") is not allowed. Write the value in full.'
+
+
+def _key_text(node: yaml.Node) -> str:
+    if isinstance(node, yaml.ScalarNode):
+        return str(node.value)
+    return "[...]" if isinstance(node, yaml.SequenceNode) else "{...}"
+
+
+def load_yaml(text: str, display: str) -> object:
+    """Parse YAML text with the strict rules. Raise ``ConfigError`` for a bad file."""
+    try:
+        return yaml.load(text, Loader=_StrictLoader)  # noqa: S506  # SafeLoader subclass
+    except _StrictError as exc:
+        mark = exc.problem_mark
+        where = f"line {mark.line + 1}, column {mark.column + 1}: " if mark is not None else ""
+        raise ConfigError([_issue(display, "", f"{where}{exc.problem}")]) from exc
     except yaml.YAMLError as exc:
         if isinstance(exc, yaml.MarkedYAMLError) and exc.problem_mark is not None:
             mark = exc.problem_mark
@@ -226,10 +411,14 @@ def load_yaml(text: str, display: str) -> object:
         else:
             detail = str(exc).splitlines()[0] if str(exc) else "unknown error"
         message = f"the file is not valid YAML: {detail}. Correct the YAML syntax."
-        raise ConfigError([ConfigIssue(display, "", message)]) from exc
+        raise ConfigError([_issue(display, "", message)]) from exc
     except RecursionError as exc:
         message = "the file is nested too deeply. Use fewer nested levels."
-        raise ConfigError([ConfigIssue(display, "", message)]) from exc
+        raise ConfigError([_issue(display, "", message)]) from exc
+    except (ValueError, OverflowError) as exc:
+        first = str(exc).splitlines()[0] if str(exc) else "unknown error"
+        message = f"the file is not valid YAML: {first}. Correct the YAML syntax."
+        raise ConfigError([_issue(display, "", message)]) from exc
 
 
 def format_loc(loc: tuple[int | str, ...]) -> str:
@@ -248,69 +437,207 @@ def format_loc(loc: tuple[int | str, ...]) -> str:
     return "".join(parts)
 
 
-def _quote(text: str) -> str:
-    """Quote user text on one line: control characters become escapes."""
-    return json.dumps(text, ensure_ascii=False)
+_RESERVED_NAME: Final = re.compile(r"^(con|prn|aux|nul|com[1-9]|lpt[1-9])$", re.IGNORECASE)
+_WINDOWS_DRIVE: Final = re.compile(r"^[A-Za-z]:")
+_MAX_SAFE_INT: Final = 2**53 - 1
+_PARAMS_SET_BY_EVALPIN: Final = frozenset({"model", "messages"})
+# A provider can bill the last five at another rate or as extra units. The worst-case cost of a
+# call does not cover that, so the spend cap would not hold.
+_PARAMS_NOT_SUPPORTED: Final = frozenset(
+    {
+        "stream",
+        "n",
+        "tools",
+        "tool_choice",
+        "functions",
+        "service_tier",
+        "web_search_options",
+        "prediction",
+        "audio",
+        "modalities",
+    }
+)
+_PARAMS_NUMBER: Final = frozenset({"temperature", "top_p"})
+_PARAMS_INTEGER: Final = frozenset({"max_tokens", "max_completion_tokens", "seed"})
 
 
-def _check_suites(loaded: LoadedConfig, display: str) -> list[ConfigIssue]:
-    config = loaded.config
+def _reserved_problem(name: str) -> str:
+    return f"{_quote(name)} is a reserved device name on Windows. Use another name."
+
+
+def _is_absolute(relative: str) -> bool:
+    return relative.startswith(("/", "\\")) or bool(_WINDOWS_DRIVE.match(relative))
+
+
+def _int_out_of_range(value: object) -> bool:
+    """Return True if an int of ``value`` (list or dict, any depth) is out of range."""
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, bool):
+            continue
+        if isinstance(item, int):
+            if abs(item) > _MAX_SAFE_INT:
+                return True
+        elif isinstance(item, list):
+            stack.extend(item)
+        elif isinstance(item, dict):
+            stack.extend(item.values())
+    return False
+
+
+def _param_problem(key: str, value: object) -> str | None:
+    if key in _PARAMS_SET_BY_EVALPIN:
+        return f"the key {_quote(key)} is not allowed in params. evalpin sets it."
+    if key in _PARAMS_NOT_SUPPORTED:
+        return f"the key {_quote(key)} is not allowed in params. evalpin does not support it."
+    is_bool = isinstance(value, bool)
+    if key in _PARAMS_NUMBER and (is_bool or not isinstance(value, int | float)):
+        return f"{_quote(key)} must be a number."
+    if key in _PARAMS_INTEGER and (is_bool or not isinstance(value, int)):
+        return f"{_quote(key)} must be an integer."
+    if _int_out_of_range(value):
+        return f"the integer is out of range (at most {_MAX_SAFE_INT} in absolute value)."
+    return None
+
+
+def _too_many_decimals(value: float | None) -> bool:
+    if not isinstance(value, float):
+        return False
+    exponent = Decimal(repr(value)).as_tuple().exponent
+    return isinstance(exponent, int) and exponent < -4
+
+
+@dataclass(frozen=True, slots=True)
+class _SuiteCheck:
+    issues: list[ConfigIssue]
+    files_ok: bool
+
+
+def _check_providers(config: Config, display: str) -> list[ConfigIssue]:
     issues: list[ConfigIssue] = []
-    seen_names: set[str] = set()
-    for i, suite in enumerate(config.suites):
-        if suite.name in seen_names:
-            message = f"duplicate name {_quote(suite.name)}. Use a unique name."
-            issues.append(ConfigIssue(display, f"suites[{i}].name", message))
-        seen_names.add(suite.name)
-        if suite.provider not in config.providers:
-            message = f'unknown provider {_quote(suite.provider)}. Use a key of "providers".'
-            issues.append(ConfigIssue(display, f"suites[{i}].provider", message))
-        seen_ids: set[str] = set()
-        for j, grader in enumerate(suite.graders):
-            if grader.id in seen_ids:
-                message = f"duplicate id {_quote(grader.id)}. Use a unique id."
-                issues.append(ConfigIssue(display, f"suites[{i}].graders[{j}].id", message))
-            seen_ids.add(grader.id)
-        for field, relative in (("prompt", suite.prompt), ("cases", suite.cases)):
-            target = loaded.resolve(relative)
-            try:
-                found = target.exists()
-                is_file = found and target.is_file()
-            except OSError:
-                found = is_file = False
-            if is_file:
-                continue
-            if found:
-                message = f"{_quote(relative)} is not a file. Use the path of a file."
-            else:
-                message = (
-                    f"file {_quote(relative)} does not exist. Create the file or correct the path."
-                )
-            issues.append(ConfigIssue(display, f"suites[{i}].{field}", message))
+    for pid, provider in config.providers.items():
+        if not isinstance(provider, OpenAICompatibleProviderConfig):
+            continue
+        path = f"providers.{pid}.base_url"
+        problem = base_url_problem(provider.base_url)
+        if problem is not None:
+            issues.append(_issue(display, path, problem))
+            continue
+        scheme, host = scheme_and_host(provider.base_url)
+        if scheme == "http" and not is_loopback_host(host):
+            message = (
+                f'an "http" URL sends the API key in clear text to {_quote(host)}. '
+                "Use https, or a loopback host."
+            )
+            issues.append(_issue(display, path, message))
     return issues
 
 
-def load_config(path: Path) -> LoadedConfig:
-    """Load and check a config file. Raise ``ConfigError`` with all the issues found."""
-    display = str(path)
+def _check_path(loaded: LoadedConfig, display: str, path: str, relative: str) -> ConfigIssue | None:
+    """Check a prompt or cases path of the config. Return the issue, or ``None``."""
+    if _is_absolute(relative):
+        message = (
+            f"{_quote(relative)} is an absolute path. Use a path relative to the config directory."
+        )
+        return _issue(display, path, message)
+    if "\\" in relative:
+        return _issue(
+            display, path, f"{_quote(relative)} uses a backslash. Use / as the separator."
+        )
+    if "\0" in relative:
+        message = f"{_quote(relative)} is not a valid path. Use a path inside the config directory."
+        return _issue(display, path, message)
+    if not loaded.inside(relative):
+        message = f"{_quote(relative)} leaves the config directory. Use a path inside it."
+        return _issue(display, path, message)
+    target = loaded.resolve(relative)
+    try:
+        found = target.exists()
+        is_file = found and target.is_file()
+    except OSError:
+        found = is_file = False
+    if is_file:
+        return None
+    if found:
+        message = f"{_quote(relative)} is not a file. Use the path of a file."
+    else:
+        message = f"file {_quote(relative)} does not exist. Create the file or correct the path."
+    return _issue(display, path, message)
+
+
+def _check_suite(
+    loaded: LoadedConfig, display: str, i: int, suite: SuiteConfig, seen_names: set[str]
+) -> _SuiteCheck:
+    config = loaded.config
+    issues: list[ConfigIssue] = []
+    if suite.name in seen_names:
+        message = f"duplicate name {_quote(suite.name)}. Use a unique name."
+        issues.append(_issue(display, f"suites[{i}].name", message))
+    seen_names.add(suite.name)
+    if _RESERVED_NAME.match(suite.name):
+        issues.append(_issue(display, f"suites[{i}].name", _reserved_problem(suite.name)))
+    if suite.provider not in config.providers:
+        message = f'unknown provider {_quote(suite.provider)}. Use a key of "providers".'
+        issues.append(_issue(display, f"suites[{i}].provider", message))
+    for key, value in suite.params.items():
+        problem = _param_problem(key, value)
+        if problem is not None:
+            issues.append(_issue(display, f"suites[{i}].params.{key}", problem))
+    seen_ids: set[str] = set()
+    for j, grader in enumerate(suite.graders):
+        base = f"suites[{i}].graders[{j}]"
+        if grader.id in seen_ids:
+            message = f"duplicate id {_quote(grader.id)}. Use a unique id."
+            issues.append(_issue(display, f"{base}.id", message))
+        seen_ids.add(grader.id)
+        if _RESERVED_NAME.match(grader.id):
+            issues.append(_issue(display, f"{base}.id", _reserved_problem(grader.id)))
+        if grader.gate is not None:
+            for field in ("min", "max_drop"):
+                if _too_many_decimals(getattr(grader.gate, field)):
+                    message = "use at most 4 decimal places."
+                    issues.append(_issue(display, f"{base}.gate.{field}", message))
+    files_ok = True
+    for field, relative in (("prompt", suite.prompt), ("cases", suite.cases)):
+        path_issue = _check_path(loaded, display, f"suites[{i}].{field}", relative)
+        if path_issue is not None:
+            issues.append(path_issue)
+            files_ok = False
+    return _SuiteCheck(issues, files_ok)
+
+
+def _load_checked(path: Path) -> tuple[LoadedConfig, list[ConfigIssue], list[_SuiteCheck]]:
+    """Parse the config and run every rule. YAML and schema errors raise at once."""
+    display = _one_line(str(path))
     data = load_yaml(read_text(path, display), display)
     if not isinstance(data, dict):
         message = 'the config must be a YAML mapping with the key "version".'
-        raise ConfigError([ConfigIssue(display, "", message)])
+        raise ConfigError([_issue(display, "", message)])
     version = data.get("version")
     if type(version) is int and version != CONFIG_VERSION:
         message = (
             f"unsupported config version {version}; this evalpin reads version {CONFIG_VERSION}"
         )
-        raise ConfigError([ConfigIssue(display, "version", message)])
+        raise ConfigError([_issue(display, "version", message)])
     try:
         config = Config.model_validate(data)
     except ValidationError as exc:
         raise ConfigError(
-            [ConfigIssue(display, format_loc(err["loc"]), err["msg"]) for err in exc.errors()]
+            [_issue(display, format_loc(err["loc"]), err["msg"]) for err in exc.errors()]
         ) from exc
     loaded = LoadedConfig(file=path, root=path.parent, config=config)
-    issues = _check_suites(loaded, display)
+    seen_names: set[str] = set()
+    checks = [
+        _check_suite(loaded, display, i, suite, seen_names) for i, suite in enumerate(config.suites)
+    ]
+    return loaded, _check_providers(config, display), checks
+
+
+def load_config(path: Path) -> LoadedConfig:
+    """Load and check a config file. Raise ``ConfigError`` with all the issues found."""
+    loaded, provider_issues, checks = _load_checked(path)
+    issues = provider_issues + [issue for check in checks for issue in check.issues]
     if issues:
         raise ConfigError(issues)
     return loaded
@@ -347,10 +674,7 @@ def load_prompt(path: Path, display: str) -> PromptTemplate:
         return PromptTemplate.model_validate(data)
     except ValidationError as exc:
         raise ConfigError(
-            [
-                ConfigIssue(file=display, path=format_loc(err["loc"]), problem=err["msg"])
-                for err in exc.errors()
-            ]
+            [_issue(display, format_loc(err["loc"]), err["msg"]) for err in exc.errors()]
         ) from exc
 
 
@@ -397,9 +721,38 @@ def _has_lone_surrogate(value: object) -> bool:
     return False
 
 
+MAX_CASE_DEPTH: Final = 64
+
+# A JSON string (also one with no end), or one bracket. Each character is read one time.
+_STRING_OR_BRACKET: Final = re.compile(r'"(?:[^"\\]++|\\.)*+"?|[\[\]{}]', re.DOTALL)
+
+
+def _is_too_deep(line: str) -> bool:
+    """Return True if the line has more than ``MAX_CASE_DEPTH`` nested objects and arrays.
+
+    The limit of the JSON parser differs between Python versions. This check runs before the
+    parser, so the same file gives the same result in each version.
+    """
+    if line.count("[") + line.count("{") <= MAX_CASE_DEPTH:
+        return False
+    depth = 0
+    for match in _STRING_OR_BRACKET.finditer(line):
+        token = match.group()
+        if token in ("[", "{"):
+            depth += 1
+            if depth > MAX_CASE_DEPTH:
+                return True
+        elif token in ("]", "}"):
+            depth -= 1
+    return False
+
+
 def _parse_case_line(line: str, n: int) -> tuple[Case | None, list[ConfigIssue]]:
     """Parse one non-blank line of a cases file. Return the case, or the issues of the line."""
     where = f"line {n}"
+    if _is_too_deep(line):
+        message = f"the line is nested too deeply. Use at most {MAX_CASE_DEPTH} nested levels."
+        return None, [ConfigIssue(file="", path=where, problem=message)]
     try:
         obj = json.loads(
             line,
@@ -421,6 +774,9 @@ def _parse_case_line(line: str, n: int) -> tuple[Case | None, list[ConfigIssue]]
     except RecursionError:
         message = "the line is nested too deeply. Use fewer nested levels."
         return None, [ConfigIssue(file="", path=where, problem=message)]
+    except ValueError:
+        message = "the line has a number that is too large. Write a smaller number."
+        return None, [ConfigIssue(file="", path=where, problem=message)]
     if _has_lone_surrogate(obj):
         message = (
             "the line has a lone surrogate (an escape such as \\ud800). Write valid Unicode text."
@@ -436,7 +792,7 @@ def _parse_case_line(line: str, n: int) -> tuple[Case | None, list[ConfigIssue]]
         for err in exc.errors():
             loc = format_loc(err["loc"])
             path = f"{where}: {loc}" if loc else where
-            issues.append(ConfigIssue(file="", path=path, problem=err["msg"]))
+            issues.append(_issue("", path, err["msg"]))
         return None, issues
 
 
@@ -457,6 +813,8 @@ def load_cases(path: Path, display: str, *, require_expected: bool) -> tuple[Cas
         )
         if case is None:
             continue
+        if _RESERVED_NAME.match(case.id):
+            issues.append(_issue(display, f"line {n}", _reserved_problem(case.id)))
         if case.id.lower() in seen_ids:
             message = f"duplicate id {_quote(case.id)}. Use a unique id."
             issues.append(ConfigIssue(file=display, path=f"line {n}: id", problem=message))
@@ -493,25 +851,30 @@ class Project:
 
 def load_project(path: Path) -> Project:
     """Load the config, then the prompt and the cases of each suite. Collect all issues."""
-    loaded = load_config(path)
-    issues: list[ConfigIssue] = []
+    loaded, issues, checks = _load_checked(path)
     suites: list[SuiteFiles] = []
-    for suite in loaded.config.suites:
+    for suite, check in zip(loaded.config.suites, checks, strict=True):
+        issues.extend(check.issues)
+        if not check.files_ok:
+            continue
         needs_expected = any(grader.type == "exact" for grader in suite.graders)
+        prompt_display = _one_line(suite.prompt)
         prompt: PromptTemplate | None = None
         cases: tuple[Case, ...] = ()
         try:
-            prompt = load_prompt(loaded.resolve(suite.prompt), suite.prompt)
+            prompt = load_prompt(loaded.resolve(suite.prompt), prompt_display)
         except ConfigError as exc:
             issues.extend(exc.issues)
         try:
             cases = load_cases(
-                loaded.resolve(suite.cases), suite.cases, require_expected=needs_expected
+                loaded.resolve(suite.cases),
+                _one_line(suite.cases),
+                require_expected=needs_expected,
             )
         except ConfigError as exc:
             issues.extend(exc.issues)
         if prompt is not None and cases:
-            suites.append(SuiteFiles(suite, prompt, suite.prompt, cases))
+            suites.append(SuiteFiles(suite, prompt, prompt_display, cases))
     if issues:
         raise ConfigError(issues)
     return Project(loaded=loaded, suites=tuple(suites))
