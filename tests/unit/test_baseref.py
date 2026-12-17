@@ -882,3 +882,14 @@ def test_is_head_tells_if_the_base_is_the_commit_of_head(repo: Path, sub_dir: Pa
     assert baseref.resolve_commit(sub_dir, "origin/main").is_head is False
     _git(repo, "checkout", "-q", "--orphan", "empty")  # HEAD has no commit
     assert baseref.resolve_commit(sub_dir, "origin/main").is_head is False
+
+
+def test_changed_files_gives_only_the_named_files(repo: Path, sub_dir: Path) -> None:
+    _write(repo, f"{SUB}/cases/a.jsonl", b"x\n")
+    _write(repo, f"{SUB}/cases/b.jsonl", b"x\n")
+    _write(repo, "cases/a.jsonl", b"x\n")
+    _commit_all(repo, "cases", 2)
+    base = baseref.resolve_commit(sub_dir, "origin/main")
+    assert baseref.changed_files(sub_dir, base, ["cases/a.jsonl"]) == (f"{SUB}/cases/a.jsonl",)
+    assert baseref.changed_files(sub_dir, base, ["cases/*"]) == ()
+    assert baseref.changed_files(sub_dir, base, []) == ()

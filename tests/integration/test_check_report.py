@@ -101,7 +101,8 @@ def test_report_file_and_job_summary_of_a_drop(repo: Path, tmp_path: Path) -> No
         "## evalpin check: exit 1 GATE_FAILED (1 over max_drop)\n\n"
         "| Metric | Score | Base | Delta | Gate | Result |\n|---|---|---|---|---|---|\n"
         "| `qa/exact-answer` | 0.5000 | 1.0000 | -0.5000 | min 0.5000, max_drop 0.1000 "
-        "| FAIL (over max_drop) |\n"
+        "| FAIL (over max_drop) |\n\n"
+        "### Warnings and notices\n\n- `notice: cases file changed: cases.jsonl`\n"
     )
     assert summary.read_text(encoding="utf-8") == f"before\n\n{text}"
 

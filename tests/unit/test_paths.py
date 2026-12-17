@@ -14,6 +14,7 @@ from evalpin.paths import (
     atomic_write_bytes,
     recording_path,
     recordings_root,
+    with_links,
 )
 
 
@@ -229,3 +230,34 @@ def test_atomic_write_failure_of_close_does_not_close_twice(
         atomic_write_bytes(tmp_path / "file.json", b"x")
     assert len(closed) == 1
     assert names(tmp_path) == []
+
+
+def test_with_links_gives_each_link_and_the_real_file(tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    (root / "data").mkdir(parents=True)
+    (root / "data" / "real.jsonl").touch()
+    (root / "data" / "second").symlink_to("real.jsonl")
+    (root / "first").symlink_to("data/second")
+    (root / "folder").symlink_to(root / "data")  # an absolute target
+    (tmp_path / "alias").symlink_to("root")  # a link above root does not count
+    for base in (root, tmp_path / "alias"):
+        assert with_links(base, "data/real.jsonl") == ["data/real.jsonl"]
+        assert with_links(base, "./data/../data/real.jsonl") == ["data/real.jsonl"]
+        assert with_links(base, "first") == ["first", "data/second", "data/real.jsonl"]
+        # ``..`` after a link starts at the target of the link
+        assert with_links(base, "folder/../first") == [
+            "folder",
+            "first",
+            "data/second",
+            "data/real.jsonl",
+        ]
+
+
+def test_with_links_leaves_out_a_part_outside_the_root_and_ends_in_a_loop(tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    (tmp_path / "outside").symlink_to("root/real")
+    (root / "link").symlink_to("../outside")
+    assert with_links(root, "link") == ["link", "real"]
+    (root / "loop").symlink_to("loop")
+    assert set(with_links(root, "loop")) == {"loop", "."}

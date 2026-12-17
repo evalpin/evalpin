@@ -88,6 +88,33 @@ def read_bytes_nofollow(path: Path) -> bytes:
         os.close(fd)
 
 
+# Linux follows at most 40 links in one path.
+_MAX_LINKS: Final = 40
+
+
+def with_links(root: Path, relative: str) -> list[str]:
+    """Return each symbolic link on the way to the file, then the real file. Relative to ``root``.
+
+    A change of one of them can change the content that evalpin reads at ``relative``. A part
+    outside ``root`` is left out.
+    """
+    root = root.resolve()
+    current = root
+    parts = list(reversed(Path(relative).parts))
+    found: list[Path] = []
+    while parts and len(found) <= _MAX_LINKS:
+        part = parts.pop()
+        step = current.parent if part == ".." else current / part
+        if step.is_symlink():
+            found.append(step)
+            parts.extend(reversed(step.readlink().parts))
+        else:
+            current = step
+    return [
+        path.relative_to(root).as_posix() for path in (*found, current) if path.is_relative_to(root)
+    ]
+
+
 def _write_all(fd: int, data: bytes) -> None:
     view = memoryview(data)
     while view:

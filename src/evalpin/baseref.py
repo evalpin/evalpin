@@ -307,6 +307,17 @@ def read_base_score_file(config_dir: Path, base: BaseCommit) -> BaseScoreFile:
     return BaseScoreFile(ref=base.ref, path=path, content=blob.stdout)
 
 
+def changed_files(config_dir: Path, base: BaseCommit, files: Sequence[str]) -> tuple[str, ...]:
+    """Return the files that changed between the base and the work tree, sorted.
+
+    ``files`` are relative to ``config_dir``. The result is relative to the repository top level.
+    """
+    if not files:  # git reads an empty list as "all files"
+        return ()
+    pathspecs = [f":(top,literal){base.prefix}{file}" for file in files]
+    return tuple(change.path for change in _changes(config_dir, base, pathspecs))
+
+
 def changed_recordings(
     config_dir: Path, base: BaseCommit, suites: Sequence[str] = ()
 ) -> tuple[ChangedRecording, ...]:
@@ -314,13 +325,19 @@ def changed_recordings(
 
     ``suites`` limits the list to the folders of these suites. Empty means all recordings.
     """
-    commit = base.commit
     # A pathspec is relative to the top level, so it does not depend on config_dir.
     folder = f":(top,literal){base.prefix}{_RECORDINGS_PATH}"
-    pathspecs = [f"{folder}{suite}/" for suite in suites] or [folder]
+    return _changes(config_dir, base, [f"{folder}{suite}/" for suite in suites] or [folder])
+
+
+def _changes(
+    config_dir: Path, base: BaseCommit, pathspecs: Sequence[str]
+) -> tuple[ChangedRecording, ...]:
+    """Return the changes between the base and the work tree, sorted by path."""
+    options = ["--name-status", "--no-renames", "--no-relative", "-z"]
     result = _run_git(
         config_dir,
-        ["diff", "--name-status", "--no-renames", "--no-relative", "-z", commit, "--", *pathspecs],
+        ["diff", *options, base.commit, "--", *pathspecs],
         fix="Check the git repository.",
     )
     fields = _display(result.stdout).split("\0")[:-1]

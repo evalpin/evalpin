@@ -179,24 +179,53 @@ class Base:
     scores: scorefile.ScoreFile | None = None
     changed: tuple[baseref.ChangedRecording, ...] = ()
     is_head: bool = False
+    changed_cases: tuple[str, ...] = ()
 
 
-def read_base(config_dir: Path, ref: str | None, suites: Sequence[str] = ()) -> Base:
-    """Read the base score file and the list of changed recordings from the base ref.
+def read_base(project: Project, ref: str | None, suites: Sequence[str] = ()) -> Base:
+    """Read the base score file and the lists of changed files from the base ref.
 
-    ``suites`` limits the changed recordings to these suites. Empty means all recordings.
+    ``suites`` limits the changed recordings to these suites. Empty means all recordings. The
+    changed cases files are always those of the suites in ``project``.
     Raise an ``EvalpinError`` with exit code 2 if the ref does not resolve, git fails, or the
     file cannot be read. ``scores`` is ``None`` only if the ref resolves and has no such file.
     """
     if ref is None:
         return Base(ref=None)
-    commit = baseref.resolve_commit(config_dir, ref)  # one time: all reads use this commit
-    found = baseref.read_base_score_file(config_dir, commit)
+    root = project.loaded.root
+    commit = baseref.resolve_commit(root, ref)  # one time: all reads use this commit
+    found = baseref.read_base_score_file(root, commit)
     scores = None
     if found.content is not None:
         scores = scorefile.parse_base_score_file(found.content, where=f"{found.path} on {ref}")
-    changed = baseref.changed_recordings(config_dir, commit, suites)
-    return Base(ref, found.path, scores, changed, commit.is_head)
+    changed = baseref.changed_recordings(root, commit, suites)
+    cases_files = dict.fromkeys(
+        name for files in project.suites for name in paths.with_links(root, files.suite.cases)
+    )
+    return Base(
+        ref,
+        found.path,
+        scores,
+        _used_first(project, commit.prefix, changed),
+        commit.is_head,
+        baseref.changed_files(root, commit, list(cases_files)),
+    )
+
+
+def _used_first(
+    project: Project, prefix: str, changed: Sequence[baseref.ChangedRecording]
+) -> tuple[baseref.ChangedRecording, ...]:
+    """Sort the changed recordings: first those that a case uses, and of these the old files.
+
+    The printed list is cut. So a pull request that adds many files must not hide an edited reply.
+    """
+    folder = os.fsencode(prefix).decode("utf-8", errors="replace")  # as in the changed paths
+    used = {
+        f"{folder}{paths.recording_path(Path(), files.suite.name, case.id).as_posix()}"
+        for files in project.suites
+        for case in files.cases
+    }
+    return tuple(sorted(changed, key=lambda c: (c.path not in used, c.status == "A", c.path)))
 
 
 def gate_metrics(metrics: Sequence[MetricScore], base: Base) -> tuple[GatedMetric, ...]:
@@ -307,7 +336,7 @@ def _compared_suites(
 
 
 def _path_list(names: Sequence[str]) -> str:
-    """Return the number of paths and the first ``MAX_PATHS`` paths."""
+    """Return the number of names and the first ``MAX_PATHS`` names."""
     text = ", ".join(names[:MAX_PATHS])
     more = len(names) - MAX_PATHS
     return f"({len(names)}): {text}" + (f" and {more} more" if more > 0 else "")
@@ -360,22 +389,22 @@ def orphan_lines(project: Project, *, all_suites: bool) -> list[str]:
     return [f"notice: orphan recordings {_path_list(names)}"]
 
 
-def _removed(project: Project, base: Base, *, all_suites: bool) -> list[str]:
+def _removed(project: Project, base: Base) -> list[str]:
     """Return the ids that the base score file has and the config does not have.
 
-    With ``--suite``, ``project`` has only the selected suites. So the other suites of the base
-    file are not reported.
+    With ``--suite``, the graders of the suites that are not selected are not reported.
     """
     if base.scores is None:
         return []
     graders = {
         files.suite.name: {grader.id for grader in files.suite.graders} for files in project.suites
     }
+    config_names = {suite.name for suite in project.loaded.config.suites}
     removed: list[str] = []
     for name, entry in sorted(base.scores.suites.items()):
         if name in graders:
             removed.extend(f"{name}/{g}" for g in sorted(entry.metrics) if g not in graders[name])
-        elif all_suites:
+        elif name not in config_names:
             removed.append(name)
     return removed
 
@@ -397,6 +426,53 @@ def _base_lines(base: Base, gated: Sequence[GatedMetric]) -> list[str]:
         elif skipped:
             lines.append(f"warning: {label}: {item.not_compared}{skipped}")
     return lines
+
+
+def _cases_lines(base: Base, gated: Sequence[GatedMetric]) -> list[str]:
+    """Return a line for each sign that the cases are not those of the base score.
+
+    Removed cases, easy new cases, and a changed ``expected`` value can all increase a score.
+    """
+    lines: list[str] = []
+    suites = {} if base.scores is None else base.scores.suites
+    for metric in (item.metric for item in gated):
+        suite = suites.get(metric.suite)
+        entry = None if suite is None else suite.metrics.get(metric.grader_id)
+        if entry is not None and entry.case_count != metric.case_count:
+            lines.append(
+                f"warning: {metric.suite}/{metric.grader_id}: the number of cases changed: "
+                f"base {entry.case_count}, now {metric.case_count}"
+            )
+    # One line for each file. A list with a limit can hide a file behind new files.
+    lines.extend(f"notice: cases file changed: {path}" for path in base.changed_cases)
+    return lines
+
+
+def _not_checked_lines(project: Project) -> list[str]:
+    """Return a notice with the suites that ``--suite`` leaves out."""
+    selected = {files.suite.name for files in project.suites}
+    names = [suite.name for suite in project.loaded.config.suites]
+    left_out = [name for name in names if name not in selected]
+    if not left_out:
+        return []
+    count = f"{len(selected)} of {len(names)} suites checked"
+    return [f"notice: {count}; not checked {_path_list(left_out)}"]
+
+
+def _finish_reason_lines(evaluation: Evaluation) -> list[str]:
+    """Return a notice with the replies that did not end in the normal way, for example a cut one.
+
+    ``null`` is not counted, because a provider can leave the reason out.
+    """
+    labels = [
+        item.prepared.label
+        for item in evaluation.cases
+        if isinstance(item.status, Fresh)
+        and item.status.recording.response.finish_reason not in (None, "stop")
+    ]
+    if not labels:
+        return []
+    return [f"notice: replies with a `finish_reason` that is not `stop` {_path_list(labels)}"]
 
 
 def run_check(
@@ -447,7 +523,7 @@ def _check(
         differences = scorefile.differences(
             committed, scorefile.from_metrics(evaluation.metrics), suites=compared
         )
-    base = read_base(project.loaded.root, ref, suites)
+    base = read_base(project, ref, suites)
     gated = gate_metrics(evaluation.metrics, base)
     below_min = sum(item.below_min for item in gated)
     over_max_drop = sum(item.over_max_drop for item in gated)
@@ -477,8 +553,10 @@ def _check(
     if base.changed:
         lines.append(f"changed recordings {_path_list([c.path for c in base.changed])}")
     notes = _base_lines(base, gated)
-    removed = _removed(project, base, all_suites=not suites)
-    notes.extend(f"notice: removed: {name}" for name in removed)
+    notes.extend(_cases_lines(base, gated))
+    notes.extend(f"notice: removed: {name}" for name in _removed(project, base))
+    notes.extend(_not_checked_lines(project))
+    notes.extend(_finish_reason_lines(evaluation))
     lines.extend(notes)
     result = _result_line(findings, len(stale), len(missing), below_min, over_max_drop)
     lines.append(result)
