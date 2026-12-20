@@ -9,7 +9,7 @@ from collections.abc import Collection, Iterable
 from pathlib import Path
 from typing import Final
 
-from evalpin.errors import ConfigError, ConfigIssue
+from evalpin.errors import ConfigError, ConfigIssue, UsageError
 
 DATA_DIR: Final = ".evalpin"
 RECORDINGS_DIR: Final = "recordings"
@@ -219,23 +219,34 @@ def link_in_checkout(folder: Path) -> Path | None:
 
     A pull request can add such a link, so that the folder is outside the checkout. A link
     before the checkout belongs to the user. Also a path that leaves the checkout with ``..``
-    can have links until it enters a checkout again.
+    can have links until it enters a checkout again. A loop of links can do this with no end,
+    so there is a limit.
     """
+    path = folder.absolute()
     try:
-        entered = _enter_pull_request(folder.absolute(), ())
-        if entered is None:
-            return None
-        checkout, parts = entered
-        current = checkout
-        for index, part in enumerate(parts):
-            current = current.parent if part == ".." else current / part
-            if not current.is_relative_to(checkout):
-                return link_in_checkout(current.joinpath(*parts[index + 1 :]))
-            if current.is_symlink():
-                return current
+        for _ in range(_MAX_LINKS + 1):
+            entered = _enter_pull_request(path, ())
+            if entered is None:
+                return None
+            checkout, parts = entered
+            current = checkout
+            for index, part in enumerate(parts):
+                current = current.parent if part == ".." else current / part
+                if not current.is_relative_to(checkout):
+                    path = current.joinpath(*parts[index + 1 :])
+                    break
+                if current.is_symlink():
+                    return current
+            else:
+                return None
     except OSError:  # the read of the config gives the error
         return None
-    return None
+    raise UsageError(
+        f"cannot follow the path {folder}",
+        why=f"It leaves a git checkout more than {_MAX_LINKS} times, for example because of a "
+        "loop of symbolic links",
+        fix="Use a path with no link.",
+    )
 
 
 def _open_part(folder_fd: int, name: str, flags: int, shown: Path) -> int:

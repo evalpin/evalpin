@@ -132,6 +132,9 @@ evalpin does not delete these files. Delete them yourself, for example with `git
 - A pull request can add a symbolic link. So the folders in the path of `--config` must not be links after the
   path enters a git checkout. If one is, `record` makes no call and writes nothing (exit 2). A link before
   the checkout is permitted.
+- This rule and the rule for the [report](#report) do not protect you if you go with `cd` into a folder that a
+  pull request replaced by a link. evalpin then works in the target of the link, so look at the links of a pull
+  request first.
 - The two caps are in [Live](#live). A run that reaches a cap stops with exit 4. Run `record` again to
   continue.
 - The output has a line for each call, then the number of calls, the cost, and the tokens, and then each

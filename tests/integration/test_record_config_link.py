@@ -136,6 +136,31 @@ def test_links_of_the_user_outside_the_checkout_work(repo: Path, tmp_path: Path)
     assert recorded(tmp_path / "other/evals")
 
 
+def test_a_loop_of_links_through_the_checkout_is_exit_2(repo: Path, tmp_path: Path) -> None:
+    """The link goes into the checkout, out of it, and to itself."""
+    (tmp_path / "loop").symlink_to("repo/../loop")
+    for cwd, folder in ((tmp_path, "loop"), (repo, "../loop"), (repo, str(tmp_path / "loop"))):
+        result = evalpin(cwd, "record", "--config", f"{folder}/{CONFIG_FILE}")
+        assert (result.returncode, result.stdout) == (2, "")
+        assert result.stderr == (
+            f"error: cannot follow the path {folder}. It leaves a git checkout more than 40 times, "
+            "for example because of a loop of symbolic links. Use a path with no link.\n"
+        )
+
+
+def test_a_path_that_leaves_the_checkout_many_times(repo: Path, tmp_path: Path) -> None:
+    """A path with no loop works. At the limit, ``record`` stops and does not skip the check."""
+    config = "../repo/" * 40 + f"evals/{CONFIG_FILE}"
+    result = evalpin(repo, "record", "--config", config)
+    assert (result.returncode, result.stderr) == (0, "")
+    assert evalpin(repo, "record", "--config", f"../repo/{config}").returncode == 2
+    replace_by_link(repo / "evals", "../other/evals")
+    for count in (40, 41, 200):
+        config = "../repo/" * count + f"evals/{CONFIG_FILE}"
+        assert evalpin(repo, "record", "--config", config).returncode == 2
+    assert not recorded(tmp_path / "other/evals")
+
+
 def test_check_and_a_config_file_that_is_a_link_do_not_change(repo: Path, tmp_path: Path) -> None:
     """``check`` writes nothing there. A link of the file does not move the folder of the config."""
     (repo / "evals" / CONFIG_FILE).rename(repo / "shared.yaml")

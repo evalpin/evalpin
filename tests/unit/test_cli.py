@@ -506,6 +506,16 @@ def test_stdout_write_failure_other_than_epipe_exits_2(
     replacement.close()
 
 
+def test_safe_text_redacts_before_it_escapes_a_command() -> None:
+    """Else the escaped key is different from the registered key, and the output shows it."""
+    key = "made-up::value::of-this-test"
+    errors.register_secret(key)
+    try:
+        assert cli._safe_text(f"a {key} ##[group]b") == "a *** ##\\[group]b"
+    finally:
+        errors.clear_secrets()
+
+
 def test_os_error_that_is_not_from_stdout_stays_a_bug(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
