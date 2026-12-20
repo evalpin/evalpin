@@ -79,11 +79,20 @@ def _write_stdout(text: str) -> None:
         _console(stderr=False).print(_safe_text(text))
     except BrokenPipeError:
         _redirect_stdout_to_devnull()
-    except OSError:
-        # A full disk is a real failure (exit 70). Point stdout at the null device first, so
+    except OSError as exc:
+        # A full disk is a real failure (exit 2). Point stdout at the null device first, so
         # the flush of the interpreter at exit cannot fail again and change the code to 120.
         _redirect_stdout_to_devnull()
-        raise
+        raise _stdout_error(exc) from None
+
+
+def _stdout_error(exc: OSError) -> errors.UsageError:
+    """Return the error of a stdout that takes no text, such as a full disk. It is not a bug."""
+    return errors.UsageError(
+        "cannot write to the standard output",
+        why=exc.strerror or type(exc).__name__,
+        fix="Make free space, or send the output to a different place.",
+    )
 
 
 def _write_stderr(text: str) -> None:
@@ -227,7 +236,7 @@ class _SafeStream:
     section 9.2). The stream keeps an incomplete line until the line or a flush ends it, so a
     secret that arrives in two writes is still found.
 
-    ``error`` is the last EPIPE of the stream. Typer turns an EPIPE on any stream into
+    ``error`` is the last write error of the stream. Typer turns an EPIPE on any stream into
     SystemExit(1). Main compares the error that typer converted with the one that stdout kept.
     The same error means that stdout broke (exit code unchanged). Another error means that
     another stream broke (a bug: exit 70). A flag "stdout broke" is not enough: it stays set,
@@ -292,8 +301,7 @@ class _SafeStream:
             raise
 
     def _keep(self, exc: OSError) -> None:
-        if _is_broken_pipe(exc):
-            self.error = exc
+        self.error = exc
 
 
 def _safe_stream(stream: TextIO | None) -> _SafeStream | None:
@@ -402,12 +410,15 @@ def _dispatch(args: list[str], run: _Run, stdout: _SafeStream | None) -> int:
         # out, so an EPIPE here is typer help output or another stream. Only the error that
         # stdout raised keeps the exit code (03 section 8.3); another stream is a bug.
         cause = exc.__context__
-        if cause is not None and stdout is not None and cause is stdout.error:
+        if _is_broken_pipe(cause) and stdout is not None and cause is stdout.error:
             return int(errors.ExitCode.OK)
         # Any other exit comes from a library: treat it as an unexpected error. Name the
         # real cause when it is an OS error (for example a broken pipe to a child process).
         return _report_internal(cause if isinstance(cause, OSError) else exc)
     except Exception as exc:  # every unexpected error ends here (03 section 8.5)
+        if isinstance(exc, OSError) and stdout is not None and exc is stdout.error:
+            _redirect_stdout_to_devnull()  # typer wrote the help to a full disk
+            return _report(_stdout_error(exc))
         return _report_internal(exc)
     else:
         code = result if isinstance(result, int) else int(errors.ExitCode.OK)

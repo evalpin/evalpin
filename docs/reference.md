@@ -711,6 +711,7 @@ Causes of exit 2:
 - `check` cannot write the file of `--report-md`, or its path has a [symbolic link](#report).
 - A live run does not have all [necessary items](#live).
 - A request or a reply contains the API key.
+- `check` or `record` cannot write to the standard output, for example because the disk is full.
 - `record` cannot write a file, or a folder in the path of `--config` is a [symbolic link](#evalpin-record).
 
 After exit 4, exit 5, or Ctrl-C, the complete recordings stay, and the score file does not change. Run

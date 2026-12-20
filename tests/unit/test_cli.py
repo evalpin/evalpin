@@ -486,15 +486,17 @@ class _FullStdout(io.TextIOBase):
             raise OSError(errno.ENOSPC, "No space left on device")
 
 
-def test_stdout_write_failure_other_than_epipe_exits_70(
+def test_stdout_write_failure_other_than_epipe_exits_2(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     full = _FullStdout()
     monkeypatch.setattr(sys, "stdout", full)
-    assert cli.main(["--version"]) == 70
+    assert cli.main(["--version"]) == 2
     captured = capsys.readouterr()
-    assert captured.err.startswith("internal error: OSError: [Errno 28] No space left on device.")
-    assert captured.err.count("\n") == 1
+    assert captured.err == (
+        "error: cannot write to the standard output. No space left on device. "
+        "Make free space, or send the output to a different place.\n"
+    )
     # stdout now points at the null device, so the flush at exit cannot fail
     replacement = sys.stdout
     assert replacement is not full
@@ -502,6 +504,17 @@ def test_stdout_write_failure_other_than_epipe_exits_70(
     replacement.write("later writes go to the null device\n")
     replacement.flush()
     replacement.close()
+
+
+def test_os_error_that_is_not_from_stdout_stays_a_bug(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def broken(**_kwargs: object) -> None:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr("evalpin.run_check.run_check", broken)
+    assert cli.main(["check"]) == 70
+    assert capsys.readouterr().err.startswith("internal error: OSError: [Errno 28] No space left")
 
 
 def test_all_command_output_goes_through_write_stdout() -> None:

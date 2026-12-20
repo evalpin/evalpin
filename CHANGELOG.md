@@ -18,6 +18,8 @@ There is no release yet. The current `key_version` is 1.
   `--config` by a symbolic link (exit 2).
 - A `timeout_s` of more than 2147483 seconds is a config error (exit 2). Before, `record` stopped with
   exit 70.
+- If the output goes to a full disk, the exit code is 2 and the message names the cause. Before, it was
+  exit 70, and the message said that evalpin has a bug.
 
 ### Added
 
