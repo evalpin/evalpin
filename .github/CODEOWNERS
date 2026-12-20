@@ -1,0 +1,17 @@
+# The last pattern that matches a file wins. evalpin has one maintainer, so GitHub does not
+# require a review from a code owner. This file shows which files are sensitive.
+
+# Default owner for each file
+*                                @AbhiramVSA
+
+# Recordings and score files have no signature. Read each change.
+/examples/**/.evalpin/           @AbhiramVSA
+/examples/**/evalpin.yaml        @AbhiramVSA
+
+# Supply chain, release, and the code that the required checks run
+/.github/                        @AbhiramVSA
+/scripts/                        @AbhiramVSA
+/pyproject.toml                  @AbhiramVSA
+/uv.lock                         @AbhiramVSA
+/SECURITY.md                     @AbhiramVSA
+/LICENSE                         @AbhiramVSA
