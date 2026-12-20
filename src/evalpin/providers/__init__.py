@@ -1,6 +1,6 @@
 """Provider protocol and provider errors.
 
-Only ``run_record.py`` imports this package, inside a function body (03 section 5.4).
+Only ``run_record.py`` imports this package, inside a function body.
 """
 
 from collections.abc import Mapping
@@ -49,7 +49,7 @@ class FatalProviderError(ProviderError):
     """An error where a new attempt cannot succeed."""
 
 
-class RateLimited(RetryableProviderError):  # noqa: N818  (03 section 5.3 fixes the name)
+class RateLimited(RetryableProviderError):  # noqa: N818  (the name is part of the design)
     """The provider answered HTTP 429. ``retry_after_s`` holds the Retry-After header, if any."""
 
     def __init__(
@@ -67,11 +67,11 @@ class ServerError(RetryableProviderError):
     """The provider answered HTTP 500, 502, 503, 504, or another 5xx code except 501."""
 
 
-class RequestTimeout(RetryableProviderError):  # noqa: N818  (03 section 5.3 fixes the name)
+class RequestTimeout(RetryableProviderError):  # noqa: N818  (the name is part of the design)
     """The attempt took longer than its timeout, or the provider answered HTTP 408."""
 
 
-class ConnectionFailed(RetryableProviderError):  # noqa: N818  (03 section 5.3 fixes the name)
+class ConnectionFailed(RetryableProviderError):  # noqa: N818  (the name is part of the design)
     """The connection failed: DNS, connect, or reset."""
 
 
@@ -79,15 +79,15 @@ class AuthError(FatalProviderError):
     """The provider answered HTTP 401 or 403."""
 
 
-class BadRequest(FatalProviderError):  # noqa: N818  (03 section 5.3 fixes the name)
+class BadRequest(FatalProviderError):  # noqa: N818  (the name is part of the design)
     """The provider answered HTTP 400, 404, 422, or another 4xx code."""
 
 
-class UnexpectedRedirect(FatalProviderError):  # noqa: N818  (03 section 5.3 fixes the name)
+class UnexpectedRedirect(FatalProviderError):  # noqa: N818  (the name is part of the design)
     """The provider answered HTTP 3xx. The client does not follow redirects."""
 
 
-class MalformedResponse(FatalProviderError):  # noqa: N818  (03 section 5.3 fixes the name)
+class MalformedResponse(FatalProviderError):  # noqa: N818  (the name is part of the design)
     """The provider answered HTTP 200 with a body that evalpin cannot read.
 
     ``usage`` holds the token counts if the body has them. The ledger then adds their cost.
@@ -120,7 +120,7 @@ def build_provider(
             rules=[(rule.match, rule.reply) for rule in config.rules],
             default_reply=config.default_reply,
         )
-    # Import here: only this provider needs httpx (03 section 5.4).
+    # Import here: only this provider needs httpx.
     from evalpin.providers.openai_compat import OpenAICompatibleProvider
 
     key = environ.get(config.api_key_env)

@@ -1,5 +1,5 @@
 {
-  "evalpin_version": "0.0.0",
+  "evalpin_version": "0.1.0",
   "format_version": 1,
   "suites": {
     "qa": {

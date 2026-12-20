@@ -8,7 +8,11 @@ A change of `key_version` makes every recording stale. Such a change is always l
 
 ## [Unreleased]
 
-There is no release yet. The current `key_version` is 1.
+## [0.1.0]
+
+The first release. The `key_version` is 1. The
+[limits](https://github.com/evalpin/evalpin/blob/main/README.md#limits) are in the README. `record` was
+not tested with a real provider yet ([#106](https://github.com/evalpin/evalpin/issues/106)).
 
 ### Added
 

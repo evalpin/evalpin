@@ -238,7 +238,7 @@ def test_attributes_are_kept() -> None:
 
 
 def test_render_config_issue_example() -> None:
-    # 03 section 8.4, first example. The problem text holds the fix (D-CTO-04).
+    # 03 section 8.4, first example. The problem text holds the fix.
     exc = ConfigError(
         [
             ConfigIssue(

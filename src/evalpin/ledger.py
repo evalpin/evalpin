@@ -1,4 +1,4 @@
-"""Worst-case estimator, call counter, and spend ledger for a live run (02 section 11.1).
+"""Worst-case estimator, call counter, and spend ledger for a live run.
 
 All money arithmetic uses ``Decimal``. Never use ``float`` here. The ledger raises
 no ``BudgetExceeded`` and knows no provider error class: the caller does both.

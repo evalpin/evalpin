@@ -3,7 +3,7 @@
 The function that makes JSON text is also here: the request key and the request body both use it.
 
 This module imports nothing from evalpin. So every module can use these types
-with no import of ``evalpin.providers`` (03 sections 5.1 and 5.4).
+with no import of ``evalpin.providers``.
 """
 
 import json
