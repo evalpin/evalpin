@@ -1,5 +1,5 @@
 [build-system]
-# The build backend is not in uv.lock, so pin it exactly (EG-007).
+# The build backend is not in uv.lock, so pin it exactly.
 requires = ["hatchling==1.33.0"]
 build-backend = "hatchling.build"
 
@@ -14,7 +14,7 @@ license-files = ["LICENSE", "NOTICE"]
 authors = [{ name = "The evalpin Authors" }]
 keywords = ["llm", "evals", "ci", "pull-request", "testing"]
 classifiers = [
-  "Development Status :: 2 - Pre-Alpha",
+  "Development Status :: 3 - Alpha",
   "Environment :: Console",
   "Intended Audience :: Developers",
   "Operating System :: POSIX :: Linux",
@@ -57,7 +57,7 @@ dev = [
   "types-pyyaml>=6.0.12.20261215",
   "zizmor>=1.33.1",
 ]
-# Tools that read the release files in release.yml (05 section 7.6). They run only after
+# Tools that read the release files in release.yml. They run only after
 # dist/ is uploaded, and they come from uv.lock with hashes: uv run --locked --only-group release.
 release = [
   "twine>=7.0.0",
@@ -69,7 +69,7 @@ include = ["src/evalpin", "tests", "LICENSE", "NOTICE", "README.md", "pyproject.
 [tool.hatch.build.targets.wheel]
 packages = ["src/evalpin"]
 
-# ---------------------------------------------------------------- ruff (04 section 19.1)
+# ---------------------------------------------------------------- ruff
 [tool.ruff]
 target-version = "py312"
 line-length = 100
@@ -85,20 +85,20 @@ ignore = [
   "TRY003", # long messages in exceptions are fine
 ]
 
-# 03 section 5.4, layer 2: network and process modules are banned in the package.
+# Network and process modules are banned in the package, because check must not use the network.
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
-"httpx".msg = "Only src/evalpin/providers/openai_compat.py may make HTTP calls (03 section 5.4)."
-"socket".msg = "No network access in the package (03 section 5.4)."
-"ssl".msg = "No network access in the package (03 section 5.4)."
-"urllib.request".msg = "No network access in the package (03 section 5.4)."
-"http.client".msg = "No network access in the package (03 section 5.4)."
-"requests".msg = "No network access in the package (03 section 5.4)."
-"subprocess".msg = "Only src/evalpin/baseref.py may run git (03 section 5.4)."
+"httpx".msg = "Only src/evalpin/providers/openai_compat.py may make HTTP calls."
+"socket".msg = "No network access in the package."
+"ssl".msg = "No network access in the package."
+"urllib.request".msg = "No network access in the package."
+"http.client".msg = "No network access in the package."
+"requests".msg = "No network access in the package."
+"subprocess".msg = "Only src/evalpin/baseref.py may run git."
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = [
   "S101",   # pytest uses assert
-  "TID251", # not covered by 03 section 5.4: tests need socket (socket-block fixture) and subprocess (end-to-end runs)
+  "TID251", # the ban is for the package: tests need socket (socket-block fixture) and subprocess (end-to-end runs)
 ]
 "src/evalpin/providers/openai_compat.py" = [
   "TID251", # the one place that may import httpx
@@ -107,7 +107,7 @@ ignore = [
   "TID251", # the one place that may run git through subprocess
 ]
 
-# ---------------------------------------------------------------- mypy (04 section 19.2)
+# ---------------------------------------------------------------- mypy
 [tool.mypy]
 python_version = "3.12"
 strict = true
@@ -124,7 +124,7 @@ addopts = ["-ra", "--strict-markers", "--strict-config", "--import-mode=importli
 xfail_strict = true
 filterwarnings = ["error"]
 
-# ---------------------------------------------------------------- coverage (04 section 23)
+# ---------------------------------------------------------------- coverage
 [tool.coverage.run]
 branch = true
 source = ["evalpin"]
