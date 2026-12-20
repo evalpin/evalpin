@@ -4,6 +4,7 @@ Thank you for your help. This page tells you how to report a bug, how to run the
 request needs.
 
 - [Questions, bugs, and ideas](#questions-bugs-and-ideas)
+- [Your first contribution](#your-first-contribution)
 - [Set up](#set-up)
 - [Run the checks](#run-the-checks)
 - [Sign off each commit](#sign-off-each-commit)
@@ -33,6 +34,32 @@ Search the [open issues](https://github.com/evalpin/evalpin/issues) first. Then 
 
 CAUTION: An issue is public. Recordings and reports contain prompts and model replies. Remove private data
 and API keys before you send them.
+
+## Your first contribution
+
+The label
+[good first issue](https://github.com/evalpin/evalpin/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)
+marks small tasks for a new contributor. Each one names the files to change and tells you how to check the
+result. You do not need an API key. The list can be empty.
+
+1. Write a comment on the issue to say that you want to do it. Then two people do not do the same work. You
+   can also ask your questions there.
+2. Do the steps in [Set up](#set-up). Then make a fork and a branch, as in
+   [Open a pull request](#open-a-pull-request).
+3. For a change of the code, write the test first and see it fail. You can run one test file:
+
+   ```bash
+   uv run pytest tests/unit/test_config.py
+   ```
+
+4. Make the change. Then [run the checks](#run-the-checks).
+5. Commit with `git commit -s`. If you forgot `-s` in your last commit, this command adds the line:
+
+   ```bash
+   git commit --amend --signoff --no-edit
+   ```
+
+6. Open the pull request. Write `Closes #123` with the number of the issue in its text.
 
 ## Set up
 
@@ -150,6 +177,7 @@ evalpin has one maintainer. The target for the first reply is 7 days. This is a 
 maintainer can refuse a pull request, also if all checks are green.
 
 CI runs the code of your pull request. So the maintainer reads changes in `.github/`, `scripts/`, and `src/`
-very carefully. A green check is not sufficient for them.
+very carefully. A green check is not sufficient for them. The checks start after the maintainer approves the
+run.
 
 The maintainer merges with a squash: your pull request becomes one commit on `main`.
