@@ -138,6 +138,21 @@ class _RawReply:
     retry_after: str | None
 
 
+def _certificate_problem(exc: BaseException) -> str:
+    """Return the cause if the TLS certificate of the host is not valid, or an empty string.
+
+    Only ``ssl.SSLCertVerificationError`` has a ``verify_message``. It is a fixed text of OpenSSL
+    that can hold the name of the host, and no other data.
+    """
+    cause: BaseException | None = exc
+    while cause is not None:
+        reason = getattr(cause, "verify_message", None)
+        if isinstance(reason, str):
+            return f": the TLS certificate is not valid: {reason}"
+        cause = cause.__cause__ or cause.__context__
+    return ""
+
+
 def _holds_base64_of(key: str, text: str) -> bool:
     """Return True if the text holds a piece of the key in base64, at any position of the key.
 
@@ -257,8 +272,10 @@ class OpenAICompatibleProvider:
             raise self._timeout(timeout_s) from None
         except httpx.DecodingError:
             raise MalformedResponse(f"response could not be decoded from {self._host}") from None
-        except httpx.RequestError:
-            raise ConnectionFailed(f"connection failed to {self._host}") from None
+        except httpx.RequestError as exc:
+            raise ConnectionFailed(
+                f"connection failed to {self._host}{_certificate_problem(exc)}"
+            ) from None
 
     def _exchange_in_time(self, content: bytes, timeout_s: float) -> _RawReply:
         """Run the exchange in a thread and wait at most ``timeout_s`` for all its phases.

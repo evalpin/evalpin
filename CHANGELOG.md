@@ -20,6 +20,7 @@ There is no release yet. The current `key_version` is 1.
   exit 70.
 - If the output goes to a full disk, the exit code is 2 and the message names the cause. Before, it was
   exit 70, and the message said that evalpin has a bug.
+- If the TLS certificate of a provider is not valid, the message of `record` says it and gives the reason.
 
 ### Added
 
