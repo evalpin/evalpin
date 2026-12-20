@@ -51,7 +51,7 @@ safe by default.
 | Signatures | cosign | A second tool for the same result. |
 | | A reusable workflow for SLSA Build Level 3 | More parts. The PyPI action cannot run in a reusable workflow [11]. |
 | Order | The GitHub release before PyPI | If PyPI fails, there is an immutable release with no package. |
-| Dependencies | The `dependency-review` action | The dependency graph of GitHub does not list `uv.lock` [15]. |
+| Dependencies | The `dependency-review` action | The docs of GitHub do not list uv as supported [15]. Our pip-audit check takes the versions directly from `uv.lock`. |
 
 ## Consequences
 
