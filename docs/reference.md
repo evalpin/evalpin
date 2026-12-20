@@ -339,7 +339,7 @@ These limits apply to `record` only.
 |-----|----------|------|
 | `max_cost_usd` | No | The spend cap of one run in USD. More than 0. `--max-cost` replaces it. |
 | `max_calls` | No | The call cap of one run. 1 or more. Default: 1000. `--max-calls` replaces it. |
-| `timeout_s` | No | The maximum time of one call in seconds. More than 0. Default: 60. |
+| `timeout_s` | No | The maximum time of one call in seconds. More than 0, and not more than 2147483 (24 days). Default: 60. |
 
 A run that calls an `openai-compatible` provider needs all these items. If one is missing, `record`
 makes no call (exit 2).

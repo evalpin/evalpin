@@ -16,6 +16,8 @@ There is no release yet. The current `key_version` is 1.
   file of a pull request. evalpin prints a backslash in such a text.
 - `record` does not write into a different project if a pull request replaces a folder in the path of
   `--config` by a symbolic link (exit 2).
+- A `timeout_s` of more than 2147483 seconds is a config error (exit 2). Before, `record` stopped with
+  exit 70.
 
 ### Added
 

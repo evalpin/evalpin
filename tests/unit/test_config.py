@@ -874,6 +874,23 @@ def test_timeout_that_is_not_positive_and_finite(tmp_path: Path, value: str) -> 
     assert issue.path == "live.timeout_s"
 
 
+@pytest.mark.parametrize("value", ["2147484", "2147483.5", "1.0e+10", "1.0e+300"])
+def test_timeout_that_is_too_large(tmp_path: Path, value: str) -> None:
+    """The system cannot wait longer. Before, ``record`` stopped with exit 70."""
+    text = mutated("providers:\n", f"live:\n  timeout_s: {value}\nproviders:\n")
+    issue = single_issue(load_error(write_project(tmp_path, text)))
+    assert issue.path == "live.timeout_s"
+    assert issue.problem == "Input should be less than or equal to 2147483"
+
+
+def test_largest_timeout_is_valid(tmp_path: Path) -> None:
+    text = mutated("providers:\n", "live:\n  timeout_s: 2147483\nproviders:\n")
+    timeout = load_config(write_project(tmp_path, text)).config.live.timeout_s
+    assert timeout == 2147483
+    with socket.socket() as unconnected:  # the system accepts it
+        unconnected.settimeout(timeout)
+
+
 def test_small_timeout_is_valid(tmp_path: Path) -> None:
     text = mutated("providers:\n", "live:\n  timeout_s: 0.5\nproviders:\n")
     assert load_config(write_project(tmp_path, text)).config.live.timeout_s == 0.5
