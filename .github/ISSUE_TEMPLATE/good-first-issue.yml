@@ -1,0 +1,50 @@
+name: Good first issue (for the maintainer)
+description: A small task for a new contributor. To report a bug or an idea, use a blank issue.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The maintainer uses this form to describe a small task for a new contributor.
+
+        To report a bug or an idea, use a blank issue. [CONTRIBUTING.md](https://github.com/evalpin/evalpin/blob/main/CONTRIBUTING.md#questions-bugs-and-ideas) tells you what to write.
+
+        A task is correct for this form if all these statements are true:
+
+        - It changes no request key, file format, or exit code.
+        - It needs no API key and no paid service.
+        - A test or a command shows that it is complete.
+
+        The form adds no label. The maintainer adds `good first issue` after a check of the text.
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: What is the problem, and who has it? Show the output of today if there is one.
+    validations:
+      required: true
+  - type: textarea
+    id: change
+    attributes:
+      label: What to change
+      description: Name each file and each test file. Give one hint, for example a similar function.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: A reviewer must be able to check each line with a command.
+      value: |
+        - [ ] A test fails without the change and passes with it.
+        - [ ] The docs agree with the change.
+        - [ ] All commands in [Run the checks](https://github.com/evalpin/evalpin/blob/main/CONTRIBUTING.md#run-the-checks) pass.
+        - [ ] Each commit has a `Signed-off-by` line (`git commit -s`).
+    validations:
+      required: true
+  - type: textarea
+    id: out-of-scope
+    attributes:
+      label: Out of scope
+      description: What must the contributor not change?
+    validations:
+      required: true
