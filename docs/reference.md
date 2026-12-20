@@ -67,6 +67,10 @@ missing, and changed recordings, and the notices and warnings.
 
 - `--report-md` writes it to a file and replaces an existing file. If `check` cannot write the file, it
   exits with 2. It prints the result first.
+- A pull request can add a symbolic link, so `check` does not write a report through one. A relative
+  path must have no link. An absolute path must have no link after it enters a git checkout, the config
+  directory, or the current folder. In a copy with no `.git`, only the config directory and the current
+  folder are protected. A link in the path of `--report-md` is exit 2.
 - If the environment variable `GITHUB_STEP_SUMMARY` is set, `check` also appends the report to that file.
   GitHub Actions sets the variable. If `check` cannot write this file, it prints a warning.
 - If the two files are the same, `check` appends the report one time.
@@ -137,7 +141,8 @@ evalpin does not delete these files. Delete them yourself, for example with `git
 | `.evalpin/scores.json` | The scores of all suites | `evalpin record` |
 
 Commit all these files. The config directory is the directory of `evalpin.yaml`. The folder
-`.evalpin/` is always in the config directory.
+`.evalpin/` is always in the config directory. Use one folder for each config, because two configs in one
+folder replace the recordings and the scores of each other.
 
 Rules for all files:
 
@@ -347,6 +352,9 @@ The worst-case cost of a call is the sum of two products:
 Before the first call, `record` adds the worst-case costs of all calls. If the sum is above the cap,
 it makes no call (exit 4). Before each call, it adds the worst case of that call to the cost until
 then. If the result is above the cap, it stops (exit 4).
+
+The spend cap needs a provider that obeys the output limit. If a provider ignores `max_tokens`, one
+call can cost more than the cap.
 
 ### Suites
 
@@ -693,12 +701,17 @@ Causes of exit 2:
   fails.
 - The score file of the project or of the base branch is not valid, or has another `format_version`.
 - A path under `.evalpin/` is a symbolic link.
+- `check` cannot write the file of `--report-md`, or its path has a [symbolic link](#report).
 - A live run does not have all [necessary items](#live).
 - A request or a reply contains the API key.
 - `record` cannot write a file.
 
 After exit 4, exit 5, or Ctrl-C, the complete recordings stay, and the score file does not change. Run
 `evalpin record` again to continue. It makes calls only for the other cases.
+
+The provider can give no reply text for a case at each run, for example because of a refusal. Then `record`
+stops at this case each time (exit 5), and the provider can bill each call. Move the case to the end of the
+cases file, or remove it.
 
 ## Request key
 

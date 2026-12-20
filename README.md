@@ -251,6 +251,8 @@ new recordings.
 - Recordings have no signature. If a pull request changes the text of a recorded reply, `check`
   finds that only when the scores no longer match the score file. Read each change in `.evalpin/`
   before you merge.
+- The spend cap needs a provider that obeys the output limit, such as `max_tokens`. If a provider
+  ignores it, one call can cost more than the cap.
 - Recordings hold your prompts and the model replies as plain text. Do not record private data.
 - A small number of cases gives a coarse score. With 4 cases, one wrong reply changes the score by
   0.25.

@@ -1,0 +1,553 @@
+"""``check`` never writes a report through a symbolic link that a pull request can add."""
+
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+import sys
+import threading
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import pytest
+
+from evalpin import report
+from evalpin.errors import UsageError
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+CONFIG = """\
+version: 1
+providers:
+  demo: {type: fake, default_reply: ok}
+suites:
+  - name: qa
+    provider: demo
+    model: fake-1
+    prompt: prompt.yaml
+    cases: cases.jsonl
+    graders:
+      - {id: exact-answer, type: exact, gate: {min: 0.5}}
+"""
+NOTES = b"my only notes\n"
+NAME = "evalpin-report.md"
+TITLE = "## evalpin check: exit 0 OK"
+RESULT = "result: exit 0 OK"
+
+
+def evalpin(
+    cwd: Path, *argv: str, stdout: int | None = None, **env: str
+) -> subprocess.CompletedProcess[str]:
+    clean = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "GITHUB_"))}
+    result = subprocess.run(  # noqa: S603 - fixed command, no user input
+        [sys.executable, "-m", "evalpin", *argv],
+        cwd=cwd,
+        env={**clean, **env},
+        stdout=subprocess.PIPE if stdout is None else stdout,
+        stderr=subprocess.PIPE,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    assert "Traceback" not in result.stderr
+    return result
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    """A project with fresh recordings. ``tmp_path/notes.txt`` is a file of the user.
+
+    ``tmp_path/elsewhere`` is a current folder that has no connection with the project.
+    """
+    (tmp_path / "elsewhere").mkdir()
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "evalpin.yaml").write_text(CONFIG, encoding="utf-8")
+    (root / "prompt.yaml").write_text(
+        "messages:\n  - {role: user, content: hello}\n", encoding="utf-8"
+    )
+    (root / "cases.jsonl").write_text(
+        '{"id": "q-1", "vars": {}, "expected": "ok"}\n', encoding="utf-8"
+    )
+    (root / ".git").mkdir()  # only the name is important here
+    assert evalpin(root, "record").returncode == 0
+    (tmp_path / "notes.txt").write_bytes(NOTES)
+    return root
+
+
+def refused(result: subprocess.CompletedProcess[str], path: str, link: str) -> None:
+    """The run has its result lines, and then exit 2 with the cause and a fix."""
+    assert result.returncode == 2, result.stdout + result.stderr
+    assert result.stdout.splitlines()[-1] == RESULT
+    assert result.stderr == (
+        f"error: cannot write the report {path}. {link} is a symbolic link, and a pull request "
+        "can add such a link. Delete the link, or use a path with no link.\n"
+    )
+
+
+# --- links that are refused ---
+
+
+def test_a_link_at_the_path_is_refused(repo: Path, tmp_path: Path) -> None:
+    (repo / NAME).symlink_to("../notes.txt")
+    refused(evalpin(repo, "check", "--report-md", NAME), NAME, NAME)
+    assert (tmp_path / "notes.txt").read_bytes() == NOTES
+
+
+def test_a_link_to_a_file_that_does_not_exist_is_refused(repo: Path, tmp_path: Path) -> None:
+    (repo / NAME).symlink_to("../new.txt")
+    refused(evalpin(repo, "check", "--report-md", NAME), NAME, NAME)
+    assert not (tmp_path / "new.txt").exists()
+
+
+def test_a_link_inside_the_project_is_refused_too(repo: Path) -> None:
+    (repo / NAME).symlink_to("evalpin.yaml")
+    refused(evalpin(repo, "check", "--report-md", NAME), NAME, NAME)
+    assert (repo / "evalpin.yaml").read_text(encoding="utf-8") == CONFIG
+
+
+@pytest.mark.parametrize(("folder", "link"), [("out", "out"), ("a/out", "a/out"), ("out/a", "out")])
+def test_a_link_in_place_of_a_folder_is_refused(
+    repo: Path, tmp_path: Path, folder: str, link: str
+) -> None:
+    outside = tmp_path / "outside"
+    (outside / "a").mkdir(parents=True)
+    for name in (outside / "notes.txt", outside / "a/notes.txt"):
+        name.write_bytes(NOTES)
+    (repo / "a").mkdir()
+    (repo / link).symlink_to(outside)
+    path = f"{folder}/notes.txt"
+    refused(evalpin(repo, "check", "--report-md", path), path, link)
+    assert (outside / "notes.txt").read_bytes() == NOTES
+    assert (outside / "a/notes.txt").read_bytes() == NOTES
+
+
+def test_a_path_that_leaves_the_folder_and_comes_back_is_refused(
+    repo: Path, tmp_path: Path
+) -> None:
+    (repo / NAME).symlink_to("../notes.txt")
+    path = f"../repo/{NAME}"
+    refused(evalpin(repo, "check", "--report-md", path), path, path)
+    assert (tmp_path / "notes.txt").read_bytes() == NOTES
+
+
+def test_an_absolute_path_into_the_current_folder_is_refused(repo: Path, tmp_path: Path) -> None:
+    (repo / NAME).symlink_to("../notes.txt")
+    path = str(repo / NAME)
+    refused(evalpin(repo, "check", "--report-md", path), path, path)
+    assert (tmp_path / "notes.txt").read_bytes() == NOTES
+
+
+def test_an_absolute_path_into_the_project_is_refused_from_another_folder(
+    repo: Path, tmp_path: Path
+) -> None:
+    (repo / ".git").rmdir()
+    (repo / "out").symlink_to(tmp_path)
+    path = str(repo / "out/notes.txt")
+    config = str(repo / "evalpin.yaml")
+    result = evalpin(tmp_path / "elsewhere", "check", "--config", config, "--report-md", path)
+    refused(result, path, str(repo / "out"))
+    assert (tmp_path / "notes.txt").read_bytes() == NOTES
+
+
+def test_an_absolute_path_into_the_current_folder_is_refused_for_another_project(
+    repo: Path, tmp_path: Path
+) -> None:
+    cwd = tmp_path / "elsewhere"
+    (cwd / NAME).symlink_to("../notes.txt")
+    path, config = str(cwd / NAME), str(repo / "evalpin.yaml")
+    refused(evalpin(cwd, "check", "--config", config, "--report-md", path), path, path)
+    assert (tmp_path / "notes.txt").read_bytes() == NOTES
+
+
+def test_an_absolute_path_into_the_checkout_is_refused(repo: Path, tmp_path: Path) -> None:
+    """The project is a folder of the checkout, and the workflow uses the workspace path."""
+    project = repo / "evals"
+    project.mkdir()
+    for name in ("evalpin.yaml", "prompt.yaml", "cases.jsonl", ".evalpin"):
+        (repo / name).rename(project / name)
+    (repo / NAME).symlink_to("../notes.txt")
+    path = str(repo / NAME)
+    refused(evalpin(project, "check", "--report-md", path), path, path)
+    assert (tmp_path / "notes.txt").read_bytes() == NOTES
+
+
+def test_a_link_of_the_user_into_the_project_does_not_open_it(repo: Path, tmp_path: Path) -> None:
+    """The first link is outside the project and is permitted. The second link is refused."""
+    (repo / "out").symlink_to(tmp_path)
+    (tmp_path / "alias").symlink_to("repo/out")
+    path = str(tmp_path / "alias/notes.txt")
+    refused(evalpin(repo, "check", "--report-md", path), path, str(repo / "out"))
+    assert (tmp_path / "notes.txt").read_bytes() == NOTES
+
+
+@pytest.mark.skipif(not Path("/proc/self/cwd").exists(), reason="needs /proc")
+def test_the_proc_name_of_the_current_folder_does_not_open_it(repo: Path, tmp_path: Path) -> None:
+    (repo / NAME).symlink_to("../notes.txt")
+    path = f"/proc/self/cwd/{NAME}"
+    refused(evalpin(repo, "check", "--report-md", path), path, str(repo / NAME))
+    assert (tmp_path / "notes.txt").read_bytes() == NOTES
+
+
+def test_a_run_that_stops_with_an_error_does_not_write_through_a_link(
+    repo: Path, tmp_path: Path
+) -> None:
+    (repo / NAME).symlink_to("../notes.txt")
+    (repo / "evalpin.yaml").write_text("version: 2\n", encoding="utf-8")
+    result = evalpin(repo, "check", "--report-md", NAME)
+    assert result.returncode == 2
+    assert "evalpin.yaml" in result.stderr
+    assert (tmp_path / "notes.txt").read_bytes() == NOTES
+
+
+def test_a_job_summary_that_is_a_link_in_the_project_is_a_warning(
+    repo: Path, tmp_path: Path
+) -> None:
+    (repo / "summary.md").symlink_to("../notes.txt")
+    result = evalpin(repo, "check", GITHUB_STEP_SUMMARY="summary.md")
+    assert result.returncode == 0
+    assert result.stdout.splitlines()[-1] == (
+        "warning: cannot write the job summary (GITHUB_STEP_SUMMARY): summary.md is a symbolic "
+        "link, and a pull request can add such a link"
+    )
+    assert (tmp_path / "notes.txt").read_bytes() == NOTES
+
+
+def test_a_link_to_the_job_summary_is_refused(repo: Path, tmp_path: Path) -> None:
+    summary = tmp_path / "summary.md"
+    summary.write_bytes(b"earlier command\n")
+    (repo / NAME).symlink_to(summary)
+    result = evalpin(repo, "check", "--report-md", NAME, GITHUB_STEP_SUMMARY=str(summary))
+    refused(result, NAME, NAME)
+    text = summary.read_text(encoding="utf-8")
+    assert text.startswith("earlier command\n\n## evalpin check: exit 2 USAGE_ERROR\n")
+
+
+# --- the checkout, if the config folder does not lead to it ---
+
+
+def _config_folder_is_gone(project: Path) -> None:
+    project.rename(project.parent.parent / "moved")
+
+
+def _config_folder_is_a_link_to_nothing(project: Path) -> None:
+    project.rename(project.parent.parent / "moved")
+    project.symlink_to("nowhere")
+
+
+def _config_folder_is_a_link_to_a_project_outside(project: Path) -> None:
+    project.rename(project.parent.parent / "moved")
+    project.symlink_to("../moved")
+
+
+def _project_is_in_a_submodule(project: Path) -> None:
+    (project / ".git").write_text("gitdir: ../.git/modules/evals\n", encoding="utf-8")
+
+
+@pytest.mark.parametrize("variable", [False, True], ids=["flag", "variable"])
+@pytest.mark.parametrize(
+    ("at", "target", "name"),
+    [(NAME, "../notes.txt", NAME), ("out", "..", "out/notes.txt")],
+    ids=["file", "folder"],
+)
+@pytest.mark.parametrize(
+    ("change", "runs"),
+    [
+        (_config_folder_is_gone, False),
+        (_config_folder_is_a_link_to_nothing, False),
+        (_config_folder_is_a_link_to_a_project_outside, True),
+        (_project_is_in_a_submodule, True),
+    ],
+)
+def test_the_checkout_is_protected_in_each_state_of_the_config_folder(
+    repo: Path,
+    tmp_path: Path,
+    change: Callable[[Path], None],
+    runs: bool,
+    at: str,
+    target: str,
+    name: str,
+    variable: bool,
+) -> None:
+    """The current folder is outside the checkout, and the path of the report is absolute."""
+    project = repo / "evals"
+    project.mkdir()
+    for part in ("evalpin.yaml", "prompt.yaml", "cases.jsonl", ".evalpin"):
+        (repo / part).rename(project / part)
+    change(project)
+    (repo / at).symlink_to(target)
+    path, link = str(repo / name), str(repo / at)
+    argv = ["check", "--config", str(project / "evalpin.yaml")]
+    if variable:
+        result = evalpin(tmp_path / "elsewhere", *argv, GITHUB_STEP_SUMMARY=path)
+        assert result.returncode == (0 if runs else 2)
+        assert result.stdout.splitlines()[-1] == (
+            f"warning: cannot write the job summary (GITHUB_STEP_SUMMARY): {link} is a symbolic "
+            "link, and a pull request can add such a link"
+        )
+    else:
+        result = evalpin(tmp_path / "elsewhere", *argv, "--report-md", path)
+        if runs:
+            refused(result, path, link)
+        else:
+            assert (result.returncode, result.stdout) == (2, "")
+            assert "evalpin.yaml" in result.stderr
+    assert (tmp_path / "notes.txt").read_bytes() == NOTES
+
+
+def test_a_submodule_does_not_open_the_repository_above_it(repo: Path, tmp_path: Path) -> None:
+    """The current folder and the project are in the submodule. The link is above it."""
+    above = tmp_path / "above"
+    (above / ".git").mkdir(parents=True)
+    (repo / ".git").rmdir()
+    repo.rename(above / "sub")
+    (above / "sub/.git").write_text("gitdir: ../.git/modules/sub\n", encoding="utf-8")
+    (above / NAME).symlink_to("../notes.txt")
+    path = str(above / NAME)
+    refused(evalpin(above / "sub", "check", "--report-md", path), path, path)
+    assert (tmp_path / "notes.txt").read_bytes() == NOTES
+
+
+def test_a_worktree_is_a_checkout_too(repo: Path, tmp_path: Path) -> None:
+    """In a worktree, ``.git`` is a file. The pull request deleted the config folder."""
+    (repo / ".git").rmdir()
+    (repo / ".git").write_text("gitdir: ../main/.git/worktrees/repo\n", encoding="utf-8")
+    (repo / NAME).symlink_to("../notes.txt")
+    config, path = str(repo / "evals/evalpin.yaml"), str(repo / NAME)
+    result = evalpin(tmp_path / "elsewhere", "check", "--config", config, "--report-md", path)
+    assert (result.returncode, result.stdout) == (2, "")
+    assert (tmp_path / "notes.txt").read_bytes() == NOTES
+
+
+@pytest.mark.parametrize("prefix", ["", "/"])
+def test_a_git_folder_in_the_root_folder_does_not_protect_the_full_system(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, prefix: str
+) -> None:
+    real = os.path.lexists
+    monkeypatch.setattr(os.path, "lexists", lambda p: os.fspath(p) == "/.git" or real(p))
+    (tmp_path / "link").symlink_to(tmp_path)  # an absolute link starts at the root folder again
+    report.deliver(b"x", Path(f"{prefix}{tmp_path}/link/r.md"), "")
+    assert (tmp_path / "r.md").read_bytes() == b"x"
+
+
+# --- a change between a check and the open call ---
+
+
+def _swap_before_open(monkeypatch: pytest.MonkeyPatch, name: str, swap: object) -> None:
+    """Call ``swap`` one time, directly before ``paths`` opens ``name``."""
+    real = os.open
+    state = {"done": False}
+
+    def opened(path: object, *args: object, **kwargs: object) -> int:
+        if not state["done"] and os.fspath(path) == name:  # type: ignore[call-overload]
+            state["done"] = True
+            swap()  # type: ignore[operator]
+        return real(path, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(os, "open", opened)
+
+
+def test_a_file_that_becomes_a_link_at_the_last_moment_is_refused(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(repo)
+    (repo / NAME).write_bytes(b"old")
+
+    def swap() -> None:
+        (repo / NAME).unlink()
+        (repo / NAME).symlink_to("../notes.txt")
+
+    _swap_before_open(monkeypatch, NAME, swap)
+    with pytest.raises(UsageError, match="is a symbolic link"):
+        report.deliver(b"x", Path(NAME), "")
+    assert (tmp_path / "notes.txt").read_bytes() == NOTES
+
+
+def test_a_folder_that_becomes_a_link_at_the_last_moment_is_not_followed(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(repo)
+    (repo / "out").mkdir()
+
+    def swap() -> None:
+        (repo / "out").rename(repo / "moved")
+        (repo / "out").symlink_to(tmp_path)
+
+    _swap_before_open(monkeypatch, "notes.txt", swap)
+    report.deliver(b"x", Path("out/notes.txt"), "")
+    assert (repo / "moved/notes.txt").read_bytes() == b"x"  # the folder that was open
+    assert (tmp_path / "notes.txt").read_bytes() == NOTES
+
+
+# --- paths that work as before ---
+
+
+@pytest.mark.parametrize("path", [NAME, f"out/{NAME}", f"./out/../{NAME}", f"../{NAME}"])
+def test_a_path_with_no_link_works(repo: Path, path: str) -> None:
+    (repo / "out").mkdir()
+    (repo / path).write_text("old and longer than the new report\n" * 100, encoding="utf-8")
+    result = evalpin(repo, "check", "--report-md", path)
+    assert (result.returncode, result.stderr) == (0, "")
+    text = (repo / path).read_text(encoding="utf-8")
+    assert text.startswith(TITLE)
+    assert "old and longer" not in text
+
+
+def test_an_absolute_path_in_the_project_works(repo: Path) -> None:
+    assert evalpin(repo, "check", "--report-md", str(repo / NAME)).returncode == 0
+    assert (repo / NAME).read_text(encoding="utf-8").startswith(TITLE)
+
+
+def test_a_project_that_the_user_opens_through_a_link_works(repo: Path, tmp_path: Path) -> None:
+    (tmp_path / "alias").symlink_to(repo)
+    path = tmp_path / "alias" / NAME
+    for cwd, value in ((tmp_path / "alias", NAME), (tmp_path / "elsewhere", str(path))):
+        path.unlink(missing_ok=True)
+        config = str(tmp_path / "alias/evalpin.yaml")
+        result = evalpin(cwd, "check", "--config", config, "--report-md", value)
+        assert (result.returncode, result.stderr) == (0, "")
+        assert path.read_text(encoding="utf-8").startswith(TITLE)
+
+
+@pytest.mark.parametrize("exists", [True, False])
+def test_links_of_the_user_outside_the_project_work(
+    repo: Path, tmp_path: Path, exists: bool
+) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    if exists:
+        (outside / "real.md").write_bytes(b"old")
+    (outside / "link.md").symlink_to("real.md")
+    (tmp_path / "folder").symlink_to(outside)
+    result = evalpin(repo, "check", "--report-md", str(tmp_path / "folder/link.md"))
+    assert (result.returncode, result.stderr) == (0, "")
+    assert (outside / "link.md").is_symlink()
+    assert (outside / "real.md").read_text(encoding="utf-8").startswith(TITLE)
+
+
+def test_a_loop_of_links_outside_the_project_is_exit_2(repo: Path, tmp_path: Path) -> None:
+    (tmp_path / "loop").symlink_to("loop")
+    result = evalpin(repo, "check", "--report-md", str(tmp_path / "loop"))
+    assert result.returncode == 2
+    assert "Too many levels of symbolic links" in result.stderr
+
+
+@pytest.mark.skipif(not Path("/dev/stdout").exists(), reason="needs /dev/stdout")
+def test_dev_stdout_works_with_a_pipe_and_with_a_file(repo: Path) -> None:
+    result = evalpin(repo, "check", "--report-md", "/dev/stdout")
+    assert (result.returncode, result.stderr) == (0, "")
+    assert f"{RESULT}\n{TITLE}" in result.stdout
+    with (repo / "log.txt").open("wb") as log:
+        result = evalpin(repo, "check", "--report-md", "/dev/stdout", stdout=log.fileno())
+    assert (result.returncode, result.stderr) == (0, "")
+    assert (repo / "log.txt").read_text(encoding="utf-8").startswith(TITLE)
+
+
+@pytest.mark.skipif(not Path("/proc/self/fd").exists(), reason="/dev/stdout is not a link")
+def test_dev_stdout_is_the_open_file_and_not_its_name(repo: Path) -> None:
+    """Linux shows ``log.txt (deleted)`` as the name of this file."""
+    with (repo / "log.txt").open("w+b") as log:
+        (repo / "log.txt").unlink()
+        before = set(repo.iterdir())
+        result = evalpin(repo, "check", "--report-md", "/dev/stdout", stdout=log.fileno())
+        assert (result.returncode, result.stderr) == (0, "")
+        log.seek(0)
+        assert log.read().decode().startswith(TITLE)
+    assert set(repo.iterdir()) == before
+
+
+@pytest.mark.skipif(not Path("/proc/self/fd").exists(), reason="/dev/stdout is not a link")
+def test_dev_stdout_works_if_the_current_folder_is_the_root_folder(repo: Path) -> None:
+    config = str(repo / "evalpin.yaml")
+    result = evalpin(Path("/"), "check", "--config", config, "--report-md", "/dev/stdout")
+    assert (result.returncode, result.stderr) == (0, "")
+    assert f"{RESULT}\n{TITLE}" in result.stdout
+
+
+def test_the_job_summary_works_through_a_link_outside_the_project(
+    repo: Path, tmp_path: Path
+) -> None:
+    (tmp_path / "runner").mkdir()
+    (tmp_path / "temp").symlink_to("runner")
+    real = tmp_path / "runner/summary.md"
+    real.write_bytes(b"earlier command\n")
+    summary = str(tmp_path / "temp/summary.md")
+    for count, flags in enumerate(([], ["--report-md", summary], ["--report-md", str(real)]), 1):
+        result = evalpin(repo, "check", *flags, GITHUB_STEP_SUMMARY=summary)
+        assert (result.returncode, result.stderr) == (0, "")
+        text = real.read_text(encoding="utf-8")
+        assert text.startswith(f"earlier command\n\n{TITLE}")
+        assert text.count(TITLE) == count
+
+
+# --- other kinds of files ---
+
+
+def test_a_folder_at_the_path_is_exit_2(repo: Path) -> None:
+    (repo / NAME).mkdir()
+    result = evalpin(repo, "check", "--report-md", NAME)
+    assert result.returncode == 2
+    assert result.stdout.splitlines()[-1] == RESULT
+    assert f"cannot write the report {NAME}. Is a directory." in result.stderr
+
+
+def test_a_file_in_place_of_a_folder_is_exit_2(repo: Path) -> None:
+    result = evalpin(repo, "check", "--report-md", "evalpin.yaml/r.md")
+    assert result.returncode == 2
+    assert "Not a directory" in result.stderr
+
+
+def test_a_fifo_gives_the_report_to_its_reader(repo: Path) -> None:
+    """git cannot store a FIFO, so a pull request cannot add one."""
+    os.mkfifo(repo / NAME)
+    read: list[str] = []
+    reader = threading.Thread(
+        target=lambda: read.append((repo / NAME).read_text(encoding="utf-8")), daemon=True
+    )
+    reader.start()
+    assert evalpin(repo, "check", "--report-md", NAME).returncode == 0
+    reader.join(timeout=30)
+    assert read[0].startswith(TITLE)
+
+
+# --- one number in a recording or in the score file ---
+
+
+@pytest.mark.parametrize("number", ["1e9999999999999999999", "-1E-9999999999999999999"])
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ('"cost_usd": 0', '"cost_usd": {}'),
+        ('"input_tokens": 1', '"input_tokens": {}'),
+        ('"key_version": 1', '"key_version": {}'),
+        ('"params": {}', '"params": {{"x": [{}]}}'),
+    ],
+)
+def test_a_number_that_is_out_of_range_is_stale_and_record_repairs_it(
+    repo: Path, number: str, old: str, new: str
+) -> None:
+    path = repo / ".evalpin/recordings/qa/q-1.json"
+    good = path.read_text(encoding="utf-8")
+    bad = good.replace(old, new.format(number))
+    assert bad != good
+    path.write_text(bad, encoding="utf-8")
+    result = evalpin(repo, "check")
+    assert (result.returncode, result.stderr) == (3, "")
+    assert "STALE qa/q-1: unreadable: ValueError: a number is out of range\n" in result.stdout
+    result = evalpin(repo, "record")
+    assert (result.returncode, result.stderr) == (0, "")
+    assert path.read_text(encoding="utf-8") == good
+    assert evalpin(repo, "check").returncode == 0
+
+
+@pytest.mark.parametrize("number", ["1e9999999999999999999", "1e-9999999999999999999"])
+@pytest.mark.parametrize("field", ["score_e4", "format_version"])
+def test_the_score_file_with_such_a_number_is_exit_2(repo: Path, number: str, field: str) -> None:
+    path = repo / ".evalpin/scores.json"
+    text = re.sub(rf'"{field}": \d+', f'"{field}": {number}', path.read_text(encoding="utf-8"))
+    path.write_text(text, encoding="utf-8")
+    result = evalpin(repo, "check")
+    assert result.returncode == 2
+    assert ".evalpin/scores.json" in result.stderr

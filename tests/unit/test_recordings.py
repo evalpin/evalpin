@@ -413,6 +413,7 @@ def bad_variants() -> list[tuple[str, bytes]]:
         ),
         ("negative-cost", good.replace("0.0000086", "-1").encode()),
         ("bool-cost", good.replace("0.0000086", "true").encode()),
+        ("out-of-range-cost", good.replace("0.0000086", "1e9999999999999999999").encode()),
         ("string-cost", good.replace("0.0000086", '"0.5"').encode()),
         ("negative-tokens", good.replace('"input_tokens": 41', '"input_tokens": -1').encode()),
         (

@@ -1,10 +1,11 @@
-"""Paths of the data folder and atomic file writes (#9)."""
+"""Paths of the data folder, atomic file writes (#9), and the output file of a flag."""
 
 import contextlib
 import errno
 import os
 import secrets
 import stat
+from collections.abc import Collection
 from pathlib import Path
 from typing import Final
 
@@ -145,6 +146,123 @@ def atomic_write_bytes(path: Path, data: bytes) -> None:
         with contextlib.suppress(FileNotFoundError):
             temp.unlink()
         raise
+
+
+class OutputLinkError(OSError):
+    """The path of an output file has a symbolic link that a pull request can add."""
+
+
+_FOLDER_FLAGS: Final = (
+    # O_PATH (Linux) needs no permission to list the folder.
+    getattr(os, "O_PATH", os.O_RDONLY) | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_CLOEXEC", 0)
+)
+_OUTPUT_FLAGS: Final = os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_CLOEXEC", 0)
+_NO_FOLLOW: Final = getattr(os, "O_NOFOLLOW", 0)
+_PROC: Final = Path("/proc")
+
+
+def _folder_id(path: Path) -> tuple[int, int]:
+    info = path.stat()
+    return info.st_dev, info.st_ino
+
+
+def _is_pull_request_folder(folder: Path, known: Collection[tuple[int, int]]) -> bool:
+    """Return True for a git checkout and for a folder in ``known``.
+
+    The root folder of the system is never one, so /dev/stdout works in each current folder.
+    """
+    if folder == folder.parent:
+        return False
+    return os.path.lexists(folder / ".git") or _folder_id(folder) in known
+
+
+def _enter_pull_request(path: Path, project: Path) -> tuple[Path, list[str]] | None:
+    """Follow an absolute path to the first folder that a pull request can change.
+
+    Return this folder and the parts after it. Return ``None`` if the path does not go there.
+    The links before this folder belong to the user, so they are followed.
+
+    Such a folder is a git checkout, the project folder, or the current folder. A checkout counts
+    for itself: a pull request can delete the project folder, or make it a link to a different place.
+    """
+    known: set[tuple[int, int]] = set()
+    for folder in (project, Path()):
+        with contextlib.suppress(OSError):  # the folder does not exist
+            known.add(_folder_id(folder))
+    current = Path(path.anchor)
+    parts = list(reversed(path.parts[1:]))
+    links = 0
+    try:
+        while parts:
+            if _is_pull_request_folder(current, known):
+                return current, parts[::-1]
+            part = parts.pop()
+            step = current.parent if part == ".." else current / part
+            if not step.is_symlink():
+                current = step
+                continue
+            links += 1
+            # A link such as /proc/self/fd/1 is an open file, and its text is not always a path.
+            if links > _MAX_LINKS or (not parts and current.is_relative_to(_PROC)):
+                return None
+            target = step.readlink()
+            if target.is_absolute():
+                current = Path(target.anchor)
+            parts.extend(reversed(target.parts[1:] if target.is_absolute() else target.parts))
+    except OSError:  # the open call gives the error
+        return None
+    return None
+
+
+def _open_part(folder_fd: int, name: str, flags: int, shown: Path) -> int:
+    """Open one part of a path in an open folder. Never follow a symbolic link."""
+    try:
+        return os.open(name, flags | _NO_FOLLOW, 0o666, dir_fd=folder_fd)
+    except OSError:
+        # The open call refused the part. This only finds the cause for the message.
+        is_link = False
+        with contextlib.suppress(OSError):
+            info = os.stat(name, dir_fd=folder_fd, follow_symlinks=False)
+            is_link = stat.S_ISLNK(info.st_mode)
+        if not is_link:
+            raise
+        raise OutputLinkError(
+            errno.ELOOP, f"{shown} is a symbolic link, and a pull request can add such a link"
+        ) from None
+
+
+def open_output(path: Path, project: Path) -> int:
+    """Open the output file of a flag or a variable to append, and return the descriptor.
+
+    A pull request can add a symbolic link, so that evalpin writes to a file outside the
+    project. A relative path must have no link. An absolute path can have links until it goes
+    into the project, the current folder, or a git checkout. After that it must have no link.
+    A link raises ``OutputLinkError``.
+
+    Each folder is open before the next part is opened in it, and no open call follows a link.
+    So a change of the path at the same time has no effect.
+    """
+    folder, parts = Path(), list(path.parts) or ["."]
+    if path.is_absolute():
+        entered = _enter_pull_request(path, project)
+        if entered is None:
+            return os.open(path, _OUTPUT_FLAGS, 0o666)
+        folder, parts = entered
+    fd = os.open(folder, _FOLDER_FLAGS)
+    try:
+        for part in parts[:-1]:
+            folder /= part
+            inner = _open_part(fd, part, _FOLDER_FLAGS, folder)
+            os.close(fd)
+            fd = inner
+        return _open_part(fd, parts[-1], _OUTPUT_FLAGS, folder / parts[-1])
+    finally:
+        os.close(fd)
+
+
+def write_output(fd: int, data: bytes) -> None:
+    """Write all bytes to a descriptor of ``open_output``."""
+    _write_all(fd, data)
 
 
 SCORE_FILE: Final = "scores.json"

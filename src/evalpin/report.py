@@ -7,14 +7,16 @@ fence is always longer than the longest run of backticks in the text, and the te
 with no control character. The table has only fixed words, numbers, and validated ids.
 """
 
+import contextlib
 import os
 import re
-from collections.abc import Mapping, Sequence
+import stat
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Protocol
 
-from evalpin import errors
+from evalpin import errors, paths
 from evalpin.config import one_line
 from evalpin.scoring import (
     GatedMetric,
@@ -255,13 +257,35 @@ def render_error(exc: Exception) -> bytes:
     return _to_bytes(f"{title}\n\n{block}\n\n{TRUNCATED}: {len(lines) - len(kept)} more errors\n")
 
 
-def _append(path: Path, data: bytes) -> None:
-    with path.open("ab") as file:
-        # Another command of the step can write to the file first. Do not continue its last line.
-        file.write(b"\n" + data if file.tell() else data)
+def _append(fd: int, data: bytes) -> None:
+    # Another command of the step can write to the file first. Do not continue its last line.
+    paths.write_output(fd, b"\n" + data if os.fstat(fd).st_size else data)
 
 
-def deliver(data: bytes, report_md: Path | None, summary: str) -> list[str]:
+def _replace(fd: int, data: bytes) -> None:
+    if stat.S_ISREG(os.fstat(fd).st_mode):  # not a pipe or a terminal, such as /dev/stdout
+        os.ftruncate(fd, 0)
+    paths.write_output(fd, data)
+
+
+@contextlib.contextmanager
+def _opened(path: Path, project: Path) -> Iterator[int]:
+    fd = paths.open_output(path, project)
+    try:
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def _is_file(fd: int, path: str) -> bool:
+    """Return True if ``path`` names the open file."""
+    try:
+        return bool(path) and os.path.samestat(os.fstat(fd), os.stat(path))  # noqa: PTH116
+    except OSError:  # there is no such file
+        return False
+
+
+def deliver(data: bytes, report_md: Path | None, summary: str, project: Path = Path()) -> list[str]:
     """Write the report file and append to the job summary. Return the warnings to print.
 
     A report file that cannot be written is exit 2, because the user asked for it. A job summary
@@ -269,37 +293,34 @@ def deliver(data: bytes, report_md: Path | None, summary: str) -> list[str]:
 
     With ``--report-md "$GITHUB_STEP_SUMMARY"`` both are one file. Then the report is appended one
     time, so the text of an earlier command of the step stays.
+
+    No write goes through a symbolic link that a pull request can add. ``project`` is the folder
+    of the config. See ``paths.open_output``.
     """
-    same = _same_file(report_md, summary)
+    same = False
     if report_md is not None:
+        fix = "Use a path in a folder that exists and that you can write to."
         try:
-            if same:
-                _append(report_md, data)
-            else:
-                report_md.write_bytes(data)
+            with _opened(report_md, project) as fd:
+                same = _is_file(fd, summary)
+                (_append if same else _replace)(fd, data)
         except OSError as exc:
+            if isinstance(exc, paths.OutputLinkError):
+                fix = "Delete the link, or use a path with no link."
             raise errors.UsageError(
                 f"cannot write the report {one_line(str(report_md))}",
-                why=exc.strerror or type(exc).__name__,
-                fix="Use a path in a folder that exists and that you can write to.",
+                why=one_line(exc.strerror or type(exc).__name__),
+                fix=fix,
             ) from None
     if not summary or same:
         return []
     try:
-        _append(Path(summary), data)
+        with _opened(Path(summary), project) as fd:
+            _append(fd, data)
     except OSError as exc:
         reason = exc.strerror or type(exc).__name__
         return [f"warning: cannot write the job summary ({SUMMARY_VARIABLE}): {reason}"]
     return []
-
-
-def _same_file(report_md: Path | None, summary: str) -> bool:
-    if report_md is None or not summary:
-        return False
-    try:
-        return report_md.samefile(summary)
-    except OSError:  # one of them does not exist yet
-        return os.path.realpath(report_md) == os.path.realpath(summary)
 
 
 def bug_warning(exc: Exception) -> str:
@@ -307,13 +328,15 @@ def bug_warning(exc: Exception) -> str:
     return f"warning: the report is not complete: {errors.internal_error_line(exc)}"
 
 
-def deliver_error(exc: Exception, report_md: Path | None, summary: str) -> list[str]:
+def deliver_error(
+    exc: Exception, report_md: Path | None, summary: str, project: Path = Path()
+) -> list[str]:
     """Write the report of a failed run. Return the warnings. A second error never gets out."""
     try:
         data = render_error(exc)
         try:
-            return deliver(data, report_md, summary)
+            return deliver(data, report_md, summary, project)
         except errors.UsageError:  # the report file; the job summary can still show the error
-            return deliver(data, None, summary)
+            return deliver(data, None, summary, project)
     except Exception as bug:
         return [bug_warning(bug)]
