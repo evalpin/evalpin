@@ -17,6 +17,7 @@ There is no release yet. The current `key_version` is 1.
   score file does not match the recordings. For a stale recording, it shows what changed.
 - Gate: `min` is the lowest permitted score, and `max_drop` is the largest permitted drop from the
   score on the base branch. The base branch comes from `--base-ref` or from `GITHUB_BASE_REF`.
+  `check` reads it from the local clone only. A partial clone with no such file is an error (exit 2).
 - `evalpin record` calls the provider only for stale and missing recordings. Then it writes the
   recordings and the score file.
 - Providers: `fake` for scripted replies, and `openai-compatible` for an HTTP API.
