@@ -500,7 +500,7 @@ def run_check(
         ref = baseref.resolve_base_ref(base_ref, env)
         return _check(config, suites, ref, report_md, summary, emit)
     except Exception as exc:
-        for warning in report.deliver_error(exc, report_md, summary):
+        for warning in report.deliver_error(exc, report_md, summary, config.parent):
             with contextlib.suppress(Exception):  # the first error can come from emit
                 emit(warning)
         raise
@@ -578,7 +578,7 @@ def _check(
                 fix=fix,
             )
         )
-        warnings = report.deliver(data, report_md, summary)
+        warnings = report.deliver(data, report_md, summary, project.loaded.root)
     except UsageError:  # the report file cannot be written
         raise
     except Exception as exc:

@@ -34,6 +34,7 @@ There is no release yet. The current `key_version` is 1.
 - `check --report-md PATH` writes a Markdown report with a row for each metric and the lists of
   stale, missing, and changed recordings. On GitHub Actions, `check` also adds it to the job summary.
   The report replaces an existing file at `PATH`. If `check` cannot write the file, it exits with 2.
+  `check` does not write through a symbolic link that a pull request can add (exit 2).
   A report above 500 KiB is cut, and it says how many items are missing.
 - `check` prints notes that help a reviewer. They do not change the exit code. They show a number of
   cases that is different from the base, changed cases files, suites that `--suite` left out, and

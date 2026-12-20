@@ -182,6 +182,14 @@ def _reject_constant(name: str) -> object:
     raise ValueError(f"{name} is not allowed")
 
 
+def _number(text: str) -> Decimal:
+    try:
+        return Decimal(text)
+    except ArithmeticError:  # the exponent is outside the limits of Decimal
+        message = "a number is out of range"
+        raise ValueError(message) from None
+
+
 def _floats(value: object) -> object:
     """Convert every ``Decimal`` in parsed JSON back to ``float``."""
     if isinstance(value, Decimal):
@@ -222,7 +230,7 @@ def read_recording(path: Path) -> Recording:
             text,
             object_pairs_hook=_no_duplicates,
             parse_constant=_reject_constant,
-            parse_float=Decimal,
+            parse_float=_number,
         )
         return Recording.model_validate(_exact_cost(loaded))
     except ValidationError as exc:
