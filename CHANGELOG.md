@@ -14,6 +14,8 @@ There is no release yet. The current `key_version` is 1.
 
 - The output and the report cannot hold a GitHub command, such as `##[add-mask]` or `::error::`, from a
   file of a pull request. evalpin prints a backslash in such a text.
+- `record` does not write into a different project if a pull request replaces a folder in the path of
+  `--config` by a symbolic link (exit 2).
 
 ### Added
 

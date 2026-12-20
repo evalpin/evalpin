@@ -5,7 +5,7 @@ import errno
 import os
 import secrets
 import stat
-from collections.abc import Collection
+from collections.abc import Collection, Iterable
 from pathlib import Path
 from typing import Final
 
@@ -176,17 +176,17 @@ def _is_pull_request_folder(folder: Path, known: Collection[tuple[int, int]]) ->
     return os.path.lexists(folder / ".git") or _folder_id(folder) in known
 
 
-def _enter_pull_request(path: Path, project: Path) -> tuple[Path, list[str]] | None:
+def _enter_pull_request(path: Path, folders: Iterable[Path]) -> tuple[Path, list[str]] | None:
     """Follow an absolute path to the first folder that a pull request can change.
 
     Return this folder and the parts after it. Return ``None`` if the path does not go there.
     The links before this folder belong to the user, so they are followed.
 
-    Such a folder is a git checkout, the project folder, or the current folder. A checkout counts
-    for itself: a pull request can delete the project folder, or make it a link to a different place.
+    Such a folder is a git checkout or one of ``folders``. A checkout counts for itself: a pull
+    request can delete the project folder, or make it a link to a different place.
     """
     known: set[tuple[int, int]] = set()
-    for folder in (project, Path()):
+    for folder in folders:
         with contextlib.suppress(OSError):  # the folder does not exist
             known.add(_folder_id(folder))
     current = Path(path.anchor)
@@ -210,6 +210,30 @@ def _enter_pull_request(path: Path, project: Path) -> tuple[Path, list[str]] | N
                 current = Path(target.anchor)
             parts.extend(reversed(target.parts[1:] if target.is_absolute() else target.parts))
     except OSError:  # the open call gives the error
+        return None
+    return None
+
+
+def link_in_checkout(folder: Path) -> Path | None:
+    """Return the first symbolic link of the path that is in a git checkout, or ``None``.
+
+    A pull request can add such a link, so that the folder is outside the checkout. A link
+    before the checkout belongs to the user. Also a path that leaves the checkout with ``..``
+    can have links until it enters a checkout again.
+    """
+    try:
+        entered = _enter_pull_request(folder.absolute(), ())
+        if entered is None:
+            return None
+        checkout, parts = entered
+        current = checkout
+        for index, part in enumerate(parts):
+            current = current.parent if part == ".." else current / part
+            if not current.is_relative_to(checkout):
+                return link_in_checkout(current.joinpath(*parts[index + 1 :]))
+            if current.is_symlink():
+                return current
+    except OSError:  # the read of the config gives the error
         return None
     return None
 
@@ -244,7 +268,7 @@ def open_output(path: Path, project: Path) -> int:
     """
     folder, parts = Path(), list(path.parts) or ["."]
     if path.is_absolute():
-        entered = _enter_pull_request(path, project)
+        entered = _enter_pull_request(path, (project, Path()))
         if entered is None:
             return os.open(path, _OUTPUT_FLAGS, 0o666)
         folder, parts = entered

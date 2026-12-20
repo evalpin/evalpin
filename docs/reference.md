@@ -129,6 +129,9 @@ evalpin does not delete these files. Delete them yourself, for example with `git
 
 - `record` does not call the provider for a fresh recording. To get a new reply for the same request, delete
   the recording first.
+- A pull request can add a symbolic link. So the folders in the path of `--config` must not be links after the
+  path enters a git checkout. If one is, `record` makes no call and writes nothing (exit 2). A link before
+  the checkout is permitted.
 - The two caps are in [Live](#live). A run that reaches a cap stops with exit 4. Run `record` again to
   continue.
 - The output has a line for each call, then the number of calls, the cost, and the tokens, and then each
@@ -708,7 +711,7 @@ Causes of exit 2:
 - `check` cannot write the file of `--report-md`, or its path has a [symbolic link](#report).
 - A live run does not have all [necessary items](#live).
 - A request or a reply contains the API key.
-- `record` cannot write a file.
+- `record` cannot write a file, or a folder in the path of `--config` is a [symbolic link](#evalpin-record).
 
 After exit 4, exit 5, or Ctrl-C, the complete recordings stay, and the score file does not change. Run
 `evalpin record` again to continue. It makes calls only for the other cases.
