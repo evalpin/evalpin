@@ -5,6 +5,7 @@ import errno
 import os
 import secrets
 import stat
+from collections.abc import Collection
 from pathlib import Path
 from typing import Final
 
@@ -165,22 +166,14 @@ def _folder_id(path: Path) -> tuple[int, int]:
     return info.st_dev, info.st_ino
 
 
-def _pull_request_folders(project: Path) -> set[tuple[int, int]]:
-    """Return the ids of the folders whose content a pull request can change.
+def _is_pull_request_folder(folder: Path, known: Collection[tuple[int, int]]) -> bool:
+    """Return True for a git checkout and for a folder in ``known``.
 
-    These are the project folder, the current folder, and the git checkout of each of them. The
-    root folder of the system is never one, so /dev/stdout works in each current folder.
+    The root folder of the system is never one, so /dev/stdout works in each current folder.
     """
-    found: set[tuple[int, int]] = set()
-    for folder in (project, Path()):
-        with contextlib.suppress(OSError):
-            real = folder.resolve(strict=True)
-            found.add(_folder_id(real))
-            checkout = next((p for p in (real, *real.parents) if os.path.lexists(p / ".git")), real)
-            found.add(_folder_id(checkout))
-    with contextlib.suppress(OSError):
-        found.discard(_folder_id(Path(Path.cwd().anchor)))
-    return found
+    if folder == folder.parent:
+        return False
+    return os.path.lexists(folder / ".git") or _folder_id(folder) in known
 
 
 def _enter_pull_request(path: Path, project: Path) -> tuple[Path, list[str]] | None:
@@ -188,14 +181,20 @@ def _enter_pull_request(path: Path, project: Path) -> tuple[Path, list[str]] | N
 
     Return this folder and the parts after it. Return ``None`` if the path does not go there.
     The links before this folder belong to the user, so they are followed.
+
+    Such a folder is a git checkout, the project folder, or the current folder. A checkout counts
+    for itself: a pull request can delete the project folder, or make it a link to a different place.
     """
-    folders = _pull_request_folders(project)
+    known: set[tuple[int, int]] = set()
+    for folder in (project, Path()):
+        with contextlib.suppress(OSError):  # the folder does not exist
+            known.add(_folder_id(folder))
     current = Path(path.anchor)
     parts = list(reversed(path.parts[1:]))
     links = 0
     try:
         while parts:
-            if _folder_id(current) in folders:
+            if _is_pull_request_folder(current, known):
                 return current, parts[::-1]
             part = parts.pop()
             step = current.parent if part == ".." else current / part
@@ -237,8 +236,8 @@ def open_output(path: Path, project: Path) -> int:
 
     A pull request can add a symbolic link, so that evalpin writes to a file outside the
     project. A relative path must have no link. An absolute path can have links until it goes
-    into the project, the current folder, or their git checkout. After that it must have no
-    link. A link raises ``OutputLinkError``.
+    into the project, the current folder, or a git checkout. After that it must have no link.
+    A link raises ``OutputLinkError``.
 
     Each folder is open before the next part is opened in it, and no open call follows a link.
     So a change of the path at the same time has no effect.

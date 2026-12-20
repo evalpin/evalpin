@@ -8,11 +8,15 @@ import subprocess
 import sys
 import threading
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
 from evalpin import report
 from evalpin.errors import UsageError
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 CONFIG = """\
 version: 1
@@ -219,6 +223,113 @@ def test_a_link_to_the_job_summary_is_refused(repo: Path, tmp_path: Path) -> Non
     refused(result, NAME, NAME)
     text = summary.read_text(encoding="utf-8")
     assert text.startswith("earlier command\n\n## evalpin check: exit 2 USAGE_ERROR\n")
+
+
+# --- the checkout, if the config folder does not lead to it ---
+
+
+def _config_folder_is_gone(project: Path) -> None:
+    project.rename(project.parent.parent / "moved")
+
+
+def _config_folder_is_a_link_to_nothing(project: Path) -> None:
+    project.rename(project.parent.parent / "moved")
+    project.symlink_to("nowhere")
+
+
+def _config_folder_is_a_link_to_a_project_outside(project: Path) -> None:
+    project.rename(project.parent.parent / "moved")
+    project.symlink_to("../moved")
+
+
+def _project_is_in_a_submodule(project: Path) -> None:
+    (project / ".git").write_text("gitdir: ../.git/modules/evals\n", encoding="utf-8")
+
+
+@pytest.mark.parametrize("variable", [False, True], ids=["flag", "variable"])
+@pytest.mark.parametrize(
+    ("at", "target", "name"),
+    [(NAME, "../notes.txt", NAME), ("out", "..", "out/notes.txt")],
+    ids=["file", "folder"],
+)
+@pytest.mark.parametrize(
+    ("change", "runs"),
+    [
+        (_config_folder_is_gone, False),
+        (_config_folder_is_a_link_to_nothing, False),
+        (_config_folder_is_a_link_to_a_project_outside, True),
+        (_project_is_in_a_submodule, True),
+    ],
+)
+def test_the_checkout_is_protected_in_each_state_of_the_config_folder(
+    repo: Path,
+    tmp_path: Path,
+    change: Callable[[Path], None],
+    runs: bool,
+    at: str,
+    target: str,
+    name: str,
+    variable: bool,
+) -> None:
+    """The current folder is outside the checkout, and the path of the report is absolute."""
+    project = repo / "evals"
+    project.mkdir()
+    for part in ("evalpin.yaml", "prompt.yaml", "cases.jsonl", ".evalpin"):
+        (repo / part).rename(project / part)
+    change(project)
+    (repo / at).symlink_to(target)
+    path, link = str(repo / name), str(repo / at)
+    argv = ["check", "--config", str(project / "evalpin.yaml")]
+    if variable:
+        result = evalpin(tmp_path / "elsewhere", *argv, GITHUB_STEP_SUMMARY=path)
+        assert result.returncode == (0 if runs else 2)
+        assert result.stdout.splitlines()[-1] == (
+            f"warning: cannot write the job summary (GITHUB_STEP_SUMMARY): {link} is a symbolic "
+            "link, and a pull request can add such a link"
+        )
+    else:
+        result = evalpin(tmp_path / "elsewhere", *argv, "--report-md", path)
+        if runs:
+            refused(result, path, link)
+        else:
+            assert (result.returncode, result.stdout) == (2, "")
+            assert "evalpin.yaml" in result.stderr
+    assert (tmp_path / "notes.txt").read_bytes() == NOTES
+
+
+def test_a_submodule_does_not_open_the_repository_above_it(repo: Path, tmp_path: Path) -> None:
+    """The current folder and the project are in the submodule. The link is above it."""
+    above = tmp_path / "above"
+    (above / ".git").mkdir(parents=True)
+    (repo / ".git").rmdir()
+    repo.rename(above / "sub")
+    (above / "sub/.git").write_text("gitdir: ../.git/modules/sub\n", encoding="utf-8")
+    (above / NAME).symlink_to("../notes.txt")
+    path = str(above / NAME)
+    refused(evalpin(above / "sub", "check", "--report-md", path), path, path)
+    assert (tmp_path / "notes.txt").read_bytes() == NOTES
+
+
+def test_a_worktree_is_a_checkout_too(repo: Path, tmp_path: Path) -> None:
+    """In a worktree, ``.git`` is a file. The pull request deleted the config folder."""
+    (repo / ".git").rmdir()
+    (repo / ".git").write_text("gitdir: ../main/.git/worktrees/repo\n", encoding="utf-8")
+    (repo / NAME).symlink_to("../notes.txt")
+    config, path = str(repo / "evals/evalpin.yaml"), str(repo / NAME)
+    result = evalpin(tmp_path / "elsewhere", "check", "--config", config, "--report-md", path)
+    assert (result.returncode, result.stdout) == (2, "")
+    assert (tmp_path / "notes.txt").read_bytes() == NOTES
+
+
+@pytest.mark.parametrize("prefix", ["", "/"])
+def test_a_git_folder_in_the_root_folder_does_not_protect_the_full_system(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, prefix: str
+) -> None:
+    real = os.path.lexists
+    monkeypatch.setattr(os.path, "lexists", lambda p: os.fspath(p) == "/.git" or real(p))
+    (tmp_path / "link").symlink_to(tmp_path)  # an absolute link starts at the root folder again
+    report.deliver(b"x", Path(f"{prefix}{tmp_path}/link/r.md"), "")
+    assert (tmp_path / "r.md").read_bytes() == b"x"
 
 
 # --- a change between a check and the open call ---

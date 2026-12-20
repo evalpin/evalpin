@@ -68,8 +68,9 @@ missing, and changed recordings, and the notices and warnings.
 - `--report-md` writes it to a file and replaces an existing file. If `check` cannot write the file, it
   exits with 2. It prints the result first.
 - A pull request can add a symbolic link, so `check` does not write a report through one. A relative
-  path must have no link. An absolute path must have no link after it enters the config directory, the
-  current folder, or the git checkout of one of them. A link in the path of `--report-md` is exit 2.
+  path must have no link. An absolute path must have no link after it enters a git checkout, the config
+  directory, or the current folder. In a copy with no `.git`, only the config directory and the current
+  folder are protected. A link in the path of `--report-md` is exit 2.
 - If the environment variable `GITHUB_STEP_SUMMARY` is set, `check` also appends the report to that file.
   GitHub Actions sets the variable. If `check` cannot write this file, it prints a warning.
 - If the two files are the same, `check` appends the report one time.
