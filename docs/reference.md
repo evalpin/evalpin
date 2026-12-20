@@ -60,6 +60,10 @@ The output has these parts, in this order:
 
 Errors go to stderr. All other lines go to stdout.
 
+GitHub Actions reads a text such as `##[name]` or `::name::` in a job log as a command. A pull request can
+put such a text in a file. So `check` and `record` print it with a backslash: `##\[name]` and `:\:name::`.
+The report does the same.
+
 ### Report
 
 The report is Markdown. It has the same facts as the output: the result, a row for each metric, the stale,

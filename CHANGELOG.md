@@ -10,6 +10,11 @@ A change of `key_version` makes every recording stale. Such a change is always l
 
 There is no release yet. The current `key_version` is 1.
 
+### Fixed
+
+- The output and the report cannot hold a GitHub command, such as `##[add-mask]` or `::error::`, from a
+  file of a pull request. evalpin prints a backslash in such a text.
+
 ### Added
 
 - `evalpin check` replays the committed recordings with no network call and no API key. It fails

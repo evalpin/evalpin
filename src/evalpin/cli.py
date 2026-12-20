@@ -59,13 +59,13 @@ def _console(*, stderr: bool) -> Console:
 
 
 def _safe_text(text: str, encoding: str = "utf-8") -> str:
-    """Return the text that may leave the process: redacted, and always encodable.
+    """Return the text that may leave the process: redacted, with no GitHub command, encodable.
 
     A character that the encoding does not have becomes a visible escape, so the strict stdout
     never raises UnicodeEncodeError. Examples: a lone surrogate (a path from git with bytes that
     are not UTF-8) is ``\\udcxx``, and ``\u00e9`` is ``\\xe9`` on an ASCII stdout.
     """
-    safe = errors.redact(text)
+    safe = errors.escape_commands(errors.redact(text))
     try:
         safe.encode(encoding)
     except UnicodeEncodeError:
@@ -220,7 +220,7 @@ class _Run:
 
 
 class _SafeStream:
-    """A text stream that redacts every write. All other attributes are the ones of the real stream.
+    """A text stream that makes every write safe. All other attributes are the ones of the real stream.
 
     Every text of the process passes here: the output of the commands, the help of typer, and
     also warnings, log lines and tracebacks, because they all write to ``sys.stderr`` (03
