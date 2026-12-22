@@ -423,3 +423,34 @@ def test_exception_text_with_newline_stays_on_one_line() -> None:
         render_suite(env, files)
     (issue,) = info.value.issues
     assert issue.problem == 'case "c-1": the template failed: first second. Correct the template.'
+
+
+MEMORY = "it needs too much memory. Correct the template."
+
+
+def test_template_that_needs_too_much_memory_names_the_cause() -> None:
+    # No computer has 10**18 bytes, so the request fails at once and uses no memory.
+    files = make_files(["{{ text * count }}"], [("c-1", {"text": "a", "count": 10**18})])
+    with pytest.raises(ConfigError) as info:
+        render_suite(make_environment(), files)
+    (issue,) = info.value.issues
+    assert issue.problem == f'case "c-1": the template failed: {MEMORY}'
+
+
+def test_too_much_memory_after_the_render_and_in_the_compiler(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def full(*_args: object) -> None:
+        raise MemoryError
+
+    files = make_files(["a"], [("c-1", {})])
+    with monkeypatch.context() as patch:
+        patch.setattr("evalpin.render.normalize", full)
+        with pytest.raises(ConfigError) as info:
+            render_suite(make_environment(), files)
+    assert info.value.issues[0].problem == f'case "c-1": the template failed: {MEMORY}'
+    env = make_environment()
+    monkeypatch.setattr(env, "from_string", full)
+    with pytest.raises(ConfigError) as info:
+        render_suite(env, files)
+    assert info.value.issues[0].problem == f"the template cannot be compiled: {MEMORY}"

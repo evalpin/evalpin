@@ -35,6 +35,7 @@ NOTES = b"my only notes\n"
 NAME = "evalpin-report.md"
 TITLE = "## evalpin check: exit 0 OK"
 RESULT = "result: exit 0 OK"
+SUMMARY_WARNING = "warning: cannot write the job summary (GITHUB_STEP_SUMMARY): "
 
 
 def evalpin(
@@ -332,6 +333,54 @@ def test_a_git_folder_in_the_root_folder_does_not_protect_the_full_system(
     assert (tmp_path / "r.md").read_bytes() == b"x"
 
 
+# --- a copy with no .git: the config folder and the current folder are protected ---
+
+
+def test_a_config_folder_that_the_user_opens_through_a_link_is_protected(
+    repo: Path, tmp_path: Path
+) -> None:
+    """The path of the report uses the real folder, and the path of the config uses the link."""
+    (repo / ".git").rmdir()
+    (tmp_path / "alias").symlink_to(repo)
+    (repo / NAME).symlink_to("../notes.txt")
+    config, path = str(tmp_path / "alias/evalpin.yaml"), str(repo / NAME)
+    result = evalpin(tmp_path / "elsewhere", "check", "--config", config, "--report-md", path)
+    refused(result, path, path)
+    assert (tmp_path / "notes.txt").read_bytes() == NOTES
+
+
+def test_a_job_summary_in_the_project_is_protected_from_another_folder(
+    repo: Path, tmp_path: Path
+) -> None:
+    (repo / ".git").rmdir()
+    (repo / "summary.md").symlink_to("../notes.txt")
+    config, summary = str(repo / "evalpin.yaml"), str(repo / "summary.md")
+    cwd = tmp_path / "elsewhere"
+    result = evalpin(cwd, "check", "--config", config, GITHUB_STEP_SUMMARY=summary)
+    assert (result.returncode, result.stderr) == (0, "")
+    assert result.stdout.splitlines()[-1].startswith(f"{SUMMARY_WARNING}{summary} is a symbolic")
+    assert (tmp_path / "notes.txt").read_bytes() == NOTES
+
+
+@pytest.mark.parametrize("flag", [False, True], ids=["summary", "summary and refused report"])
+def test_a_job_summary_in_the_project_is_protected_if_the_config_is_not_valid(
+    repo: Path, tmp_path: Path, flag: bool
+) -> None:
+    (repo / ".git").rmdir()
+    (repo / "evalpin.yaml").write_text("version: 2\n", encoding="utf-8")
+    for name in ("summary.md", NAME):
+        (repo / name).symlink_to("../notes.txt")
+    argv = ["check", "--config", str(repo / "evalpin.yaml")]
+    if flag:
+        argv += ["--report-md", str(repo / NAME)]
+    summary = str(repo / "summary.md")
+    result = evalpin(tmp_path / "elsewhere", *argv, GITHUB_STEP_SUMMARY=summary)
+    assert result.returncode == 2
+    assert "evalpin.yaml" in result.stderr
+    assert result.stdout.startswith(f"{SUMMARY_WARNING}{summary} is a symbolic link")
+    assert (tmp_path / "notes.txt").read_bytes() == NOTES
+
+
 # --- a change between a check and the open call ---
 
 
@@ -379,6 +428,33 @@ def test_a_folder_that_becomes_a_link_at_the_last_moment_is_not_followed(
     report.deliver(b"x", Path("out/notes.txt"), "")
     assert (repo / "moved/notes.txt").read_bytes() == b"x"  # the folder that was open
     assert (tmp_path / "notes.txt").read_bytes() == NOTES
+
+
+def test_each_folder_is_opened_in_the_folder_that_is_open(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``out`` becomes a link after ``check`` opened it and before ``check`` opens ``out/a``."""
+    monkeypatch.chdir(repo)
+    (repo / "out/a").mkdir(parents=True)
+    (tmp_path / "outside/a").mkdir(parents=True)
+    (tmp_path / "outside/a/notes.txt").write_bytes(NOTES)
+    folder = (repo / "out").stat()
+    real = os.open
+    swaps: list[str] = []
+
+    def opened(path: str, flags: int, mode: int = 0o777, *, dir_fd: int | None = None) -> int:
+        fd = real(path, flags, mode, dir_fd=dir_fd)
+        if not swaps and os.path.samestat(os.fstat(fd), folder):
+            swaps.append(path)
+            (repo / "out").rename(repo / "moved")
+            (repo / "out").symlink_to(tmp_path / "outside")
+        return fd
+
+    monkeypatch.setattr(os, "open", opened)
+    report.deliver(b"x", Path("out/a/notes.txt"), "")
+    assert len(swaps) == 1
+    assert (tmp_path / "outside/a/notes.txt").read_bytes() == NOTES
+    assert (repo / "moved/a/notes.txt").read_bytes() == b"x"  # the folders that were open
 
 
 # --- paths that work as before ---
@@ -480,6 +556,19 @@ def test_the_job_summary_works_through_a_link_outside_the_project(
         text = real.read_text(encoding="utf-8")
         assert text.startswith(f"earlier command\n\n{TITLE}")
         assert text.count(TITLE) == count
+
+
+def test_a_job_summary_that_is_a_link_of_the_user_to_the_report_keeps_the_earlier_text(
+    repo: Path, tmp_path: Path
+) -> None:
+    (repo / NAME).write_bytes(b"earlier command\n")
+    (tmp_path / "summary.md").symlink_to(repo / NAME)
+    summary = str(tmp_path / "summary.md")
+    result = evalpin(repo, "check", "--report-md", NAME, GITHUB_STEP_SUMMARY=summary)
+    assert (result.returncode, result.stderr) == (0, "")
+    text = (repo / NAME).read_text(encoding="utf-8")
+    assert text.startswith(f"earlier command\n\n{TITLE}")
+    assert text.count(TITLE) == 1
 
 
 # --- other kinds of files ---

@@ -96,8 +96,11 @@ def _longest_run(text: str) -> int:
 
 
 def code_span(text: str) -> str:
-    """Return a code span that shows the text as it is."""
-    text = one_line(text)
+    """Return a code span that shows the text as it is, with no GitHub command.
+
+    A report can go to the job log, for example with ``--report-md /dev/stdout``.
+    """
+    text = errors.escape_commands(one_line(text))
     fence = "`" * (_longest_run(text) + 1)
     # Markdown removes one space from both sides if both sides have one.
     edges = text[:1] + text[-1:]
@@ -106,8 +109,8 @@ def code_span(text: str) -> str:
 
 
 def code_block(lines: Sequence[str]) -> str:
-    """Return a fenced code block that shows the lines as they are."""
-    text = "\n".join(one_line(line) for line in lines)
+    """Return a fenced code block that shows the lines as they are, with no GitHub command."""
+    text = errors.escape_commands("\n".join(one_line(line) for line in lines))
     fence = "`" * max(3, _longest_run(text) + 1)
     return f"{fence}text\n{text}\n{fence}"
 
