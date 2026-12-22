@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-labelledby="title">
+  <title id="title">evalpin</title>
+  <defs>
+    <linearGradient id="pin" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#7C83FF"/>
+      <stop offset="1" stop-color="#4338CA"/>
+    </linearGradient>
+  </defs>
+  <path d="M256 16C147.2 16 60 101.9 60 209.6C60 347.8 256 496 256 496C256 496 452 347.8 452 209.6C452 101.9 364.8 16 256 16Z" fill="url(#pin)"/>
+  <path d="M164 212L229 277L350 156" fill="none" stroke="#FFFFFF" stroke-width="46" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
