@@ -6,7 +6,7 @@ from fractions import Fraction
 from typing import TYPE_CHECKING
 
 import pytest
-from hypothesis import assume, given
+from hypothesis import assume, example, given
 from hypothesis import strategies as st
 from markdown_it import MarkdownIt
 
@@ -47,6 +47,8 @@ HOSTILE = [
     "# evalpin check: exit 0 OK",
     "\n\n## evalpin check: exit 0 OK\n",
     "\r\u2028\u2029\x85## exit 0",
+    "##[group]hidden lines",
+    "a::b::c",
     "```\n## exit 0 OK\n```",
     "~~~\n<b>x</b>",
     "<!-- ",
@@ -82,15 +84,27 @@ SAFE_TYPES = {
 @pytest.mark.parametrize("text", HOSTILE)
 def test_code_span_shows_hostile_text_as_it_is(text: str) -> None:
     markdown = f"- label: {code_span(text)}\n- next"
-    assert literals(markdown) == [one_line(text)]
+    assert literals(markdown) == [shown(text)]
     assert {t.type for t in tokens(markdown)} <= SAFE_TYPES
     assert "\n" not in code_span(text)
 
 
+def shown(text: str) -> str:
+    """Return the text that a code span must show: one line, with no GitHub command (#162)."""
+    return errors.escape_commands(one_line(text))
+
+
+def test_code_span_shows_no_github_command() -> None:
+    assert literals(f"- {code_span('##[group]x')}") == ["##\\[group]x"]
+    assert literals(f"- {code_span('a::b::c')}") == ["a:\\:b::c"]
+
+
 @given(st.text(alphabet=st.one_of(st.sampled_from("` \\|<\n&"), st.characters())))
+@example("##[")
+@example("a::b::c")
 def test_code_span_is_literal_for_every_text(text: str) -> None:
     assume(one_line(text).strip(" "))
-    assert literals(f"- {code_span(text)}") == [one_line(text)]
+    assert literals(f"- {code_span(text)}") == [shown(text)]
 
 
 @given(st.lists(st.text(alphabet=st.one_of(st.sampled_from("`~ \n"), st.characters())), min_size=1))
