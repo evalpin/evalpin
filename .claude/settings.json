@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "deny": [
+      "Read(.env)",
+      "Read(.env.*)",
+      "Edit(/examples/**/.evalpin/**)",
+      "Edit(/tests/vectors/**)",
+
+      "Bash(git *--hard*)",
+      "Bash(git clean *)",
+      "Bash(git restore *)",
+      "Bash(git *checkout -- *)",
+      "Bash(git *stash drop*)",
+      "Bash(git *stash clear*)",
+
+      "Bash(gh pr merge *)",
+      "Bash(gh api *merge*)",
+      "Bash(gh api *pending_deployments*)",
+      "Bash(gh release create *)",
+      "Bash(git *push *--tags*)",
+      "Bash(git *push *--follow-tags*)",
+      "Bash(git *push *refs/tags/*)",
+      "Bash(git *push * v0.*)",
+      "Bash(git *push * v1.*)",
+      "Bash(uv publish *)",
+      "Bash(twine upload *)"
+    ]
+  }
+}
