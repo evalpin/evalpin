@@ -22,3 +22,7 @@ htmlcov/
 # Local secrets: never commit these
 .env
 .env.*
+
+# Personal settings of Claude Code
+.claude/settings.local.json
+CLAUDE.local.md

@@ -8,6 +8,14 @@
 /examples/**/.evalpin/           @AbhiramVSA
 /examples/**/evalpin.yaml        @AbhiramVSA
 
+# Expected request keys. A change makes the recordings of all users stale.
+/tests/vectors/                  @AbhiramVSA
+
+# Rules for coding agents and for the review
+/.claude/                        @AbhiramVSA
+/CLAUDE.md                       @AbhiramVSA
+/REVIEW.md                       @AbhiramVSA
+
 # Supply chain, release, and the code that the required checks run
 /.github/                        @AbhiramVSA
 /scripts/                        @AbhiramVSA
