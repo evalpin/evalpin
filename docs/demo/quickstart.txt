@@ -1,0 +1,51 @@
+# 1. Check the example: 4 cases and a fake provider. No API key.
+$ cp -r evalpin/examples/quickstart demo
+$ cd demo
+$ evalpin check; echo "exit code: $?"
+suite qa (4 cases)
+  exact-answer 0.7500 >= min 0.7000 PASS
+notice: no base ref; only `min` is checked
+result: exit 0 OK
+exit code: 0
+
+# 2. Change the prompt. The recordings are now stale.
+$ sed -i.bak 's/Answer briefly/Answer in one word/' prompts/qa.yaml
+$ evalpin check; echo "exit code: $?"
+suite qa (4 cases)
+  no scores, because a recording is stale or missing
+STALE qa/q-1: request changed
+  changed: messages[0].content
+    - Answer briefly.
+    + Answer in one word.
+STALE qa/q-2: request changed
+  changed: messages[0].content
+    - Answer briefly.
+    + Answer in one word.
+STALE qa/q-3: request changed
+  changed: messages[0].content
+    - Answer briefly.
+    + Answer in one word.
+STALE qa/q-4: request changed
+  changed: messages[0].content
+    - Answer briefly.
+    + Answer in one word.
+Run `evalpin record`, then commit the files in .evalpin/.
+notice: no base ref; only `min` is checked
+result: exit 3 STALE (4 stale, 0 missing)
+exit code: 3
+
+# 3. Record again. The fake provider costs nothing.
+$ evalpin record; echo "exit code of record: $?"
+qa/q-1 completion ok 10 in, 1 out, $0.00
+qa/q-2 completion ok 11 in, 1 out, $0.00
+qa/q-3 completion ok 14 in, 1 out, $0.00
+qa/q-4 completion ok 11 in, 1 out, $0.00
+calls: 4, cost: $0.00, tokens: 46 in, 4 out, recordings written: 4
+qa/exact-answer 0.7500
+exit code of record: 0
+$ evalpin check; echo "exit code: $?"
+suite qa (4 cases)
+  exact-answer 0.7500 >= min 0.7000 PASS
+notice: no base ref; only `min` is checked
+result: exit 0 OK
+exit code: 0

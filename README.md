@@ -25,6 +25,10 @@ check proves, and what it does not prove.
 
 ## Quickstart
 
+![Terminal: evalpin check passes with exit code 0. After a change of the prompt, it fails with exit code 3, because 4 recordings are stale. After evalpin record with the fake provider, it passes again.](https://raw.githubusercontent.com/evalpin/evalpin/main/docs/demo/quickstart.gif)
+
+The [text copy of the GIF](https://github.com/evalpin/evalpin/blob/main/docs/demo/quickstart.txt) has the same commands and their output.
+
 You need `git` and [`uv`](https://docs.astral.sh/uv/). You do not need an API key.
 
 CI tests Linux only. macOS is expected to work, but CI does not test it. Windows is not tested.
