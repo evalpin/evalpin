@@ -160,7 +160,7 @@ def make_environment() -> ImmutableSandboxedEnvironment:
         finalize=_check_printable,
     )
     # ``random`` gives a different text on each run, so the request key would change.
-    # ``lipsum``, ``cycler`` and ``joiner`` are not needed (03 sections 7.1 and 9.4).
+    # ``lipsum``, ``cycler`` and ``joiner`` are not needed.
     del env.filters["random"]
     for name in ("lipsum", "cycler", "joiner"):
         del env.globals[name]
@@ -204,7 +204,7 @@ def render_suite(
                 f"(line {exc.lineno} of the content). Correct the template."
             )
             syntax_issues.append(ConfigIssue(file=file, path=path, problem=problem))
-        except Exception as exc:  # 03 section 9.4: wrap every render call
+        except Exception as exc:  # wrap every render call
             problem = f"the template cannot be compiled: {_reason(exc)}. Correct the template."
             syntax_issues.append(ConfigIssue(file=file, path=path, problem=problem))
     if syntax_issues:
@@ -229,7 +229,7 @@ def render_suite(
                     hint = "Check the vars of the case and the template."
                 issues.append(ConfigIssue(file=file, path=path, problem=f"{who}: {detail}. {hint}"))
                 continue
-            except Exception as exc:  # 03 section 9.4: wrap every render call
+            except Exception as exc:  # wrap every render call
                 problem = f"{who}: the template failed: {_reason(exc)}. Correct the template."
                 issues.append(ConfigIssue(file=file, path=path, problem=problem))
                 continue

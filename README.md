@@ -5,8 +5,8 @@ It fails a pull request when a recording is stale or when a score is too low. A 
 when it is below your minimum, or when it dropped too much from the base branch. `evalpin check`
 needs no API key and no account.
 
-> **Status: early development. There is no release yet.** The package is not on PyPI, and the file
-> formats can still change. Read the [limits](#limits) before you use it as a gate.
+> **Status: early development.** The file formats can still change in a 0.x release. Read the
+> [limits](#limits) before you use it as a gate.
 
 ## How it works
 
@@ -29,15 +29,15 @@ You need `git` and [`uv`](https://docs.astral.sh/uv/). You do not need an API ke
 
 CI tests Linux only. macOS is expected to work, but CI does not test it. Windows is not tested.
 
-### 1. Install from the source
+### 1. Install evalpin and get the example
 
 ```bash
-git clone --depth 1 https://github.com/evalpin/evalpin
-uv tool install ./evalpin
+uv tool install evalpin==0.1.0
+git clone --depth 1 --branch v0.1.0 https://github.com/evalpin/evalpin
 ```
 
-You can also use `pipx install ./evalpin`. `pipx` needs Python 3.12 or newer. If your shell does not
-find the command `evalpin`, run `uv tool update-shell` and open a new terminal.
+You can also use `pipx install evalpin==0.1.0`. `pipx` needs Python 3.12 or newer. If your shell does
+not find the command `evalpin`, run `uv tool update-shell` and open a new terminal.
 
 ### 2. Copy the example and check it
 
@@ -186,7 +186,7 @@ key in the environment variable `OPENAI_API_KEY`. Then run `evalpin record`.
 Commit `evalpin.yaml`, the prompts, the cases, and `.evalpin/` to your repository. Then copy this
 text to `.github/workflows/evalpin.yml`. The job has three steps, and it needs no secret. It runs
 `check` in the top folder of the repository. `fetch-depth: 0` gets the base branch, which `max_drop`
-needs. There is no release yet, so the job installs evalpin from a commit of this repository.
+needs.
 
 ```yaml
 name: evalpin
@@ -206,7 +206,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.15"
-      - run: uvx --from git+https://github.com/evalpin/evalpin@f64575804f6d7c049b3c6b3ff55733e2ad80beda evalpin check
+      - run: uvx evalpin==0.1.0 check
 ```
 
 Then make the job `check` a required status check. If not, a person can merge a red pull request.
@@ -246,8 +246,9 @@ new recordings.
   [Some changes give no such line](https://github.com/evalpin/evalpin/blob/main/docs/how-it-works.md#changes-of-cases-that-give-no-line).
 - There are two graders. `exact` compares the full reply with the expected text of the case, and
   `contains` looks for the expected text in the reply. No grader uses a model.
-- `record` was tested only with the `fake` provider and with a local test server. It was not tested
-  with a real provider yet.
+- `record` was tested with one real provider: the Claude API (`claude-opus-5-6`) through its
+  OpenAI-compatible endpoint, with `EVALPIN_ALLOWED_HOSTS=api.anthropic.com`. The spend cap, the call
+  cap, the cost, and a wrong key gave the expected results. It was not tested with the API of OpenAI.
 - Recordings have no signature. If a pull request changes the text of a recorded reply, `check`
   finds that only when the scores no longer match the score file. Read each change in `.evalpin/`
   before you merge.

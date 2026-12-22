@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import textwrap
+import tomllib
 from pathlib import Path
 from typing import Any, Final
 
@@ -19,7 +20,9 @@ ROOT: Final = Path(__file__).resolve().parents[2]
 TEXT: Final = (ROOT / "docs" / "ci-recipe.md").read_text(encoding="utf-8")
 README: Final = (ROOT / "README.md").read_text(encoding="utf-8")
 BIN: Final = Path(sys.executable).parent
-INSTALL: Final = re.compile(r"uvx --from git\+https://github\.com/evalpin/evalpin@[0-9a-f]{40} ")
+VERSION: Final = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"][
+    "version"
+]
 BLOCKS: Final[dict[str, str]] = {
     name: textwrap.dedent(body)
     for name, body in re.findall(
@@ -59,9 +62,10 @@ def steps(workflow: str, job: str) -> list[dict[str, Any]]:
 
 def command(workflow: str, job: str, part: str) -> str:
     """Return the one `run` text of a job that contains a text, with the installed evalpin."""
-    texts = [step["run"] for step in steps(workflow, job) if part in step.get("run", "")]
-    assert len(texts) == 1
-    return INSTALL.sub("", texts[0])
+    runs: list[str] = [step.get("run", "") for step in steps(workflow, job)]
+    texts = [text.replace(f"uvx evalpin=={VERSION} ", "evalpin ") for text in runs]
+    (found,) = [text for text in texts if part in text]
+    return found
 
 
 def shell(cwd: Path, script: str, **env: str) -> subprocess.CompletedProcess[str]:
@@ -159,11 +163,14 @@ def test_the_readme_has_the_check_job_of_the_page() -> None:
     assert workflows()["readme"] == workflows()["check"]
 
 
-def test_one_evalpin_commit_is_in_all_texts() -> None:
-    pins = re.findall(r"evalpin/evalpin@(\S+)", TEXT + README)
-    assert len(pins) == 6
-    assert len(set(pins)) == 1
-    assert re.fullmatch(r"[0-9a-f]{40}", pins[0])
+def test_all_texts_install_the_version_of_this_commit() -> None:
+    """A release changes the version in pyproject.toml, the README, and the recipe together."""
+    texts = TEXT + README
+    assert re.findall(r"evalpin==([^\s`]+)", texts) == [VERSION] * 8
+    assert re.findall(r"--branch (\S+) https://github\.com/evalpin/evalpin\n", texts) == [
+        f"v{VERSION}"
+    ]
+    assert "git+https" not in texts
 
 
 # --- the check job ---

@@ -19,6 +19,10 @@ concurrency:
 
 env:
   UV_VERSION: "0.13.15"
+  # SHA-256 of uv-x86_64-unknown-linux-gnu.tar.gz from the uv GitHub release 0.13.15.
+  # setup-uv v10.4.2 has no bundled checksum for this uv version, and require-checksums stops without one.
+  # Change it together with UV_VERSION. The runners are x86_64 Linux.
+  UV_SHA256: "0bfe1e1319fcf977189b2cae1e39de6525f9412714a580b5c6d209d03e7dceab"
   PYTHON_VERSION: "3.13"
 
 jobs:
@@ -61,6 +65,7 @@ jobs:
           version: ${{ env.UV_VERSION }}
           python-version: ${{ env.PYTHON_VERSION }}
           require-checksums: true
+          checksum: ${{ env.UV_SHA256 }}
           enable-cache: false # no cache in a release job
       - run: uv build
       - name: Write SHA256SUMS
@@ -154,6 +159,7 @@ jobs:
           version: ${{ env.UV_VERSION }}
           python-version: ${{ env.PYTHON_VERSION }}
           require-checksums: true
+          checksum: ${{ env.UV_SHA256 }}
           enable-cache: false # no cache in a release job
       - name: Install the version from PyPI (retry for up to 5 minutes for the index delay)
         env:

@@ -8,8 +8,6 @@ A change of `key_version` makes every recording stale. Such a change is always l
 
 ## [Unreleased]
 
-There is no release yet. The current `key_version` is 1.
-
 ### Fixed
 
 - The output and the report cannot hold a GitHub command, such as `##[add-mask]` or `::error::`, from a
@@ -22,6 +20,13 @@ There is no release yet. The current `key_version` is 1.
   exit 70, and the message said that evalpin has a bug.
 - If the TLS certificate of a provider is not valid, the message of `record` says it and gives the reason.
 - If a template needs too much memory, the message says it. Before, the message had no cause.
+
+## [0.1.0] - 2026-12-22
+
+The first release. The `key_version` is 1. The
+[limits](https://github.com/evalpin/evalpin/blob/main/README.md#limits) are in the README. `record` was
+tested with one real provider: the Claude API through its OpenAI-compatible endpoint
+([#106](https://github.com/evalpin/evalpin/issues/106)).
 
 ### Added
 

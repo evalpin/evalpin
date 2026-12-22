@@ -66,8 +66,9 @@ Bad:
   with exit 5 ([#94](https://github.com/evalpin/evalpin/issues/94)).
 - evalpin refuses params that it cannot support, for example `stream`, `n`, and `tools`. The reference has
   [the full list](../reference.md#params).
-- The tests use simulated HTTP replies. We did not test `record` with a real provider yet
-  ([#106](https://github.com/evalpin/evalpin/issues/106)).
+- The tests use simulated HTTP replies. One manual test used a real provider: the Claude API through its
+  OpenAI-compatible endpoint ([#106](https://github.com/evalpin/evalpin/issues/106)). We did not test
+  the API of OpenAI.
 
 ## Sources
 

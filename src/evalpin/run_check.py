@@ -263,7 +263,7 @@ def _short_metric_line(metric: MetricScore) -> str:
 
 
 def _metric_lines(item: GatedMetric, width: int) -> list[str]:
-    """Return the row of one metric (02 section 5.3), then one line for each rule that fails."""
+    """Return the row of one metric, then one line for each rule that fails."""
     metric, gate = item.metric, item.metric.gate
     min_e4 = None if gate is None else gate.min_e4
     max_drop_e4 = None if gate is None else gate.max_drop_e4

@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
 
 class ExitCode(IntEnum):
-    """Process exit codes (02 section 5.7). Names and values are public and frozen."""
+    """Process exit codes. Names and values are public and frozen."""
 
     OK = 0
     GATE_FAILED = 1
@@ -39,7 +39,7 @@ _INVISIBLE_CATEGORIES: Final = frozenset({"Cf", "Zl", "Zp"})
 _UNKNOWN_ERROR: Final = "unknown error"
 _DOUBLE_COLON: Final = re.compile(":(?=:)")  # the first colon, so ":::" has two of them
 
-# What replaces the value of a secret in every text that leaves the process (03 section 9.2).
+# What replaces the value of a secret in every text that leaves the process.
 REDACTED: Final = "***"
 _BEARER_PREFIX: Final = "Bearer "
 # value -> the forms in which the value can occur in a text (see `_forms`)
@@ -158,7 +158,7 @@ class Findings:
 
 
 def exit_code(findings: Findings) -> ExitCode:
-    """Return the exit code for the findings. Precedence (D-014): 2, 70, 5, 4, 3, 1, 0."""
+    """Return the exit code for the findings. Precedence: 2, 70, 5, 4, 3, 1, 0."""
     for code, present in (
         (ExitCode.USAGE_ERROR, findings.usage),
         (ExitCode.INTERNAL_ERROR, findings.internal),
@@ -277,7 +277,7 @@ class CliUsageError(UsageError):
 class ConfigIssue:
     """One problem in a config file. The problem text holds the fix, when there is one.
 
-    The shape is the one that config.py uses (D-CTO-04): ``render`` adds no period.
+    The shape is the one that config.py uses: ``render`` adds no period.
     """
 
     file: str
@@ -362,7 +362,7 @@ class ProviderFailure(EvalpinError):  # noqa: N818
 def ensure_no_secret(text: str, *, where: str) -> None:
     """Raise LiveRulesError (exit 2) if the text holds the value of a registered secret.
 
-    The record pipeline calls this before it writes a recording (03 section 9.2). The
+    The record pipeline calls this before it writes a recording. The
     message never holds the secret.
     """
     if contains_secret(text):
