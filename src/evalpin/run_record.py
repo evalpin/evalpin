@@ -1,7 +1,6 @@
 """The ``record`` pipeline: call the provider for each stale or missing case, then score.
 
-Only this module imports ``evalpin.providers``, and only inside a function body
-(03 section 5.4).
+Only this module imports ``evalpin.providers``, and only inside a function body.
 """
 
 import errno
@@ -57,7 +56,7 @@ from evalpin.scoring import MetricScore, format_units
 if TYPE_CHECKING:
     from evalpin.providers import Provider
 
-# The provider refused the request, so it bills nothing (02 section 11.1 rule 4).
+# The provider refused the request, so it bills nothing.
 _FREE_STATUSES = frozenset({400, 401, 403, 404, 429})
 _ZERO_PRICE = ModelPrice.model_construct(input_per_mtok=Decimal(0), output_per_mtok=Decimal(0))
 
@@ -110,8 +109,8 @@ def _summary(ledger: Ledger, tokens_in: int, tokens_out: int, written: int) -> s
 
 
 def _failed_attempt_cost(exc: Exception, worst: Decimal, price: ModelPrice) -> Decimal:
-    """Cost of one failed attempt (03 section 5.3): what the provider can have charged."""
-    import evalpin.providers as providers  # lazy import: see 03 section 5.4
+    """Cost of one failed attempt: what the provider can have charged."""
+    import evalpin.providers as providers  # lazy import
 
     if isinstance(exc, providers.MalformedResponse):
         return usage_cost(exc.usage, price) if exc.usage is not None else worst
@@ -132,7 +131,7 @@ def _key_problem(
     provider_id: str, config: OpenAICompatibleProviderConfig, environ: Mapping[str, str]
 ) -> str | None:
     """Return why the API key cannot be used, with the config field but never a value."""
-    from evalpin.providers.openai_compat import key_host_problem  # lazy import: 03 section 5.4
+    from evalpin.providers.openai_compat import key_host_problem  # lazy import
 
     host_problem = key_host_problem(config.base_url, environ)
     if host_problem is not None:
@@ -415,7 +414,7 @@ def run_record(
         _probe_write(call.path, f"recording {call.display}")
     _probe_write(score_file_path(plan.project.loaded.root), _score_file_name(plan))
 
-    import evalpin.providers as providers  # lazy import: see 03 section 5.4
+    import evalpin.providers as providers  # lazy import
 
     built: dict[str, providers.Provider] = {}
     try:

@@ -1,7 +1,7 @@
 """Key material, canonical JSON, and the request key (#8).
 
 The request key decides if a committed recording is fresh or stale. A change of any rule
-here changes keys. So it is a breaking change and needs a new ``KEY_VERSION`` (02 section 8.3).
+here changes keys. So it is a breaking change and needs a new ``KEY_VERSION``.
 """
 
 import hashlib
@@ -31,7 +31,7 @@ def normalize_base_url(url: str) -> str:
 def build_key_material(
     suite: SuiteConfig, provider: ProviderConfig, messages: Sequence[Message]
 ) -> dict[str, JsonValue]:
-    """Build the key material of one model call (02 section 8.1)."""
+    """Build the key material of one model call."""
     object_params = _object_params(suite.params)
     material: dict[str, JsonValue] = {
         "key_version": KEY_VERSION,
@@ -132,7 +132,7 @@ FINGERPRINT_VERSION: Final = 1
 
 
 def grader_fingerprint(type_name: str, grader_id: str, options: Mapping[str, JsonValue]) -> str:
-    """Return ``sha256:`` and the digest of the canonical grader data (02 section 8.4)."""
+    """Return ``sha256:`` and the digest of the canonical grader data."""
     material: dict[str, JsonValue] = {
         "fingerprint_version": FINGERPRINT_VERSION,
         "id": grader_id,

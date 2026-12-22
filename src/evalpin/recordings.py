@@ -1,7 +1,7 @@
 """Recording files: write, read, and classify (#9).
 
 A recording is a committed file. ``check`` replays it with no network. So a write is atomic
-and the bytes of a recording are the same for the same input (02 section 7.5).
+and the bytes of a recording are the same for the same input.
 """
 
 import json

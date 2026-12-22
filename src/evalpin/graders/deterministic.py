@@ -1,4 +1,4 @@
-"""Deterministic graders (02 section 9.1)."""
+"""Deterministic graders."""
 
 import re
 from fractions import Fraction

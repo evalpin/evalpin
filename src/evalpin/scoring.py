@@ -1,4 +1,4 @@
-"""Exact scoring in units of 0.0001 (02 section 9.2). Pure code, no I/O.
+"""Exact scoring in units of 0.0001. Pure code, no I/O.
 
 All sums are ``Fraction``. The only rounding is the one in ``to_units``, half up.
 """
@@ -146,7 +146,7 @@ class NotCompared(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class GatedMetric:
-    """One metric, its base score, and the result of each gate rule (02 section 9.3).
+    """One metric, its base score, and the result of each gate rule.
 
     ``delta_e4`` is set if, and only if, the score is compared with the base score.
     """

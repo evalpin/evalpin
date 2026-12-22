@@ -71,7 +71,6 @@ Bad:
   ([#62](https://github.com/evalpin/evalpin/issues/62)). The options `check --write-scores`
   ([#90](https://github.com/evalpin/evalpin/issues/90)) and `record --all`
   ([#103](https://github.com/evalpin/evalpin/issues/103)) are planned too.
-- evalpin has no release yet. So the [CI recipe](../ci-recipe.md) installs it from a commit.
 
 ## Sources
 

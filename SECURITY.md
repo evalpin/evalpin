@@ -74,8 +74,8 @@ not start legal action against you for that research.
 
 ## Verify a release
 
-Each release on PyPI has a build provenance attestation. After the first release, verify a
-downloaded file with the GitHub CLI:
+Each release on PyPI has a build provenance attestation. Verify a downloaded file with the GitHub
+CLI:
 
 ```bash
 gh attestation verify evalpin-<version>-py3-none-any.whl --repo evalpin/evalpin
