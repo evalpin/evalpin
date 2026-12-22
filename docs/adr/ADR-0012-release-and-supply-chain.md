@@ -74,8 +74,7 @@ Bad:
 
 ## State on 2026-12-20
 
-- The workflow `release.yml` has the jobs of decisions 2 to 5, but no release ran yet. A rehearsal is open
-  ([#37](https://github.com/evalpin/evalpin/issues/37)).
+- The workflow `release.yml` has the jobs of decisions 2 to 5.
 - The rulesets, the environment `pypi`, immutable releases, and the scans are on. The required checks are
   `ci-result`, `dco`, `zizmor`, `pip-audit`, and `secret-scan`.
 - The first text had a check for the titles of pull requests. We removed it, because no tool reads the titles.

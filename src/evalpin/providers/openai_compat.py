@@ -1,6 +1,6 @@
 """The ``openai-compatible`` provider: one HTTP call to a chat-completions endpoint.
 
-This is the only module that imports httpx (03 section 5.1). The safety rules:
+This is the only module that imports httpx. The safety rules:
 
 - The API key goes only in the ``Authorization`` header, and only to an allowed host.
 - The client never follows a redirect and ignores proxy and certificate variables.
@@ -72,7 +72,7 @@ def _host_of(base_url: str) -> str | None:
 def key_host_problem(base_url: str, environ: Mapping[str, str]) -> str | None:
     """Return None if the API key can go to this URL, else a one-sentence problem with a fix.
 
-    The config check rejects userinfo, a query, and a fragment first (02 section 7.7).
+    The config check rejects userinfo, a query, and a fragment first.
     This function checks them again, because httpx sends userinfo as Basic auth.
     """
     try:

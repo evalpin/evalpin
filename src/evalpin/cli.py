@@ -1,8 +1,8 @@
 """Command-line shell of evalpin: the typer app, the top-level handler, and exit codes.
 
-Exit codes are the public contract of evalpin (02 section 5.7). Every outcome of ``main``
+Exit codes are the public contract of evalpin. Every outcome of ``main``
 maps to one code, every error prints in the one line form of ``evalpin.errors``, and no
-Python traceback reaches the user (03 sections 8.3 to 8.5).
+Python traceback reaches the user.
 """
 
 from __future__ import annotations
@@ -74,7 +74,7 @@ def _safe_text(text: str, encoding: str = "utf-8") -> str:
 
 
 def _write_stdout(text: str) -> None:
-    """Write one line to stdout. A closed pipe never changes the exit code (03 section 8.3)."""
+    """Write one line to stdout. A closed pipe never changes the exit code."""
     try:
         _console(stderr=False).print(_safe_text(text))
     except BrokenPipeError:
@@ -223,8 +223,8 @@ class _SafeStream:
     """A text stream that redacts every write. All other attributes are the ones of the real stream.
 
     Every text of the process passes here: the output of the commands, the help of typer, and
-    also warnings, log lines and tracebacks, because they all write to ``sys.stderr`` (03
-    section 9.2). The stream keeps an incomplete line until the line or a flush ends it, so a
+    also warnings, log lines and tracebacks, because they all write to ``sys.stderr``. The
+    stream keeps an incomplete line until the line or a flush ends it, so a
     secret that arrives in two writes is still found.
 
     ``error`` is the last EPIPE of the stream. Typer turns an EPIPE on any stream into
@@ -328,7 +328,7 @@ def _from_click_error(exc: ClickException, args: list[str]) -> errors.CliUsageEr
 
 def _report(exc: errors.EvalpinError) -> int:
     if exc.exit_code == errors.ExitCode.INTERNAL_ERROR:
-        # a bare EvalpinError is a bug: print the bug-report line (03 section 8.5)
+        # a bare EvalpinError is a bug: print the bug-report line
         _write_stderr(errors.internal_error_line(exc))
         return int(exc.exit_code)
     for line in errors.error_lines(exc):
@@ -400,14 +400,14 @@ def _dispatch(args: list[str], run: _Run, stdout: _SafeStream | None) -> int:
         # evalpin code never calls sys.exit. Typer does it, after it caught an EPIPE on ANY
         # stream. All command output goes through _write_stdout, which never lets an EPIPE
         # out, so an EPIPE here is typer help output or another stream. Only the error that
-        # stdout raised keeps the exit code (03 section 8.3); another stream is a bug.
+        # stdout raised keeps the exit code; another stream is a bug.
         cause = exc.__context__
         if cause is not None and stdout is not None and cause is stdout.error:
             return int(errors.ExitCode.OK)
         # Any other exit comes from a library: treat it as an unexpected error. Name the
         # real cause when it is an OS error (for example a broken pipe to a child process).
         return _report_internal(cause if isinstance(cause, OSError) else exc)
-    except Exception as exc:  # every unexpected error ends here (03 section 8.5)
+    except Exception as exc:  # every unexpected error ends here
         return _report_internal(exc)
     else:
         code = result if isinstance(result, int) else int(errors.ExitCode.OK)

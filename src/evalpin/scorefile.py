@@ -1,4 +1,4 @@
-"""The score file ``.evalpin/scores.json``: build, write, read, and compare (02 section 7.6).
+"""The score file ``.evalpin/scores.json``: build, write, read, and compare.
 
 The file is committed and ``check`` compares it with the scores from the recordings. Every
 number is an integer in units of 0.0001, and the bytes are the same for the same input.

@@ -3,8 +3,7 @@
 This page describes the commands, the config file, the other files of a project, the exit codes, and
 the request key.
 
-There is no release yet, so a format can still change. The [changelog](../CHANGELOG.md) lists each
-change.
+A format can still change in a 0.x release. The [changelog](../CHANGELOG.md) lists each change.
 
 A test runs the examples on this page. It also compares the field tables with the code, and the tables of
 flags with `--help`.
@@ -528,7 +527,7 @@ not finite, and more than 64 nested levels.
 ```json
 {
   "cost_usd": 0,
-  "evalpin_version": "0.0.0",
+  "evalpin_version": "0.1.0",
   "format_version": 1,
   "key_material": {
     "base_url": null,
@@ -618,7 +617,7 @@ same reply gives the same bytes.
 <!-- example: scores -->
 ```json
 {
-  "evalpin_version": "0.0.0",
+  "evalpin_version": "0.1.0",
   "format_version": 1,
   "suites": {
     "math": {

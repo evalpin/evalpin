@@ -1,4 +1,4 @@
-"""Base ref resolution, the base score file, and the changed recordings (02 section 5.4).
+"""Base ref resolution, the base score file, and the changed recordings.
 
 This is the only module of the package that starts a child process. It starts only `git`, with a
 fixed argument list. Every git call goes through `_run_git`. The child environment has no
@@ -328,7 +328,7 @@ def resolve_commit(config_dir: Path, ref: str) -> BaseCommit:
     branch = ref.removeprefix("refs/").removeprefix("remotes/")
     if branch.startswith(_ORIGIN) and _is_plain_branch(branch.removeprefix(_ORIGIN)):
         branch = branch.removeprefix(_ORIGIN)
-        # The text of 02 section 5.4. The fix ends with the command, with no period.
+        # The fix ends with the command, with no period.
         raise BaseRefError(
             f"base ref `{ref}` not found",
             fix=(
@@ -337,7 +337,7 @@ def resolve_commit(config_dir: Path, ref: str) -> BaseCommit:
                 f"+refs/heads/{branch}:refs/remotes/origin/{branch}"
             ),
         )
-    # 02 section 5.4: for a ref that is not origin/<branch>, say only that it is not found.
+    # For a ref that is not origin/<branch>, say only that it is not found.
     raise BaseRefError(f"base ref `{ref}` not found", fix="Check the value of --base-ref.")
 
 

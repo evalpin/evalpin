@@ -65,8 +65,7 @@ Bad:
 
 - The example job, the job summary, and the limit of 500 KiB are in the code and in the docs. `check` can also
   write the report to a file with `--report-md`.
-- There is no release yet, so the example job installs evalpin from a commit. The setting for immutable releases
-  is on.
+- The setting for immutable releases is on.
 - The Action ([#30](https://github.com/evalpin/evalpin/issues/30)), a JSON report
   ([#61](https://github.com/evalpin/evalpin/issues/61)), and comments on the pull request
   ([#66](https://github.com/evalpin/evalpin/issues/66)) are planned.
