@@ -837,7 +837,7 @@ def load_cases(
     text = read_text(path, display)
     issues: list[ConfigIssue] = []
     cases: list[Case] = []
-    seen_ids: set[str] = set()
+    first_id_lines: dict[str, int] = {}
     for n, raw in enumerate(text.split("\n"), start=1):
         line = raw.removesuffix("\r")
         if not line.strip(" \t\r"):
@@ -851,10 +851,15 @@ def load_cases(
             continue
         if _RESERVED_NAME.match(case.id):
             issues.append(_issue(display, f"line {n}", _reserved_problem(case.id)))
-        if case.id.lower() in seen_ids:
-            message = f"duplicate id {_quote(case.id)}. Use a unique id."
+        id_key = case.id.lower()
+        first_line = first_id_lines.get(id_key)
+        if first_line is not None:
+            message = (
+                f"duplicate id {_quote(case.id)}, first used in line {first_line}. Use a unique id."
+            )
             issues.append(ConfigIssue(file=display, path=f"line {n}: id", problem=message))
-        seen_ids.add(case.id.lower())
+        else:
+            first_id_lines[id_key] = n
         if require_expected and case.expected is None:
             message = (
                 f'case {_quote(case.id)} has no "expected". The {grader_type} grader needs it.'
