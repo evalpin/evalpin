@@ -246,8 +246,9 @@ new recordings.
   [Some changes give no such line](https://github.com/evalpin/evalpin/blob/main/docs/how-it-works.md#changes-of-cases-that-give-no-line).
 - There are two graders. `exact` compares the full reply with the expected text of the case, and
   `contains` looks for the expected text in the reply. No grader uses a model.
-- `record` was tested only with the `fake` provider and with a local test server. It was not tested
-  with a real provider yet.
+- `record` was tested with one real provider: the Claude API (`claude-opus-5-6`) through its
+  OpenAI-compatible endpoint, with `EVALPIN_ALLOWED_HOSTS=api.anthropic.com`. The spend cap, the call
+  cap, the cost, and a wrong key gave the expected results. It was not tested with the API of OpenAI.
 - Recordings have no signature. If a pull request changes the text of a recorded reply, `check`
   finds that only when the scores no longer match the score file. Read each change in `.evalpin/`
   before you merge.

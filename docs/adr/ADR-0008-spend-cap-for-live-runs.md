@@ -72,8 +72,9 @@ Bad:
 - A failed call stops the run with exit 5. evalpin does not repeat a call. Retries
   ([#94](https://github.com/evalpin/evalpin/issues/94)) and `record --dry-run`
   ([#95](https://github.com/evalpin/evalpin/issues/95)) are planned.
-- We tested the spend cap with simulated replies only. A test with a real provider is open
-  ([#106](https://github.com/evalpin/evalpin/issues/106)).
+- We tested the spend cap with simulated replies and with one real provider: the Claude API through its
+  OpenAI-compatible endpoint ([#106](https://github.com/evalpin/evalpin/issues/106)). The cost in the
+  recordings was equal to the tokens multiplied by the price.
 
 ## Sources
 

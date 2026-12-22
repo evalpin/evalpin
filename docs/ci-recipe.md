@@ -333,7 +333,8 @@ jobs:
   zizmor. CI runs `evalpin check` with the job summary on GitHub for each pull request of this repository.
 - We did not run these parts on GitHub: the installation with `uvx`, a merge queue, the live refresh
   workflow, its environment, and the two artifact actions.
-- We did not test `record` with a real provider.
+- We tested `record` with one real provider: the Claude API through its OpenAI-compatible endpoint.
+  We did not test it with the API of OpenAI.
 - The statements about events, secrets, tokens, and branch rules are from the documentation of GitHub.
 - The installation does not lock the dependencies of evalpin. A bad version of a dependency can read the
   key in the record step.
