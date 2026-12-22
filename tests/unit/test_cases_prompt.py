@@ -336,7 +336,25 @@ def test_duplicate_id(tmp_path: Path) -> None:
         '{"id": "q-001", "vars": {}}\n{"id": "q-002", "vars": {}}\n\n{"id": "q-001", "vars": {}}\n'
     )
     line = one_line(tmp_path, text)
-    assert line == 'error: cases/c.jsonl: line 4: id: duplicate id "q-001". Use a unique id.'
+    assert line == (
+        'error: cases/c.jsonl: line 4: id: duplicate id "q-001", first used in line 1. '
+        "Use a unique id."
+    )
+
+
+def test_each_later_duplicate_names_the_first_line(tmp_path: Path) -> None:
+    text = (
+        '{"id": "q-001", "vars": {}}\n'
+        '{"id": "q-002", "vars": {}}\n'
+        '{"id": "q-001", "vars": {}}\n'
+        '{"id": "q-001", "vars": {}}\n'
+    )
+    assert cases_lines(tmp_path, text) == [
+        'error: cases/c.jsonl: line 3: id: duplicate id "q-001", first used in line 1. '
+        "Use a unique id.",
+        'error: cases/c.jsonl: line 4: id: duplicate id "q-001", first used in line 1. '
+        "Use a unique id.",
+    ]
 
 
 def test_require_expected(tmp_path: Path) -> None:
@@ -371,7 +389,8 @@ def test_all_issues_of_the_file_are_collected(tmp_path: Path) -> None:
     assert cases_lines(tmp_path, text) == [
         "error: cases/c.jsonl: line 1: not valid JSON: Expecting value (column 1). "
         "Write one JSON object on each line.",
-        'error: cases/c.jsonl: line 3: id: duplicate id "q-001". Use a unique id.',
+        'error: cases/c.jsonl: line 3: id: duplicate id "q-001", first used in line 2. '
+        "Use a unique id.",
         "error: cases/c.jsonl: line 4: a case must be a JSON object.",
     ]
 
