@@ -1,12 +1,63 @@
-# evalpin
+<p align="center">
+  <img src="https://raw.githubusercontent.com/evalpin/evalpin/main/docs/assets/logo.svg" alt="evalpin logo" width="112">
+</p>
 
-A pull-request gate for LLM changes. evalpin replays pinned recordings with zero provider calls.
-It fails a pull request when a recording is stale or when a score is too low. A score is too low
-when it is below your minimum, or when it dropped too much from the base branch. `evalpin check`
-needs no API key and no account.
+<h1 align="center">evalpin</h1>
+
+<p align="center">
+  <strong>A pull-request gate for LLM changes.</strong><br>
+  Pin the model replies, replay them in CI, and fail the pull request when a score drops.
+</p>
+
+<p align="center">
+  <a href="https://pypi.org/project/evalpin/"><img src="https://img.shields.io/pypi/v/evalpin.svg" alt="PyPI version"></a>
+  <a href="https://pypi.org/project/evalpin/"><img src="https://img.shields.io/pypi/pyversions/evalpin.svg" alt="Supported Python versions"></a>
+  <a href="https://github.com/evalpin/evalpin/actions/workflows/ci.yml"><img src="https://github.com/evalpin/evalpin/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
+  <a href="https://github.com/evalpin/evalpin/blob/main/LICENSE"><img src="https://img.shields.io/github/license/evalpin/evalpin.svg" alt="License: Apache-2.0"></a>
+</p>
+
+<p align="center">
+  <a href="#quickstart">Quickstart</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#run-the-check-in-ci">CI setup</a> ·
+  <a href="https://github.com/evalpin/evalpin/blob/main/docs/reference.md">Reference</a> ·
+  <a href="#limits">Limits</a> ·
+  <a href="#contributing">Contributing</a>
+</p>
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/evalpin/evalpin/main/docs/demo/quickstart.gif" alt="Terminal: evalpin check passes with exit code 0. After a change of the prompt, it fails with exit code 3, because 4 recordings are stale. After evalpin record with the fake provider, it passes again." width="720">
+</p>
+
+<p align="center">
+  <i>The quickstart: a pass, a fail after a prompt change, and a pass after <code>evalpin record</code>.
+  Read the <a href="https://github.com/evalpin/evalpin/blob/main/docs/demo/quickstart.txt">text copy</a>.</i>
+</p>
+
+evalpin replays pinned recordings with zero provider calls. It fails a pull request when a recording
+is stale or when a score is too low. A score is too low when it is below your minimum, or when it
+dropped too much from the base branch. `evalpin check` needs no API key and no account.
 
 > **Status: early development.** The file formats can still change in a 0.x release. Read the
 > [limits](#limits) before you use it as a gate.
+
+
+## Highlights
+
+- **No model calls in CI.** `evalpin check` replays the committed recordings. It needs no network,
+  no API key, and no account.
+- **Stale recordings fail the check.** A change of the prompt, the model, the parameters, or the
+  `vars` of a case makes a recording stale. The check fails until you record again.
+- **A gate on the score.** Set a minimum score, a maximum drop from the base branch, or both.
+- **Model replies in the code review.** Each change of a reply is a diff in the pull request.
+- **A spend cap for new recordings.** `record` calculates the worst-case cost before the first call,
+  and it stops at your cap.
+- **One provider type for many APIs.** Any OpenAI-compatible endpoint works. evalpin sends the key
+  only to hosts that you permit.
+- **A small CI job.** Three steps and no secret. The [CI recipe](https://github.com/evalpin/evalpin/blob/main/docs/ci-recipe.md)
+  covers forks, merge queues, and new recordings.
+- **Verifiable releases.** Each release on PyPI comes from GitHub Actions with trusted publishing and
+  build provenance.
 
 ## How it works
 
@@ -24,10 +75,6 @@ works](https://github.com/evalpin/evalpin/blob/main/docs/how-it-works.md) explai
 check proves, and what it does not prove.
 
 ## Quickstart
-
-![Terminal: evalpin check passes with exit code 0. After a change of the prompt, it fails with exit code 3, because 4 recordings are stale. After evalpin record with the fake provider, it passes again.](https://raw.githubusercontent.com/evalpin/evalpin/main/docs/demo/quickstart.gif)
-
-The [text copy of the GIF](https://github.com/evalpin/evalpin/blob/main/docs/demo/quickstart.txt) has the same commands and their output.
 
 You need `git` and [`uv`](https://docs.astral.sh/uv/). You do not need an API key.
 
@@ -336,7 +383,7 @@ that caches repeated calls. (Checked on 2026-12-17.)
 **Use Braintrust instead when** you already use it, or when you want to compare experiments on a
 platform. Use it also when you write your evaluations in TypeScript or Go.
 
-## More
+## Documentation
 
 - [How evalpin works](https://github.com/evalpin/evalpin/blob/main/docs/how-it-works.md): the terms,
   the trust model, how to choose `min` and `max_drop`, and privacy
@@ -345,5 +392,19 @@ platform. Use it also when you write your evaluations in TypeScript or Go.
 - [CI recipe](https://github.com/evalpin/evalpin/blob/main/docs/ci-recipe.md): GitHub Actions,
   forks, and new recordings
 - [Changelog](https://github.com/evalpin/evalpin/blob/main/CHANGELOG.md)
-- [Security policy](https://github.com/evalpin/evalpin/blob/main/SECURITY.md)
-- License: [Apache-2.0](https://github.com/evalpin/evalpin/blob/main/LICENSE)
+
+## Contributing
+
+Contributions are welcome. Read the [contributing guide](https://github.com/evalpin/evalpin/blob/main/CONTRIBUTING.md)
+before you open a pull request. Each commit needs a `Signed-off-by` line.
+
+- Start with an issue that has the label
+  [good first issue](https://github.com/evalpin/evalpin/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22).
+- Ask questions and share ideas in [Discussions](https://github.com/evalpin/evalpin/discussions).
+- Report a security problem as the [security policy](https://github.com/evalpin/evalpin/blob/main/SECURITY.md)
+  says. Do not open a public issue for it.
+- All people in the project follow the [code of conduct](https://github.com/evalpin/evalpin/blob/main/CODE_OF_CONDUCT.md).
+
+## License
+
+evalpin is licensed under the [Apache License 2.0](https://github.com/evalpin/evalpin/blob/main/LICENSE).
