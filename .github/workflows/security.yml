@@ -94,6 +94,10 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
+          # gitleaks exits with 0 when git refuses the range, and then it scans no commit.
+          # git rev-list stops the job first if a commit of the range is not in the clone.
+          commits="$(git rev-list --count "${BASE_SHA}..${HEAD_SHA}")"
+          echo "commits in the range: ${commits}"
           "$RUNNER_TEMP/bin/gitleaks" git --no-banner --redact --verbose --exit-code 1 \
             --log-opts="${BASE_SHA}..${HEAD_SHA}" .
       - name: Scan the full history

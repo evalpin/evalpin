@@ -169,7 +169,8 @@ The types are `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `build`, `ci`, 
 - **Version and changelog.** Do not change the version number or `CHANGELOG.md`. The maintainer does this
   for a release.
 - **AI tools.** You can use them. You must understand each line and be able to explain it. Your sign-off also
-  covers the text that a tool made.
+  covers the text that a tool made. Claude Code reads `CLAUDE.md` and the deny rules in
+  `.claude/settings.json`. The rules only refuse actions. They run no code on your computer.
 
 ## The review
 
