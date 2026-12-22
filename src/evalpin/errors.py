@@ -6,6 +6,7 @@ This module imports only the standard library. Every other module imports it.
 from __future__ import annotations
 
 import json
+import re
 import unicodedata
 from dataclasses import dataclass
 from enum import IntEnum
@@ -36,6 +37,7 @@ _MESSAGE_LIMIT: Final = 200
 _SENTENCE_END: Final = (".", "!", "?")
 _INVISIBLE_CATEGORIES: Final = frozenset({"Cf", "Zl", "Zp"})
 _UNKNOWN_ERROR: Final = "unknown error"
+_DOUBLE_COLON: Final = re.compile(":(?=:)")  # the first colon, so ":::" has two of them
 
 # What replaces the value of a secret in every text that leaves the process.
 REDACTED: Final = "***"
@@ -121,6 +123,25 @@ def redact(text: str) -> str:
 def contains_secret(text: str) -> bool:
     """Return True if any registered value occurs in the text, in any of its forms."""
     return any(form in text for forms in _SECRETS.values() for form in forms)
+
+
+def escape_commands(text: str) -> str:
+    """Put a backslash in each text that GitHub Actions reads as a command in a job log.
+
+    GitHub reads ``##[name]text`` at any place of a line, and ``::name::text`` at the start. Such
+    a command can hide lines of the log. A recording, a case, or a file name of a pull request can
+    hold this text. ``##[`` becomes ``##\\[``. In a line with two or more ``::``, all but the last
+    one become ``:\\:``, so a single ``std::vector`` stays. A second call changes nothing.
+    """
+    if "##[" not in text and "::" not in text:
+        return text
+    return "\n".join(_escape_commands_in_line(line) for line in text.split("\n"))
+
+
+def _escape_commands_in_line(line: str) -> str:
+    line = line.replace("##[", "##\\[")
+    last = max(line.rfind("::"), 0)
+    return _DOUBLE_COLON.sub(r":\\", line[:last]) + line[last:]
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

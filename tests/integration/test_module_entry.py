@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 from importlib.metadata import version
@@ -67,23 +68,35 @@ def test_python_dash_m_help_into_a_closed_pipe_exits_0() -> None:
     assert "Traceback" not in result.stderr
 
 
-def test_python_dash_m_stdout_on_a_full_disk_exits_70() -> None:
+@pytest.mark.parametrize("args", [["--version"], ["--help"], ["check"], ["record"]])
+def test_python_dash_m_stdout_on_a_full_disk_exits_2(args: list[str], tmp_path: Path) -> None:
+    """It is not a bug of evalpin, so no message says that. The job summary does not say it too."""
     full = Path("/dev/full")
     if not full.exists():
         pytest.skip("no /dev/full on this system")
+    project = tmp_path / "project"
+    shutil.copytree(Path(__file__).parents[2] / "examples/quickstart", project)
+    summary = tmp_path / "summary.md"
     with full.open("wb") as stdout:
-        result = subprocess.run(
-            [sys.executable, "-m", "evalpin", "--version"],
+        result = subprocess.run(  # noqa: S603 - fixed command, arguments come from the tests
+            [sys.executable, "-m", "evalpin", *args],
+            cwd=project,
+            env={**os.environ, "GITHUB_STEP_SUMMARY": str(summary)},
             stdout=stdout,
             stderr=subprocess.PIPE,
             text=True,
             check=False,
             timeout=60,
         )
-    assert result.returncode == 70, result.stderr
-    assert "internal error" in result.stderr
-    assert "Exception ignored" not in result.stderr
-    assert "Traceback" not in result.stderr
+    line = (
+        "error: cannot write to the standard output. No space left on device. "
+        "Make free space, or send the output to a different place.\n"
+    )
+    assert (result.returncode, result.stderr) == (2, line)
+    if args == ["check"]:
+        text = summary.read_text(encoding="utf-8")
+        assert text.startswith("## evalpin check: exit 2 USAGE_ERROR\n")
+        assert line in text
 
 
 def _script() -> Path:

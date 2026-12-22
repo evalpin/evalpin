@@ -8,6 +8,19 @@ A change of `key_version` makes every recording stale. Such a change is always l
 
 ## [Unreleased]
 
+### Fixed
+
+- The output and the report cannot hold a GitHub command, such as `##[add-mask]` or `::error::`, from a
+  file of a pull request. evalpin prints a backslash in such a text.
+- `record` does not write into a different project if a pull request replaces a folder in the path of
+  `--config` by a symbolic link (exit 2).
+- A `timeout_s` of more than 2147483 seconds is a config error (exit 2). Before, `record` stopped with
+  exit 70.
+- If the output goes to a full disk, the exit code is 2 and the message names the cause. Before, it was
+  exit 70, and the message said that evalpin has a bug.
+- If the TLS certificate of a provider is not valid, the message of `record` says it and gives the reason.
+- If a template needs too much memory, the message says it. Before, the message had no cause.
+
 ## [0.1.0] - 2026-12-22
 
 The first release. The `key_version` is 1. The

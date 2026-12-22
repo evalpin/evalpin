@@ -40,7 +40,7 @@ from evalpin.ledger import (
     worst_case_cost,
 )
 from evalpin.messages import JsonValue, ProviderRequest, ProviderResponse, Usage
-from evalpin.paths import recording_path, score_file_path
+from evalpin.paths import link_in_checkout, recording_path, score_file_path
 from evalpin.recordings import (
     Fresh,
     RecordingDataError,
@@ -263,6 +263,17 @@ def _announce_providers(planned: Sequence[_PlannedCall], emit: Callable[[str], N
         emit(f"provider {call.provider_id}: host {host}, key from {_key_field(call.provider_id)}")
 
 
+def _refuse_link_to_config(config: Path) -> None:
+    """Raise if a pull request can decide in which folder ``record`` writes."""
+    link = link_in_checkout(config.parent)
+    if link is not None:
+        raise UsageError(
+            f"cannot record with the config {config}",
+            why=f"{link} is a symbolic link, and a pull request can add such a link",
+            fix="Use a path with no link.",
+        )
+
+
 def _plan(config: Path, suites: Sequence[str], environ: Mapping[str, str]) -> _Plan:
     project = load_project(config, suites=suites)
     config_data = project.loaded.config
@@ -382,6 +393,7 @@ def run_record(
         raise CliUsageError("--max-cost must be more than 0", fix="Use a number above 0.")
     if max_calls is not None and max_calls < 1:
         raise CliUsageError("--max-calls must be at least 1", fix="Use a number of 1 or more.")
+    _refuse_link_to_config(config)
     plan = _plan(config, suites, environ)
     planned = plan.calls
     live = plan.project.loaded.config.live

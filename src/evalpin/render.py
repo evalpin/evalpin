@@ -52,6 +52,13 @@ def _one_line(text: str) -> str:
     return " ".join(text.split()).rstrip(".")
 
 
+def _reason(exc: Exception) -> str:
+    """Return the cause of a failed template on one line. A ``MemoryError`` has no text."""
+    if isinstance(exc, MemoryError):
+        return "it needs too much memory"
+    return _one_line(str(exc))
+
+
 class _Opaque:
     """Stands in for a Python object that has a memory address in its repr.
 
@@ -198,9 +205,7 @@ def render_suite(
             )
             syntax_issues.append(ConfigIssue(file=file, path=path, problem=problem))
         except Exception as exc:  # wrap every render call
-            problem = (
-                f"the template cannot be compiled: {_one_line(str(exc))}. Correct the template."
-            )
+            problem = f"the template cannot be compiled: {_reason(exc)}. Correct the template."
             syntax_issues.append(ConfigIssue(file=file, path=path, problem=problem))
     if syntax_issues:
         raise ConfigError(syntax_issues)
@@ -215,7 +220,7 @@ def render_suite(
         ):
             path = f"messages[{i}].content"
             try:
-                text = template.render(dict(case.vars))
+                text = normalize(template.render(dict(case.vars)))
             except jinja2.UndefinedError as exc:
                 detail = _one_line(exc.message or "")
                 if detail.endswith(" is undefined"):
@@ -225,11 +230,10 @@ def render_suite(
                 issues.append(ConfigIssue(file=file, path=path, problem=f"{who}: {detail}. {hint}"))
                 continue
             except Exception as exc:  # wrap every render call
-                detail = _one_line(str(exc))
-                problem = f"{who}: the template failed: {detail}. Correct the template."
+                problem = f"{who}: the template failed: {_reason(exc)}. Correct the template."
                 issues.append(ConfigIssue(file=file, path=path, problem=problem))
                 continue
-            messages.append(Message(role=prompt_message.role, content=normalize(text)))
+            messages.append(Message(role=prompt_message.role, content=text))
         rendered.append(tuple(messages))
     if issues:
         raise ConfigError(issues)

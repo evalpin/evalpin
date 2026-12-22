@@ -59,6 +59,10 @@ The output has these parts, in this order:
 
 Errors go to stderr. All other lines go to stdout.
 
+GitHub Actions reads a text such as `##[name]` or `::name::` in a job log as a command. A pull request can
+put such a text in a file. So `check` and `record` print it with a backslash: `##\[name]` and `:\:name::`.
+The report does the same.
+
 ### Report
 
 The report is Markdown. It has the same facts as the output: the result, a row for each metric, the stale,
@@ -124,6 +128,12 @@ evalpin does not delete these files. Delete them yourself, for example with `git
 
 - `record` does not call the provider for a fresh recording. To get a new reply for the same request, delete
   the recording first.
+- A pull request can add a symbolic link. So the folders in the path of `--config` must not be links after the
+  path enters a git checkout. If one is, `record` makes no call and writes nothing (exit 2). A link before
+  the checkout is permitted.
+- This rule and the rule for the [report](#report) do not protect you if you go with `cd` into a folder that a
+  pull request replaced by a link. evalpin then works in the target of the link, so look at the links of a pull
+  request first.
 - The two caps are in [Live](#live). A run that reaches a cap stops with exit 4. Run `record` again to
   continue.
 - The output has a line for each call, then the number of calls, the cost, and the tokens, and then each
@@ -331,7 +341,7 @@ These limits apply to `record` only.
 |-----|----------|------|
 | `max_cost_usd` | No | The spend cap of one run in USD. More than 0. `--max-cost` replaces it. |
 | `max_calls` | No | The call cap of one run. 1 or more. Default: 1000. `--max-calls` replaces it. |
-| `timeout_s` | No | The maximum time of one call in seconds. More than 0. Default: 60. |
+| `timeout_s` | No | The maximum time of one call in seconds. More than 0, and not more than 2147483 (24 days). Default: 60. |
 
 A run that calls an `openai-compatible` provider needs all these items. If one is missing, `record`
 makes no call (exit 2).
@@ -703,7 +713,8 @@ Causes of exit 2:
 - `check` cannot write the file of `--report-md`, or its path has a [symbolic link](#report).
 - A live run does not have all [necessary items](#live).
 - A request or a reply contains the API key.
-- `record` cannot write a file.
+- `check` or `record` cannot write to the standard output, for example because the disk is full.
+- `record` cannot write a file, or a folder in the path of `--config` is a [symbolic link](#evalpin-record).
 
 After exit 4, exit 5, or Ctrl-C, the complete recordings stay, and the score file does not change. Run
 `evalpin record` again to continue. It makes calls only for the other cases.
