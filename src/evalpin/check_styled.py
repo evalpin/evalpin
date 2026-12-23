@@ -18,18 +18,18 @@ from rich.style import Style
 from rich.text import Text
 
 from evalpin import paint, scorefile
-from evalpin.check_result import CheckResult, NoteKind, SuiteResult
+from evalpin.check_result import CheckResult, Move, NoteKind, ReplyChange, SuiteResult
 from evalpin.check_text import (
     StaleGroup,
     case_names,
     changed_text,
     count,
+    moves_text,
     next_step,
     plain_lines,
     quoted,
     result_text,
     stale_groups,
-    wrong_cases,
 )
 from evalpin.config import one_line
 from evalpin.errors import escape_commands, redact
@@ -136,11 +136,17 @@ def headline(result: CheckResult) -> tuple[str, str]:
         title = f"No score is too low, but only {checked} of {len(scores)} have a check."
     else:
         title = "No score has a check."
+    if worse := result.now_wrong:
+        was, now = ("was", "is") if worse == 1 else ("were", "are")
+        replies = count(worse, "reply", "replies")
+        return title, f"But {replies} that {was} right on {result.base_ref} {now} wrong now."
     skipped = sum(item.max_drop_skipped for _, item in scores)
     if skipped:
         return title, f"max_drop is not checked for {count(skipped, 'score')}."
     if result.base_ref is None:
         return title, "There is no base branch to compare with."
+    if result.reply_changes:
+        return title, "Read the changed replies before you merge."
     return title, "Read the changed recordings before you merge." if result.changed else ""
 
 
@@ -206,25 +212,28 @@ def _limits(item: GatedMetric) -> str:
 
 @dataclass(frozen=True, slots=True)
 class _Wrong:
-    """A wrong reply of a metric that fails. Each text is safe."""
+    """A wrong reply of a metric that fails. Each text is safe. ``new``: it was right before."""
 
     label: str
     input: str
     expected: str
     reply: str
+    new: bool
 
 
 def _wrong_replies(result: CheckResult) -> list[_Wrong]:
     found: dict[str, _Wrong] = {}
     for suite in result.suites:
         for item in suite.scored:
-            for case_id in wrong_cases(item) if item.result == "FAIL" else ():
+            lost = result.lost_cases(item)
+            for case_id in result.wrong_cases(item) if item.result == "FAIL" else ():
                 reply = suite.replies[case_id]
                 label = safe(f"{suite.name}/{case_id}")
                 expected = "-" if reply.expected is None else safe(quoted(reply.expected))
                 shown = safe(quoted(reply.text))
-                found.setdefault(label, _Wrong(label, safe(quoted(reply.input)), expected, shown))
-    return list(found.values())
+                new = case_id in lost or (label in found and found[label].new)
+                found[label] = _Wrong(label, safe(quoted(reply.input)), expected, shown, new)
+    return sorted(found.values(), key=lambda item: not item.new)
 
 
 # ---------------------------------------------------------------- text
@@ -296,7 +305,7 @@ def terminal_lines(result: CheckResult, width: int) -> list[str]:
     blocks = [_score_rows(result, room), _stale_rows(result, room)]
     if not result.findings.gate_failed:
         blocks.reverse()
-    blocks += [_reply_rows(result, room), _note_rows(result, room)]
+    blocks += [_reply_rows(result, room), _change_rows(result, room), _note_rows(result, room)]
     parts += [_panel(block, width) for block in blocks if block]
     if (step := next_step(result)) is not None:
         label = (" NEXT ", style(paint.ON_FILL, paint.ACCENT, bold=True))
@@ -439,7 +448,8 @@ def _reply_rows(result: CheckResult, room: int) -> list[Text]:
     name_width = min(max(len(item.label) for item in shown), 24)
     left = max(cell_len(item.expected) for item in shown)
     right = max(cell_len(item.reply) for item in shown)
-    space = room - name_width - left - right - 7
+    tag = f"  {Move.WORSE}" if any(item.new for item in shown) else ""
+    space = room - name_width - left - right - 7 - len(tag)
     for item in shown:
         reply = (item.reply, style(BAD.text, bold=True))
         name = _cut_start(item.label, name_width if space >= 14 else room)
@@ -451,17 +461,47 @@ def _reply_rows(result: CheckResult, room: int) -> list[Text]:
                     (_fill(item.expected, left), style(GOOD.text)),
                     (" → ", style(SOFT)),
                     reply,
+                    " " * (right - cell_len(item.reply)),
+                    (tag if item.new else " " * len(tag), style(BAD.text)),
                 )
             )
             continue
         rows += [] if item is shown[0] else [Text()]
-        rows.append(Text(name, style(TEXT, bold=True)))
+        rows.append(Text(_cut_start(name, room - len(tag)), style(TEXT, bold=True)))
+        rows[-1].append(tag if item.new else "", style(BAD.text))
         texts = (("expected", item.expected, GOOD), ("reply", item.reply, BAD))
         for word, text, tone in texts:
             shorter = (_cut(text, room - 10), style(tone.text))
             rows.append(Text.assemble((f"{word:<10}", style(SOFT)), shorter))
     if len(wrong) > len(shown):
         rows += [Text(), Text(f"and {len(wrong) - len(shown)} more", style(SOFT))]
+    return rows
+
+
+def _shown_changes(result: CheckResult, limit: int) -> tuple[Sequence[ReplyChange], int]:
+    """Return the first changed replies that no other list has, and the number of the others."""
+    changes = result.other_reply_changes
+    return changes[:limit], max(len(changes) - limit, 0)
+
+
+def _change_rows(result: CheckResult, room: int) -> list[Text]:
+    """Return the replies that changed from the base, each with the old and the new text."""
+    if not result.reply_changes:
+        return []
+    title = safe(moves_text(result))
+    rows = [Text(line, style(TEXT, bold=True)) for line in _wrap(title, room)]
+    shown, more = _shown_changes(result, _TERMINAL_REPLIES)
+    for change in shown:
+        color = {Move.WORSE: BAD.text, Move.BETTER: GOOD.text}.get(change.move, SOFT)
+        tag = f"  {change.move}"
+        row = Text(_cut_start(safe(change.label), room - len(tag)), style(TEXT, bold=True))
+        row.append(tag, style(color, bold=True))
+        rows += [Text(), row]
+        for word, text, front in (("was", change.before, SOFT), ("now", change.after, color)):
+            shorter = (_cut(safe(quoted(text)), room - 5), style(front))
+            rows.append(Text.assemble((f"{word:<5}", style(SOFT)), shorter))
+    if more:
+        rows += [Text(), Text(f"and {more} more", style(SOFT))]
     return rows
 
 
@@ -510,7 +550,7 @@ def log_lines(result: CheckResult) -> list[str]:
     if not result.findings.gate_failed:
         blocks.reverse()
     parts += [part for block in blocks for part in block]
-    parts.append(_log_replies(result))
+    parts += [_log_replies(result), _log_changes(result)]
     notes = Text("\n").join(
         Text.assemble(_log_label(f"{word}:", tone.log), f" {text}")
         for word, tone, text in _notes(result)
@@ -597,6 +637,26 @@ def _log_replies(result: CheckResult) -> list[Text]:
         name = (f" {item.label:<{name_width}}", bold)
         texts = f"  expected {_fill(item.expected, left)}  got {item.reply}"
         rows.append(Text.assemble(label, name, texts))
+        if item.new:
+            rows[-1].append("  ")
+            rows[-1].append(*_log_label(Move.WORSE, BAD.log))
     if len(wrong) > len(shown):
         rows.append(Text(f"    and {len(wrong) - len(shown)} more"))
+    return rows
+
+
+def _log_changes(result: CheckResult) -> list[Text]:
+    if not result.reply_changes:
+        return []
+    bold = style(None, bold=True)
+    rows = [Text(safe(moves_text(result)), bold)]
+    shown, more = _shown_changes(result, _LOG_REPLIES)
+    width = max((len(change.label) for change in shown), default=0)
+    for change in shown:
+        back = {Move.WORSE: BAD.log, Move.BETTER: GOOD.log}.get(change.move, _NO_GATE.log)
+        name = (f" {safe(change.label):<{width}}", bold)
+        texts = f"  was {safe(quoted(change.before))}  now {safe(quoted(change.after))}"
+        rows.append(Text.assemble(_log_label(f"{change.move:<11}", back), name, texts))
+    if more:
+        rows.append(Text(f"    and {more} more"))
     return rows

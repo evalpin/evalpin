@@ -204,8 +204,10 @@ evalpin check  1 suite, 4 cases, base origin/main
 FAIL   qa/exact-answer  0.5000  0.7500  0.6500  0.4000  0.1000
        over max_drop: dropped 0.2500 from origin/main, the limit is 0.1000
        2 of 4 replies are wrong:
-         q-3  expected "green"  got "I do not know."
+         q-3  expected "green"  got "I do not know."  now wrong
          q-4  expected "Mercury"  got "Venus"
+
+1 reply changed from origin/main: 1 now wrong
 
 notice: recordings changed from the base: 4 modified (qa/q-1, q-2, q-3, q-4)
 
@@ -215,6 +217,7 @@ result: exit 1 GATE_FAILED (1 over max_drop)
 ```
 
 `needs` is the lowest score that passes: the higher of `min` and the base score minus `max_drop`.
+`now wrong` is a reply that was right on the base branch. `check` shows it also when the gate passes.
 
 - A drop that is equal to `max_drop` passes.
 - If there is no base branch, or the base branch has no score for this grader, evalpin cannot check

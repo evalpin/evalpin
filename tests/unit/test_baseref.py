@@ -9,8 +9,9 @@ so a rename in the module needs a change in one place.
 from __future__ import annotations
 
 import os
+import re
 import subprocess
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -899,3 +900,71 @@ def test_changed_files_gives_only_the_named_files(repo: Path, sub_dir: Path) -> 
     assert baseref.changed_files(sub_dir, base, ["cases/a.jsonl"]) == (f"{SUB}/cases/a.jsonl",)
     assert baseref.changed_files(sub_dir, base, ["cases/*"]) == ()
     assert baseref.changed_files(sub_dir, base, []) == ()
+
+
+# ------------------------------------------------------------------ the files of the base
+def _base(repo: Path, folder: Path) -> baseref.BaseCommit:
+    _commit_all(repo, "files", 2)
+    _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    return baseref.resolve_commit(folder, "origin/main")
+
+
+def test_base_files_are_the_committed_bytes_and_not_those_of_the_work_tree(
+    repo: Path, sub_dir: Path
+) -> None:
+    folder = ".evalpin/recordings/qa"
+    contents = {
+        f"{folder}/a.json": b"line\r\nno line break at the end",
+        f"{folder}/b.json": b"",
+        f"{folder}/c.json": b"\x00\xff\n\n",
+        f"{folder}/same-as-a.json": b"line\r\nno line break at the end",
+        ".evalpin/recordings/tone/t.json": b"tone\n",
+    }
+    for name, data in contents.items():
+        _write(sub_dir, name, data)
+    base = _base(repo, sub_dir)
+    for name in contents:
+        _write(sub_dir, name, b"changed")
+    assert baseref.read_base_files(sub_dir, base, list(contents)) == contents
+    one = f"{folder}/c.json"
+    assert baseref.read_base_files(sub_dir, base, [one]) == {one: contents[one]}
+
+
+def test_a_file_that_is_not_a_regular_file_in_the_base_is_left_out(
+    repo: Path, sub_dir: Path
+) -> None:
+    folder = sub_dir / ".evalpin/recordings/qa"
+    _write(sub_dir, ".evalpin/recordings/qa/dir.json/x", b"x")
+    (folder / "link.json").symlink_to("/etc/passwd")
+    base = _base(repo, sub_dir)
+    names = [f".evalpin/recordings/qa/{name}.json" for name in ("dir", "link", "not-there")]
+    assert baseref.read_base_files(sub_dir, base, names) == {}
+
+
+def test_no_base_file_starts_no_git(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    base = baseref.resolve_commit(repo, "origin/main")
+    monkeypatch.setattr("evalpin.baseref.subprocess.run", None)
+    assert baseref.read_base_files(repo, base, []) == {}
+
+
+def test_git_gets_no_name_of_a_file_on_its_standard_input(
+    repo: Path, sub_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    name = ".evalpin/recordings/qa/a\nHEAD.json"
+    _write(sub_dir, name, b"text")
+    base = _base(repo, sub_dir)
+    real, given = subprocess.run, []
+
+    def spy(args: list[str], **kwargs: Any) -> object:
+        given.append(kwargs.get("input"))
+        return real(args, **kwargs)
+
+    monkeypatch.setattr("evalpin.baseref.subprocess.run", spy)
+    assert baseref.read_base_files(sub_dir, base, [name]) == {name: b"text"}
+    (data,) = [item for item in given if item is not None]
+    assert re.fullmatch(rb"[0-9a-f]{40}\n", data)
+
+
+def test_an_object_that_git_does_not_have_is_left_out() -> None:
+    output = b"aa blob 3\nx\ny\nbb missing\ncc blob 0\n\n"
+    assert baseref._batch_contents(output) == {b"aa": b"x\ny", b"cc": b""}

@@ -12,7 +12,16 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from evalpin import baseref, paths, report, scorefile
-from evalpin.check_result import CheckResult, Note, NoteKind, Reply, StaleRecording, SuiteResult
+from evalpin.check_result import (
+    CheckResult,
+    Move,
+    Note,
+    NoteKind,
+    Reply,
+    ReplyChange,
+    StaleRecording,
+    SuiteResult,
+)
 from evalpin.check_text import path_list, plain_lines, result_text
 from evalpin.config import (
     Case,
@@ -24,6 +33,7 @@ from evalpin.config import (
     one_line,
 )
 from evalpin.errors import (
+    BaseRefError,
     ConfigError,
     ConfigIssue,
     Findings,
@@ -37,10 +47,12 @@ from evalpin.recordings import (
     REQUEST_CHANGED,
     Fresh,
     Missing,
+    RecordingReadError,
     Stale,
     Status,
     classify,
     find_orphans,
+    parse_recording,
 )
 from evalpin.render import make_environment, render_suite
 from evalpin.scoring import (
@@ -175,6 +187,7 @@ class Base:
     changed: tuple[baseref.ChangedRecording, ...] = ()
     is_head: bool = False
     changed_cases: tuple[str, ...] = ()
+    commit: baseref.BaseCommit | None = None
 
 
 def read_base(project: Project, ref: str | None, suites: Sequence[str] = ()) -> Base:
@@ -204,6 +217,7 @@ def read_base(project: Project, ref: str | None, suites: Sequence[str] = ()) -> 
         _used_first(project, commit.prefix, changed),
         commit.is_head,
         baseref.changed_files(root, commit, list(cases_files)),
+        commit,
     )
 
 
@@ -240,6 +254,58 @@ def gate_metrics(metrics: Sequence[MetricScore], base: Base) -> tuple[GatedMetri
             )
         )
     return tuple(gated)
+
+
+def _reply_changes(
+    project: Project, evaluation: Evaluation, base: Base
+) -> tuple[tuple[ReplyChange, ...], list[Note]]:
+    """Compare each reply with the reply on the base. The graders and cases of this run score both.
+
+    This is information, and it has no effect on the gate. So a base recording that cannot be read
+    is a notice, and not an error.
+    """
+    if base.commit is None:
+        return (), []
+    folder = os.fsencode(base.commit.prefix).decode("utf-8", errors="replace")
+    old_files = {change.path for change in base.changed if change.status != "A"}
+    root = project.loaded.root
+    cases: dict[str, tuple[PreparedCase, str]] = {}
+    for item in evaluation.cases:
+        file = item.prepared.path.relative_to(root).as_posix()
+        if isinstance(item.status, Fresh) and f"{folder}{file}" in old_files:
+            cases[file] = (item.prepared, item.status.recording.response.text)
+    try:
+        contents = baseref.read_base_files(root, base.commit, cases)
+    except BaseRefError as exc:
+        return (), [_notice(f"the replies on the base are not known: {exc.what}")]
+    changes: list[ReplyChange] = []
+    unknown: list[str] = []
+    for file, (prepared, after) in cases.items():
+        try:
+            before = parse_recording(contents[file]).response.text
+        except (KeyError, RecordingReadError):
+            unknown.append(prepared.label)
+            continue
+        if before != after:
+            changes.append(_reply_change(prepared, before, after))
+    order = list(Move)
+    changes.sort(key=lambda change: order.index(change.move))
+    notes = [_notice(f"the replies on the base are not known {path_list(unknown)}")]
+    return tuple(changes), notes if unknown else []
+
+
+def _reply_change(prepared: PreparedCase, before: str, after: str) -> ReplyChange:
+    lost: list[str] = []
+    better = False
+    for config in prepared.suite.graders:
+        grader = build_grader(config)
+        old = grader.score(prepared.case, before).score
+        new = grader.score(prepared.case, after).score
+        better = better or new > old
+        if new < old:
+            lost.append(config.id)
+    move = Move.WORSE if lost else Move.BETTER if better else Move.OTHER
+    return ReplyChange(prepared.label, move, before, after, tuple(lost))
 
 
 def _stale_recording(prepared: PreparedCase, status: Stale) -> StaleRecording:
@@ -480,6 +546,7 @@ def collect(project: Project, suites: Sequence[str], ref: str | None) -> CheckRe
         )
     base = read_base(project, ref, suites)
     gated = gate_metrics(evaluation.metrics, base)
+    reply_changes, reply_notes = _reply_changes(project, evaluation, base)
     stale = tuple(_stale_recording(prepared, status) for prepared, status in evaluation.stale)
     missing = tuple(prepared.label for prepared in evaluation.missing)
     return CheckResult(
@@ -492,12 +559,14 @@ def collect(project: Project, suites: Sequence[str], ref: str | None) -> CheckRe
         notes=(
             *_base_notes(base, gated),
             *_cases_notes(base, gated),
+            *reply_notes,
             *(_notice(f"removed: {name}") for name in _removed(project, base)),
             *_not_checked_notes(project),
             *_finish_reason_notes(evaluation),
             *_orphan_notes(project, all_suites=not suites),
         ),
         fix=RECORD_HINT if stale or missing or differences else None,
+        reply_changes=reply_changes,
     )
 
 

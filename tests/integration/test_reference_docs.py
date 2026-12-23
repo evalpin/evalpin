@@ -19,7 +19,7 @@ import pytest
 from pydantic import BaseModel
 
 from evalpin import cli, config, recordings, scorefile
-from evalpin.errors import INTERRUPTED_EXIT_CODE, ConfigError, ExitCode
+from evalpin.errors import INTERRUPTED_EXIT_CODE, BaseRefError, ConfigError, ExitCode
 from evalpin.graders import GRADERS, build_grader
 from evalpin.keys import build_key_material, canonical_bytes, grader_fingerprint, request_key
 from evalpin.render import make_environment, render_suite
@@ -324,6 +324,12 @@ def test_each_notice_is_on_the_page_and_each_row_is_real(
     def broken(*_args: object) -> NoReturn:
         raise PermissionError(13, "Permission denied")
 
+    def no_git(*_args: object) -> NoReturn:
+        raise BaseRefError("git cat-file failed with exit code 128")
+
+    monkeypatch.setattr("evalpin.baseref.read_base_files", lambda *_args: {})
+    check()
+    monkeypatch.setattr("evalpin.baseref.read_base_files", no_git)
     monkeypatch.setattr("evalpin.run_check.find_orphans", broken)
     monkeypatch.setattr("evalpin.report.render", broken)
     check(summary="summary.md")

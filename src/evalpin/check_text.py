@@ -4,7 +4,8 @@ The parts are in this order: what stops the check, the other parts, the notes, t
 the result. Each line with a text of a pull request starts with a word or an indent of evalpin, so
 such a text cannot look like the result line.
 
-``plain_lines`` makes each line a single line. The caller must still remove the secrets. A text that is cut here has no secret, because half of a key is still a secret.
+``plain_lines`` makes each line a single line. The caller must still remove the secrets. A text
+that is cut here has no secret, because half of a key is still a secret.
 """
 
 from collections.abc import Iterable, Mapping, Sequence
@@ -14,7 +15,7 @@ from typing import Final
 
 from evalpin import scorefile
 from evalpin.baseref import ChangedRecording
-from evalpin.check_result import CheckResult, StaleRecording, SuiteResult
+from evalpin.check_result import CheckResult, Move, StaleRecording, SuiteResult
 from evalpin.config import one_line
 from evalpin.errors import exit_code, redact
 from evalpin.recordings import EDITED_BY_HAND
@@ -89,6 +90,7 @@ def check_lines(result: CheckResult) -> list[str]:
     if not result.findings.gate_failed:
         # What stops the check comes first. A PASS must not be the first word of a red run.
         parts = [*parts[1:], parts[0]]
+    parts.append(_reply_part(result))
     parts.append(_not_scored(result))
     parts.append(note_lines(result))
     if (step := next_step(result)) is not None:
@@ -162,7 +164,7 @@ def _metric_part(result: CheckResult) -> list[str]:
             start = " " * status
         lines.append(f"{start}  {_numbers(item, with_base=with_base)}")
         lines.extend(f"{indent}{reason}" for reason in failed_rules(item, result.base_ref))
-        wrong = _wrong_lines(suite, item) if item.result == "FAIL" else []
+        wrong = _wrong_lines(result, suite, item) if item.result == "FAIL" else []
         lines.extend(f"{indent}{line}" for line in wrong)
         after_list = bool(wrong)
     return lines
@@ -196,9 +198,10 @@ def failed_rules(item: GatedMetric, base_ref: str | None) -> list[str]:
     return reasons
 
 
-def _wrong_lines(suite: SuiteResult, item: GatedMetric) -> list[str]:
+def _wrong_lines(result: CheckResult, suite: SuiteResult, item: GatedMetric) -> list[str]:
     """Return the first replies with the score 0, each with the expected text."""
-    wrong = wrong_cases(item)
+    wrong = result.wrong_cases(item)
+    lost = result.lost_cases(item)
     if not wrong:
         return []
     total = item.metric.case_count
@@ -210,15 +213,38 @@ def _wrong_lines(suite: SuiteResult, item: GatedMetric) -> list[str]:
     for case_id in shown:
         reply = suite.replies[case_id]
         want = "" if reply.expected is None else f"  expected {quoted(reply.expected)}"
-        lines.append(f"  {case_id:<{width}}{want}  got {quoted(reply.text)}")
+        move = f"  {Move.WORSE}" if case_id in lost else ""
+        lines.append(f"  {case_id:<{width}}{want}  got {quoted(reply.text)}{move}")
     if len(wrong) > len(shown):
         lines.append(f"  and {len(wrong) - len(shown)} more")
     return lines
 
 
-def wrong_cases(item: GatedMetric) -> list[str]:
-    """Return the cases with the score 0."""
-    return [case_id for case_id, score in item.metric.case_scores if score == 0]
+def moves_text(result: CheckResult) -> str:
+    """Return ``3 replies changed from origin/main: 1 now wrong, 2 same result``, or no text."""
+    changes = result.reply_changes
+    if not changes:
+        return ""
+    counts = [(sum(change.move is move for change in changes), move) for move in Move]
+    parts = ", ".join(f"{n} {move}" for n, move in counts if n)
+    changed = count(len(changes), "reply", "replies")
+    return f"{changed} changed from {result.base_ref}: {parts}"
+
+
+def _reply_part(result: CheckResult) -> list[str]:
+    """Return the changed replies. A gate can pass although a good reply is wrong now."""
+    if not result.reply_changes:
+        return []
+    lines = [moves_text(result)]
+    others = result.other_reply_changes
+    shown = others[:MAX_WRONG]
+    width = max((len(change.label) for change in shown), default=0)
+    for change in shown:
+        texts = f"was {quoted(change.before)}  now {quoted(change.after)}"
+        lines.append(f"       {change.move:<11}  {change.label:<{width}}  {texts}")
+    if len(others) > len(shown):
+        lines.append(f"       and {len(others) - len(shown)} more")
+    return lines
 
 
 def quoted(text: str) -> str:
