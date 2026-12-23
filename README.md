@@ -31,7 +31,8 @@
 
 <p align="center">
   <i>The quickstart: a pass, a fail after a prompt change, and a pass after <code>evalpin record</code>.
-  Read the <a href="https://github.com/evalpin/evalpin/blob/main/docs/demo/quickstart.txt">text copy</a>.</i>
+  Read the <a href="https://github.com/evalpin/evalpin/blob/main/docs/demo/quickstart.txt">text copy</a>.
+  The GIF shows the <code>main</code> branch. Version 0.1.0 has a simpler output.</i>
 </p>
 
 evalpin replays pinned recordings with zero provider calls. It fails a pull request when a recording
@@ -86,6 +87,9 @@ CI tests Linux only. macOS is expected to work, but CI does not test it. Windows
 uv tool install evalpin==0.1.0
 git clone --depth 1 --branch v0.1.0 https://github.com/evalpin/evalpin
 ```
+
+The output in this README is from the `main` branch. Version 0.1.0 prints different text, but the exit
+codes are the same.
 
 You can also use `pipx install evalpin==0.1.0`. `pipx` needs Python 3.12 or newer. If your shell does
 not find the command `evalpin`, run `uv tool update-shell` and open a new terminal.

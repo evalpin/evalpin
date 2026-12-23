@@ -2,50 +2,60 @@
 $ cp -r evalpin/examples/quickstart demo
 $ cd demo
 $ evalpin check; echo "exit code: $?"
-suite qa (4 cases)
-  exact-answer 0.7500 >= min 0.7000 PASS
+evalpin check  1 suite, 4 cases, no base branch
+
+                        score   needs   min     max_drop
+PASS   qa/exact-answer  0.7500  0.7000  0.7000  -
+
 notice: no base ref; only `min` is checked
+
 result: exit 0 OK
 exit code: 0
 
 # 2. Change the prompt. The recordings are now stale.
 $ sed -i.bak 's/Answer briefly/Answer in one word/' prompts/qa.yaml
 $ evalpin check; echo "exit code: $?"
-suite qa (4 cases)
-  no scores, because a recording is stale or missing
-STALE qa/q-1: request changed
-  changed: messages[0].content
-    - Answer briefly.
-    + Answer in one word.
-STALE qa/q-2: request changed
-  changed: messages[0].content
-    - Answer briefly.
-    + Answer in one word.
-STALE qa/q-3: request changed
-  changed: messages[0].content
-    - Answer briefly.
-    + Answer in one word.
-STALE qa/q-4: request changed
-  changed: messages[0].content
-    - Answer briefly.
-    + Answer in one word.
-Run `evalpin record`, then commit the files in .evalpin/.
+evalpin check  1 suite, 4 cases, no base branch
+
+STALE  all 4 cases of qa: request changed (- in the recording, + now)
+       messages[0].content changed
+       - Answer briefly.
+       + Answer in one word.
+
+not scored: qa. The gate needs a current recording for each case.
+
 notice: no base ref; only `min` is checked
+
+next: Run `evalpin record`, then commit the files in .evalpin/.
+
 result: exit 3 STALE (4 stale, 0 missing)
 exit code: 3
 
 # 3. Record again. The fake provider costs nothing.
 $ evalpin record; echo "exit code of record: $?"
-qa/q-1 completion ok 10 in, 1 out, $0.00
-qa/q-2 completion ok 11 in, 1 out, $0.00
-qa/q-3 completion ok 14 in, 1 out, $0.00
-qa/q-4 completion ok 11 in, 1 out, $0.00
-calls: 4, cost: $0.00, tokens: 46 in, 4 out, recordings written: 4
-qa/exact-answer 0.7500
+evalpin record  4 calls
+
+DONE   qa/q-1  10 in, 1 out  $0.00
+DONE   qa/q-2  11 in, 1 out  $0.00
+DONE   qa/q-3  14 in, 1 out  $0.00
+DONE   qa/q-4  11 in, 1 out  $0.00
+total  4 of 4 recordings  46 in, 4 out  $0.00
+
+score  qa/exact-answer  0.7500
+
+next: Run `evalpin check`, then commit the files in .evalpin/.
+
+result: exit 0 OK (4 of 4 recordings written, 4 calls, $0.00)
 exit code of record: 0
+
+# 4. Check again.
 $ evalpin check; echo "exit code: $?"
-suite qa (4 cases)
-  exact-answer 0.7500 >= min 0.7000 PASS
+evalpin check  1 suite, 4 cases, no base branch
+
+                        score   needs   min     max_drop
+PASS   qa/exact-answer  0.7500  0.7000  0.7000  -
+
 notice: no base ref; only `min` is checked
+
 result: exit 0 OK
 exit code: 0
