@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 from typing import TYPE_CHECKING, NoReturn
@@ -263,3 +264,22 @@ def test_interrupt_in_the_report_stays_130(repo: Path, monkeypatch: pytest.Monke
     monkeypatch.setattr(report, "render", interrupted)
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(repo / "summary.md"))
     assert cli.main(["check", "--config", str(repo / "evalpin.yaml")]) == 130
+
+
+def test_the_report_names_each_recording_that_was_edited_by_hand(repo: Path) -> None:
+    """The output has a limit of 20 names. The report is the place for all of them."""
+    ids = [f"q-{n}" for n in range(30)]
+    cases = "".join(f'{{"id": "{x}", "vars": {{}}, "expected": "ok"}}\n' for x in ids)
+    (repo / "cases.jsonl").write_text(cases, encoding="utf-8")
+    assert evalpin(repo, "record").returncode == 0
+    edited = ids[:25]
+    for name in edited:
+        path = repo / ".evalpin" / "recordings" / "qa" / f"{name}.json"
+        text = path.read_text(encoding="utf-8")
+        path.write_text(text.replace('"model": "fake-1"', '"model": "other"'), encoding="utf-8")
+    result = evalpin(repo, "check", "--report-md", "report.md")
+    assert result.returncode == 3
+    assert "and 5 more" in result.stdout
+    report = (repo / "report.md").read_text(encoding="utf-8")
+    names = re.findall(r"q-[0-9]+", report.split("### Stale recordings (25)")[1])
+    assert set(edited) <= set(names)

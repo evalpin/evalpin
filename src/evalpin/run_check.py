@@ -602,7 +602,7 @@ def _report(result: CheckResult) -> report.Report:
         reply_counts=move_counts(result),
         stale=[
             report.StaleItem(
-                case_names(group.labels, sizes),
+                case_names(group.labels, sizes, limit=len(group.labels)),
                 len(group.labels),
                 group.reason,
                 change_lines(group.changes),

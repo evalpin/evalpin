@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
@@ -70,15 +71,16 @@ def test_record_writes_the_recordings_and_prints_to_stdout(
     captured = capsys.readouterr()
     assert captured.err == ""
     lines = captured.out.splitlines()
-    assert [line.split(" ")[0] for line in lines[:4]] == ["s1/c1", "s1/c2", "s2/c1", "s2/c2"]
-    assert lines[4].startswith("calls: 4, cost: $0.00, tokens: ")
-    assert lines[4].endswith(", recordings written: 4")
-    assert lines[5:] == ["s1/g 1.0000", "s2/g 1.0000"]
+    assert [line.split()[1] for line in lines[2:6]] == ["s1/c1", "s1/c2", "s2/c1", "s2/c2"]
+    assert lines[6].startswith("total  4 of 4 recordings  ")
+    assert lines[8:10] == ["score  s1/g  1.0000", "score  s2/g  1.0000"]
+    assert lines[-1] == "result: exit 0 OK (4 of 4 recordings written, 4 calls, $0.00)"
 
     assert cli.main(["record"]) == 0
     assert capsys.readouterr().out == (
-        "calls: 0, cost: $0.00, tokens: 0 in, 0 out, recordings written: 0\n"
-        "s1/g 1.0000\ns2/g 1.0000\n"
+        "evalpin record  0 calls, 4 recordings are fresh\n\n"
+        "score  s1/g  1.0000\nscore  s2/g  1.0000\n\n"
+        "result: exit 0 OK (0 of 0 recordings written, 0 calls, $0.00)\n"
     )
 
 
@@ -105,7 +107,9 @@ def test_call_cap_exits_4_and_keeps_the_work(
     assert recorded(tmp_path) == ["s1/c1.json", "s1/c2.json", "s2/c1.json"]
     captured = capsys.readouterr()
     assert captured.err.startswith("error: the call cap is reached. ")
-    assert captured.out.splitlines()[-1].endswith(", recordings written: 3")
+    assert captured.out.splitlines()[-1] == (
+        "result: exit 4 BUDGET_EXCEEDED (3 of 4 recordings written, 3 calls, $0.00)"
+    )
 
 
 def test_provider_error_exits_5(
@@ -169,10 +173,12 @@ def test_an_error_of_close_does_not_replace_the_real_error(
     captured = capsys.readouterr()
     assert captured.err.startswith(stderr)
     assert "private text" not in captured.out + captured.err
-    warning, summary = captured.out.splitlines()[-2:]
+    failed, warning, total, _, result = captured.out.splitlines()[-5:]
+    assert failed == "STOP   s1/c1  no recording  $0.00"
     assert warning.startswith("warning: provider ")
     assert warning.endswith(" did not close (RuntimeError)")
-    assert summary.endswith("recordings written: 0")
+    assert total.startswith("total  0 of 4 recordings  ")
+    assert result.startswith(f"result: exit {code} ")
 
 
 def test_an_error_of_close_does_not_lose_a_complete_run(
@@ -235,7 +241,9 @@ def test_interrupt_exits_130_after_the_summary(
     assert cli.main(["record", "--config", str(make_project(tmp_path))]) == 130
     captured = capsys.readouterr()
     assert captured.err == "interrupted\n"
-    assert captured.out.endswith("recordings written: 0\n")
+    assert captured.out.endswith(
+        "\nresult: exit 130 INTERRUPTED (0 of 4 recordings written, 1 call, $0.00)\n"
+    )
 
 
 @pytest.mark.parametrize(
@@ -276,10 +284,26 @@ def test_arguments_reach_the_pipeline(
     config = tmp_path / "x.yaml"
     assert cli.main(["record", "--config", str(config), *args]) == 0
     assert seen.pop("environ") is os.environ
-    assert seen.pop("emit") is cli._write_stdout
+    assert callable(seen.pop("emit"))
     assert seen == {"config": config, **expected}
 
 
 def test_bad_config_exits_2(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert cli.main(["record", "--config", str(tmp_path / "missing.yaml")]) == 2
     assert capsys.readouterr().err.startswith("error: ")
+
+
+@pytest.mark.parametrize("closed", [("stdout",), ("stderr",), ("stdout", "stderr")])
+def test_a_closed_stream_does_not_change_the_exit_code(
+    closed: tuple[str, ...], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Python sets a standard stream to None when its file descriptor is closed."""
+    config = str(make_project(tmp_path))
+    monkeypatch.setenv("COLORTERM", "truecolor")
+    monkeypatch.setenv("TERM", "xterm-256color")
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    for name in closed:
+        monkeypatch.setattr(sys, name, None)
+    assert cli.main(["record", "--config", config, "--max-calls", "1"]) == 4
+    assert cli.main(["record", "--config", config]) == 0
+    assert cli.main(["check", "--config", config]) == 0

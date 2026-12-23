@@ -191,8 +191,21 @@ evalpin does not delete these files. Delete them yourself, for example with `git
   request first.
 - The two caps are in [Live](#live). A run that reaches a cap stops with exit 4. Run `record` again to
   continue.
-- The output has a line for each call, then the number of calls, the cost, and the tokens, and then each
-  score. `record` does not apply the gate. Run `evalpin check` after it.
+- `record` does not apply the gate. Run `evalpin check` after it.
+
+The output has these parts:
+
+- The number of calls. With a spend cap, there is also the highest possible cost of all calls. Each provider
+  that gets a key has a line with its host.
+- A line for each call. `DONE` shows the tokens and the cost. `STOP` shows a call that gave no recording. Its
+  cost is what the provider can bill for it.
+- The total, each score, and the next step.
+- The last line, for example `result: exit 4 BUDGET_EXCEEDED (3 of 10 recordings written, 3 calls, $0.0004)`.
+  The recordings that a stopped run wrote stay. An error goes to stderr. If an error occurs before the
+  first part, there is no last line.
+
+In a terminal with color, a panel shows the current call and the cost, and a picture shows the result. The
+table with the forms of the output is in [evalpin check](#evalpin-check), and it also applies to `record`.
 
 ## Files of a project
 

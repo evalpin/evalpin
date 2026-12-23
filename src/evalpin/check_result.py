@@ -162,9 +162,18 @@ class CheckResult:
 
     @property
     def other_reply_changes(self) -> tuple[ReplyChange, ...]:
-        """Return the changed replies that are not in the list of wrong replies of a metric."""
-        listed = {item.label for item in self.wrong_replies}
-        return tuple(change for change in self.reply_changes if change.label not in listed)
+        """Return the changed replies that are not in the list of wrong replies of a metric.
+
+        A reply can be wrong for one metric before and after, and now wrong for another one. The
+        list of the first metric does not say that, so the reply is also here.
+        """
+        listed = {item.label: item.now_wrong for item in self.wrong_replies}
+        return tuple(
+            change
+            for change in self.reply_changes
+            if change.label not in listed
+            or (change.move is Move.WORSE and not listed[change.label])
+        )
 
     @property
     def sorted_notes(self) -> Sequence[Note]:

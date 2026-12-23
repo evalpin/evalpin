@@ -80,7 +80,7 @@ def test_record_then_check_passes_and_writes_nothing_more(project: Path) -> None
 
     recorded = evalpin(project, "record")
     assert recorded.returncode == 0
-    assert "calls: 2, cost: $0.00" in recorded.stdout
+    assert "(2 of 2 recordings written, 2 calls, $0.00)\n" in recorded.stdout
     files = tree(project)
     assert {name for name in files if name.startswith(".evalpin/")} == {
         ".evalpin/recordings/qa/q-001.json",
@@ -112,7 +112,8 @@ def test_contains_grader_next_to_an_exact_grader(project: Path) -> None:
     (project / "evalpin.yaml").write_text(config, encoding="utf-8")
     recorded = evalpin(project, "record")
     assert recorded.returncode == 0
-    assert recorded.stdout.endswith("qa/exact-answer 0.5000\nqa/has-answer 1.0000\n")
+    scores = "score  qa/exact-answer  0.5000\nscore  qa/has-answer    1.0000\n"
+    assert scores in recorded.stdout
     result = evalpin(project, "check")
     assert result.returncode == 0
     assert "PASS   qa/has-answer    1.0000  1.0000  1.0000  -\n" in result.stdout
@@ -123,7 +124,7 @@ def test_contains_grader_next_to_an_exact_grader(project: Path) -> None:
         encoding="utf-8",
     )
     assert evalpin(project, "check").returncode == 3
-    assert "calls: 0, " in evalpin(project, "record").stdout
+    assert ", 0 calls, $0.00)\n" in evalpin(project, "record").stdout
     assert evalpin(project, "check").returncode == 0
 
 

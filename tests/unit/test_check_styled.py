@@ -12,7 +12,7 @@ import pytest
 from rich.cells import cell_len
 from rich.text import Text
 
-from evalpin import check_styled, errors
+from evalpin import errors, styled
 from evalpin.baseref import ChangedRecording
 from evalpin.check_result import (
     CheckResult,
@@ -29,6 +29,7 @@ from evalpin.check_text import plain_lines
 from evalpin.recordings import EDITED_BY_HAND, KEY_VERSION_CHANGED, REQUEST_CHANGED
 from evalpin.scoring import GatedMetric, GateUnits, MetricScore, NotCompared
 from evalpin.stale import Change
+from evalpin.styled import wrap
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -451,7 +452,7 @@ TRUE_COLOR: Final = {"COLORTERM": "truecolor", "TERM": "xterm-256color"}
 def _columns(monkeypatch: pytest.MonkeyPatch, columns: int) -> None:
     size = os.terminal_size((columns, 40))
     monkeypatch.setattr(os, "get_terminal_size", lambda _fd: size)
-    monkeypatch.setattr(check_styled, "_is_file", lambda _stream: False)
+    monkeypatch.setattr(styled, "_is_file", lambda _stream: False)
 
 
 @pytest.mark.usefixtures("_columns")
@@ -507,3 +508,25 @@ def test_a_terminal_with_no_size_gets_plain_text(monkeypatch: pytest.MonkeyPatch
 def test_a_file_in_github_actions_gets_plain_text(tmp_path: Path) -> None:
     with (tmp_path / "out.txt").open("w", encoding="utf-8") as stream:
         assert pick_form(stream, {"GITHUB_ACTIONS": "true"}) is plain_lines
+
+
+@pytest.mark.parametrize("space", ["\u00a0", "\u3000", "\u2003"])
+def test_a_long_run_of_special_spaces_ends(space: str) -> None:
+    """A file name of a pull request can have them. ``split`` and ``rstrip`` disagree on them."""
+    assert "".join(wrap(space * 300 + "end", 70)).endswith("end")
+    assert all(cell_len(line) <= 70 for line in wrap(space * 300 + "end", 70))
+
+
+def test_a_wide_character_at_the_end_of_a_row_is_not_lost() -> None:
+    assert wrap("a" + "\u6f22" * 4, 4) == ["a\u6f22", "\u6f22\u6f22", "\u6f22"]
+
+
+def test_a_reply_that_is_now_wrong_only_for_another_metric_is_named() -> None:
+    """The first metric fails, and it was wrong for this case before too. The second one lost it."""
+    failed = suite("qa", 5000, GateUnits(9000, None), 5000)
+    change = ReplyChange("qa/c-1", Move.WORSE, "yes ok", "no", ("contains",))
+    result = replace(EMPTY, suites=(failed,), reply_changes=(change,))
+    for form in (plain_lines, log_lines, lambda item: terminal_lines(item, 90)):
+        text = Text.from_ansi("\n".join(form(result))).plain
+        assert text.count("now wrong") >= 2  # the count, and the row with the name
+        assert '"yes ok"' in text

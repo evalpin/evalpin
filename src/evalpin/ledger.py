@@ -18,6 +18,15 @@ TOKENS_PER_REQUEST = 16
 _MILLION = Decimal(1_000_000)
 
 
+def usd(value: Decimal) -> str:
+    """Format money: at least two decimals, and more only when they are not zero.
+
+    The text is exact for every size. ``quantize`` raises for a value of 27 or more digits.
+    """
+    whole, _, part = f"{value:f}".partition(".")
+    return f"${whole}.{part.rstrip('0').ljust(2, '0')}"
+
+
 def worst_case_input_tokens(messages: Sequence[Message]) -> int:
     """Upper bound of input tokens: UTF-8 bytes + 16 for each message + 16."""
     total_bytes = sum(len(m.content.encode("utf-8")) for m in messages)

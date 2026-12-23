@@ -56,7 +56,7 @@ def record(config: Path) -> None:
         suites=(),
         max_cost=None,
         max_calls=None,
-        emit=lambda _line: None,
+        emit=lambda _event: None,
         environ={},
     )
 

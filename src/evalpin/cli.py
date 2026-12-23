@@ -204,20 +204,42 @@ def record(
         int | None,
         typer.Option("--max-calls", metavar="N", min=1, help="Call cap for this run."),
     ] = None,
-) -> None:
+) -> int:
     """Call providers for stale or missing recordings. Write recordings and scores."""
     cost = None if max_cost is None else _parse_max_cost(max_cost)
     # Import here, so that --version, --help and check do not load the record pipeline.
+    from evalpin.record_styled import pick_output
     from evalpin.run_record import run_record
 
-    run_record(
-        config=config,
-        suites=suite or [],
-        max_cost=cost,
-        max_calls=max_calls,
-        environ=os.environ,
-        emit=_write_stdout,
-    )
+    output = pick_output(sys.stdout, sys.stderr, os.environ, _write_stdout)
+    error: errors.EvalpinError | None = None
+    code = int(errors.ExitCode.INTERNAL_ERROR)
+    try:
+        run_record(
+            config=config,
+            suites=suite or [],
+            max_cost=cost,
+            max_calls=max_calls,
+            environ=os.environ,
+            emit=output.show,
+        )
+        code = int(errors.ExitCode.OK)
+    except errors.EvalpinError as exc:
+        # An error before the plan, or a bug: main() prints it.
+        if not output.started or exc.exit_code == errors.ExitCode.INTERNAL_ERROR:
+            raise
+        error, code = exc, int(exc.exit_code)
+    except KeyboardInterrupt:
+        code = errors.INTERRUPTED_EXIT_CODE
+        raise
+    finally:
+        # The recordings on disk stay, so each run that has a plan says what it wrote.
+        if output.started:
+            output.finish(code, error)
+            for line in () if error is None else output.error_lines(error):
+                _write_stderr(line)
+            output.result(code)
+    return code
 
 
 # ---------------------------------------------------------------- top-level handler

@@ -155,12 +155,19 @@ evalpin check                # exit 0
 
 <!-- ci:output -->
 ```text
-qa/q-1 completion ok 10 in, 1 out, $0.00
-qa/q-2 completion ok 11 in, 1 out, $0.00
-qa/q-3 completion ok 14 in, 1 out, $0.00
-qa/q-4 completion ok 11 in, 1 out, $0.00
-calls: 4, cost: $0.00, tokens: 46 in, 4 out, recordings written: 4
-qa/exact-answer 0.7500
+evalpin record  4 calls
+
+DONE   qa/q-1  10 in, 1 out  $0.00
+DONE   qa/q-2  11 in, 1 out  $0.00
+DONE   qa/q-3  14 in, 1 out  $0.00
+DONE   qa/q-4  11 in, 1 out  $0.00
+total  4 of 4 recordings  46 in, 4 out  $0.00
+
+score  qa/exact-answer  0.7500
+
+next: Run `evalpin check`, then commit the files in .evalpin/.
+
+result: exit 0 OK (4 of 4 recordings written, 4 calls, $0.00)
 evalpin check  1 suite, 4 cases, no base branch
 
                         score   needs   min     max_drop

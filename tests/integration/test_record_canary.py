@@ -123,7 +123,7 @@ def test_a_run_that_finishes_shows_no_key(tmp_path: Path, server: Server) -> Non
     result = record(tmp_path, server)
     assert result.returncode == 0, result.stderr
     assert server.authorization == [f"Bearer {CANARY}"] * 2  # the run used the key
-    assert "qa/g 1.0000" in result.stdout
+    assert "score  qa/g  1.0000" in result.stdout
     assert written(tmp_path) == ["recordings/qa/q-1.json", "recordings/qa/q-2.json", "scores.json"]
     assert_no_canary(tmp_path, result)
 
@@ -136,7 +136,7 @@ def test_a_reply_that_holds_the_key_is_not_written(tmp_path: Path, server: Serve
         "error: .evalpin/recordings/qa/q-2.json: the recording contains the value of a secret"
         in (result.stderr)
     )
-    assert "calls: 2, " in result.stdout  # the paid call is in the summary
+    assert ", 2 calls, " in result.stdout  # the paid call is in the summary
     assert written(tmp_path) == ["recordings/qa/q-1.json"]
     assert_no_canary(tmp_path, result)
 
