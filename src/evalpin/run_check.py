@@ -22,7 +22,16 @@ from evalpin.check_result import (
     StaleRecording,
     SuiteResult,
 )
-from evalpin.check_text import path_list, plain_lines, result_text
+from evalpin.check_text import (
+    case_names,
+    move_counts,
+    next_step,
+    path_list,
+    plain_lines,
+    quoted,
+    result_text,
+    stale_groups,
+)
 from evalpin.config import (
     Case,
     Project,
@@ -571,18 +580,39 @@ def collect(project: Project, suites: Sequence[str], ref: str | None) -> CheckRe
 
 
 def _report(result: CheckResult) -> report.Report:
+    """Return what the report shows. It has each different change and each changed reply."""
+    sizes = {suite.name: suite.case_count for suite in result.suites}
     return report.Report(
         result=result_text(result),
+        next_step=next_step(result),
         metrics=result.metrics,
+        wrong=[
+            report.WrongItem(
+                item.label,
+                None if item.reply.expected is None else quoted(item.reply.expected),
+                quoted(item.reply.text),
+                str(Move.WORSE) if item.now_wrong else "",
+            )
+            for item in result.wrong_replies
+        ],
+        replies=[
+            report.ReplyItem(item.label, str(item.move), quoted(item.before), quoted(item.after))
+            for item in result.reply_changes
+        ],
+        reply_counts=move_counts(result),
         stale=[
-            report.StaleItem(item.label, item.reason, change_lines(item.changes))
-            for item in result.stale
+            report.StaleItem(
+                case_names(group.labels, sizes),
+                len(group.labels),
+                group.reason,
+                change_lines(group.changes),
+            )
+            for group in stale_groups(result.stale, max_blocks=None)
         ],
         missing=result.missing,
         differences=result.differences,
         changed=result.changed,
         notes=[note.line for note in result.sorted_notes],
-        fix=result.fix,
     )
 
 

@@ -99,9 +99,13 @@ def test_report_file_and_job_summary_of_a_drop(repo: Path, tmp_path: Path) -> No
     text = out.read_text(encoding="utf-8")
     assert text == (
         "## evalpin check: exit 1 GATE_FAILED (1 over max_drop)\n\n"
-        "| Metric | Score | Base | Delta | Gate | Result |\n|---|---|---|---|---|---|\n"
-        "| `qa/exact-answer` | 0.5000 | 1.0000 | -0.5000 | min 0.5000, max_drop 0.1000 "
-        "| FAIL (over max_drop) |\n\n"
+        "**Next:** Correct the prompt, the model settings, or a wrong `expected` text. "
+        "Then run `evalpin record`, and commit the files in .evalpin/.\n\n"
+        "| Result | Metric | Score | Base | Change | Needs | min | max_drop |\n"
+        "|---|---|---|---|---|---|---|---|\n"
+        "| **FAIL** (over max_drop) | `qa/exact-answer` | 0.5000 | 1.0000 | -0.5000 | 0.9000 "
+        "| 0.5000 | 0.1000 |\n\n"
+        '### Wrong replies (1)\n\n- `qa/q-1`: expected `"no"`, got `"ok"`\n\n'
         "### Warnings and notices\n\n- `notice: cases file changed: cases.jsonl`\n"
     )
     assert summary.read_text(encoding="utf-8") == f"before\n\n{text}"
@@ -140,7 +144,7 @@ def test_hostile_pull_request_cannot_draw_in_the_report(repo: Path, tmp_path: Pa
     text = out.read_text(encoding="utf-8")
     assert "### Stale recordings (2)" in text
     assert "### Changed recordings (4)" in text
-    assert "| `qa/exact-answer` | - | - | - | min 0.5000, max_drop 0.1000 | no score |" in text
+    assert "| no score | `qa/exact-answer` | - | - | - | - | 0.5000 | 0.1000 |" in text
     found = types(text)
     assert "html_inline" not in found
     assert "html_block" not in found

@@ -52,7 +52,8 @@ GitHub skips the workflow, a required check stays in the state "Pending".
 ### The job summary and the report file
 
 On GitHub Actions, `check` adds its report to the job summary. No flag is necessary. The report has the
-score of each metric, the stale and missing recordings, and the changed recordings.
+score of each metric, the wrong and the changed replies, the stale and missing recordings, and the changed
+recordings.
 
 To keep the report as a file, replace the last step with these two steps:
 
@@ -67,8 +68,8 @@ To keep the report as a file, replace the last step with these two steps:
 ```
 
 The condition `!cancelled()` is necessary, because the report is most useful when `check` fails. In a
-public repository, other persons can read the job summary and the report file. The report of a stale
-recording shows parts of the prompt.
+public repository, other persons can read the job summary and the report file. The report shows the first 60
+characters of wrong and changed replies. For a stale recording, it shows parts of the prompt.
 
 ### The base branch is not in the clone
 
