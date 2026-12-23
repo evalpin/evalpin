@@ -624,7 +624,7 @@ def test_a_number_that_is_out_of_range_is_stale_and_record_repairs_it(
     path.write_text(bad, encoding="utf-8")
     result = evalpin(repo, "check")
     assert (result.returncode, result.stderr) == (3, "")
-    assert "STALE qa/q-1: unreadable: ValueError: a number is out of range\n" in result.stdout
+    assert "STALE  qa/q-1: unreadable: ValueError: a number is out of range\n" in result.stdout
     result = evalpin(repo, "record")
     assert (result.returncode, result.stderr) == (0, "")
     assert path.read_text(encoding="utf-8") == good

@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from evalpin import baseref, paths, report, scorefile
-from evalpin.check_result import CheckResult, Note, NoteKind, StaleRecording, SuiteResult
+from evalpin.check_result import CheckResult, Note, NoteKind, Reply, StaleRecording, SuiteResult
 from evalpin.check_text import check_lines, path_list, result_text
 from evalpin.config import (
     Case,
@@ -250,8 +250,16 @@ def _stale_recording(prepared: PreparedCase, status: Stale) -> StaleRecording:
     return StaleRecording(prepared.label, status.reason, changes)
 
 
-def _suite_results(project: Project, gated: Sequence[GatedMetric]) -> tuple[SuiteResult, ...]:
+def _suite_results(
+    project: Project, evaluation: Evaluation, gated: Sequence[GatedMetric]
+) -> tuple[SuiteResult, ...]:
     """Return the selected suites with every metric in config order, also those with no score."""
+    replies: dict[str, dict[str, Reply]] = {files.suite.name: {} for files in project.suites}
+    for item in evaluation.cases:
+        if isinstance(item.status, Fresh):
+            case = item.prepared.case
+            text = item.status.recording.response.text
+            replies[item.prepared.suite.name][case.id] = Reply(case.expected, text)
     scored = {(item.metric.suite, item.metric.grader_id): item for item in gated}
     return tuple(
         SuiteResult(
@@ -262,6 +270,7 @@ def _suite_results(project: Project, gated: Sequence[GatedMetric]) -> tuple[Suit
                 or report.UnscoredMetric(files.suite.name, grader.id, gate_units(grader.gate))
                 for grader in files.suite.graders
             ),
+            replies[files.suite.name],
         )
         for files in project.suites
     )
@@ -471,18 +480,19 @@ def collect(project: Project, suites: Sequence[str], ref: str | None) -> CheckRe
     stale = tuple(_stale_recording(prepared, status) for prepared, status in evaluation.stale)
     missing = tuple(prepared.label for prepared in evaluation.missing)
     return CheckResult(
-        suites=_suite_results(project, gated),
+        suites=_suite_results(project, evaluation, gated),
+        base_ref=ref,
         stale=stale,
         missing=missing,
         differences=differences,
         changed=None if base.ref is None else base.changed,
-        orphans=tuple(_orphan_notes(project, all_suites=not suites)),
         notes=(
             *_base_notes(base, gated),
             *_cases_notes(base, gated),
             *(_notice(f"removed: {name}") for name in _removed(project, base)),
             *_not_checked_notes(project),
             *_finish_reason_notes(evaluation),
+            *_orphan_notes(project, all_suites=not suites),
         ),
         fix=RECORD_HINT if stale or missing or differences else None,
     )
@@ -499,7 +509,7 @@ def _report(result: CheckResult) -> report.Report:
         missing=result.missing,
         differences=result.differences,
         changed=result.changed,
-        notes=[note.line for note in (*result.orphans, *result.notes)],
+        notes=[note.line for note in result.sorted_notes],
         fix=result.fix,
     )
 

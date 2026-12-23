@@ -168,10 +168,10 @@ def test_check_shows_no_key(tmp_path: Path, server: Server) -> None:
 
     check(0, "result: exit 0 OK")
     prompt.write_text(old_prompt.replace("{{ q }}", "New {{ q }}"))
-    check(3, "STALE qa/q-1")
+    check(3, "STALE  qa/q-1")
     prompt.write_text(old_prompt)
     cases.write_text(old_cases + '{"id": "q-3", "vars": {"q": "3"}, "expected": "ok"}\n')
-    check(3, "MISSING qa/q-3")
+    check(3, "MISSING  qa/q-3")
     cases.write_text(old_cases)
     write_project(tmp_path, server, minimum="0.9")
     check(3, "score file does not match the recordings")

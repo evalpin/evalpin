@@ -1,55 +1,108 @@
 """The plain text of ``check``: the printed lines of a ``CheckResult``. Pure code, no I/O.
 
+The parts are in this order: what stops the check, the other parts, the notes, the next step, and
+the result. Each line with a text of a pull request starts with a word or an indent of evalpin, so
+such a text cannot look like the result line.
+
 The lines are not safe to print as they are: the caller makes each one a single line and removes
-the secrets.
+the secrets. A text that is cut here has no secret, because half of a key is still a secret.
 """
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from itertools import groupby
 from typing import Final
 
 from evalpin import scorefile
+from evalpin.baseref import ChangedRecording
 from evalpin.check_result import CheckResult, StaleRecording, SuiteResult
-from evalpin.errors import exit_code
-from evalpin.scoring import (
-    GatedMetric,
-    MetricScore,
-    NotCompared,
-    delta_text,
-    format_units,
-    min_gate_fails,
-    units_or_dash,
-)
-from evalpin.stale import change_lines, crop
+from evalpin.errors import exit_code, redact
+from evalpin.recordings import EDITED_BY_HAND
+from evalpin.scoring import GatedMetric, NotCompared, format_units, units_or_dash
+from evalpin.stale import Change, DiffLine, DiffMark, crop, diff_lines, escape
 
-MAX_PATHS: Final = 20
+MAX_NAMES: Final = 20
+MAX_WRONG: Final = 5
+MAX_REPLY: Final = 60
+# A change of a prompt that holds the text of the case gives a different diff for each case. More
+# blocks than this, of one suite and with the same changed fields, become one block.
+MAX_BLOCKS: Final = 3
+
+GATE_HINT: Final = (
+    "Correct the prompt, the model settings, or a wrong `expected` text. "
+    "Then run `evalpin record`, and commit the files in .evalpin/."
+)
+
+_STATUS_WIDTH: Final = 5
+_WIDE_NAME: Final = 38  # a longer name of a metric gets its own line
+_KINDS: Final = (("M", "modified"), ("T", "type changed"), ("D", "deleted"), ("A", "added"))
+_NOT_COMPARED: Final = {
+    NotCompared.NO_BASE_REF: "no base branch",
+    NotCompared.NO_BASE_SCORE: "no base score",
+    NotCompared.GRADER_CHANGED: "the grader changed",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class StaleGroup:
+    """The recordings that are stale for one reason with one change.
+
+    ``example`` is the label of the recording that the diff comes from, if the diffs are not equal.
+    """
+
+    labels: tuple[str, ...]
+    reason: str
+    changes: tuple[Change, ...]
+    example: str | None = None
 
 
 def path_list(names: Sequence[str]) -> str:
-    """Return the number of names and the first ``MAX_PATHS`` names."""
-    text = ", ".join(names[:MAX_PATHS])
-    more = len(names) - MAX_PATHS
-    return f"({len(names)}): {text}" + (f" and {more} more" if more > 0 else "")
+    """Return the number of names and the first ``MAX_NAMES`` names."""
+    return f"({len(names)}): {_first_names(names)}"
+
+
+def _first_names(names: Sequence[str]) -> str:
+    return ", ".join(names[:MAX_NAMES]) + _more(names)
+
+
+def _more(names: Sequence[str]) -> str:
+    more = len(names) - MAX_NAMES
+    return f" and {more} more" if more > 0 else ""
+
+
+def _by_suite(names: Sequence[str]) -> str:
+    """Return ``qa/q-1, q-2, tone/t-1``: the name of a suite is there one time."""
+    parts: list[str] = []
+    for suite, found in groupby(names, key=_suite_of):
+        first, *others = found
+        parts.extend((first, *(name.removeprefix(f"{suite}/") for name in others)))
+    return ", ".join(parts)
+
+
+def _count(n: int, one: str, many: str | None = None) -> str:
+    return f"{n} {one if n == 1 else many or f'{one}s'}"
 
 
 def check_lines(result: CheckResult) -> list[str]:
     """Return all printed lines. The last one is the result line, and scripts can look for it."""
-    lines: list[str] = []
-    for suite in result.suites:
-        lines.extend(_suite_lines(suite))
-    for item in result.stale:
-        lines.extend(_stale_lines(item))
-    lines.extend(f"MISSING {label}" for label in result.missing)
-    if result.differences:
-        lines.append(scorefile.MISMATCH)
-        lines.extend(f"  {difference}" for difference in result.differences)
-    if result.fix is not None:
-        lines.append(result.fix)
-    lines.extend(note.line for note in result.orphans)
-    if result.changed:
-        lines.append(f"changed recordings {path_list([c.path for c in result.changed])}")
-    lines.extend(note.line for note in result.notes)
-    lines.append(f"result: {result_text(result)}")
+    parts = [_metric_part(result), *_stale_parts(result)]
+    if not result.findings.gate_failed:
+        # What stops the check comes first. A PASS must not be the first word of a red run.
+        parts = [*parts[1:], parts[0]]
+    parts.append(_not_scored(result))
+    parts.append(_note_lines(result))
+    if (step := next_step(result)) is not None:
+        parts.append([f"next: {step}"])
+    parts.append([f"result: {result_text(result)}"])
+    lines = [_header(result)]
+    for part in filter(None, parts):
+        lines.extend(("", *part))
     return lines
+
+
+def next_step(result: CheckResult) -> str | None:
+    """Return what the author of the change must do, or ``None`` if the check passed."""
+    return result.fix or (GATE_HINT if result.findings.gate_failed else None)
 
 
 def result_text(result: CheckResult) -> str:
@@ -69,56 +122,217 @@ def result_text(result: CheckResult) -> str:
     return f"{text} ({', '.join(details)})" if details else text
 
 
-def _stale_lines(item: StaleRecording) -> list[str]:
-    """Return the reason, and for a changed request each changed field with its diff."""
-    return [f"STALE {item.label}: {crop(item.reason)}", *change_lines(item.changes)]
+def _header(result: CheckResult) -> str:
+    cases = sum(suite.case_count for suite in result.suites)
+    base = "no base branch" if result.base_ref is None else f"base {result.base_ref}"
+    return f"evalpin check  {_count(len(result.suites), 'suite')}, {_count(cases, 'case')}, {base}"
 
 
-def _suite_lines(suite: SuiteResult) -> list[str]:
-    """Return the lines of one suite: a title, then the lines of each metric."""
-    lines = [f"suite {suite.name} ({suite.case_count} cases)"]
-    width = max((len(item.metric.grader_id) for item in suite.scored), default=0)
-    for item in suite.scored:
-        if item.not_compared is NotCompared.NO_BASE_REF:
-            lines.append(f"  {_short_metric_line(item.metric)}")
-        else:
-            lines.extend(_metric_lines(item, width))
-    if not suite.scored:
-        lines.append("  no scores, because a recording is stale or missing")
+# ---------------------------------------------------------------- scores
+
+
+def _metric_part(result: CheckResult) -> list[str]:
+    """Return a table with a row for each metric. The metrics that fail come first."""
+    rows = [(suite, item) for suite in result.suites for item in suite.scored]
+    if not rows:
+        return []
+    rows.sort(key=lambda row: row[1].result != "FAIL")
+    names = [f"{item.metric.suite}/{item.metric.grader_id}" for _, item in rows]
+    widest = max(map(len, names))
+    width = 0 if widest > _WIDE_NAME else widest
+    status = max(_STATUS_WIDTH, *(len(item.result) for _, item in rows))
+    with_base = result.base_ref is not None
+    indent = " " * (status + 2)
+    lines: list[str] = []
+    if width:
+        base = f"  {'base':<6}" if with_base else ""
+        lines.append(f"{indent}{'':{width}}  score {base}  needs   min     max_drop")
+    after_list = False
+    for name, (suite, item) in zip(names, rows, strict=True):
+        if after_list:
+            lines.append("")
+        start = f"{item.result:<{status}}  {name:<{width}}"
+        if not width:
+            lines.append(start)
+            start = " " * status
+        lines.append(f"{start}  {_numbers(item, with_base=with_base)}")
+        lines.extend(f"{indent}{reason}" for reason in _reasons(item, result.base_ref))
+        wrong = _wrong_lines(suite, item) if item.result == "FAIL" else []
+        lines.extend(f"{indent}{line}" for line in wrong)
+        after_list = bool(wrong)
     return lines
 
 
-def _short_metric_line(metric: MetricScore) -> str:
-    """Return the line for a run with no base ref: ``exact-answer 0.7500 < min 0.9000 FAIL``."""
-    line = f"{metric.grader_id} {format_units(metric.score_e4)}"
-    gate = metric.gate
-    if gate is None:
-        return f"{line} (no gate)"
-    if gate.min_e4 is not None:
-        failed = min_gate_fails(metric.score_e4, gate)
-        sign, result = ("<", "FAIL") if failed else (">=", "PASS")
-        line = f"{line} {sign} min {format_units(gate.min_e4)} {result}"
-    if gate.max_drop_e4 is not None:
-        line = f"{line} (max_drop {format_units(gate.max_drop_e4)} is not checked)"
-    return line
+def _numbers(item: GatedMetric, *, with_base: bool) -> str:
+    gate = item.metric.gate
+    cells = [units_or_dash(item.base_e4)] if with_base else []
+    cells.append(units_or_dash(item.needs_e4))
+    cells.append(units_or_dash(None if gate is None else gate.min_e4))
+    cells.append(units_or_dash(None if gate is None else gate.max_drop_e4))
+    return "  ".join(f"{cell:<6}" for cell in (format_units(item.metric.score_e4), *cells)).rstrip()
 
 
-def _metric_lines(item: GatedMetric, width: int) -> list[str]:
-    """Return the row of one metric, then one line for each rule that fails."""
+def _reasons(item: GatedMetric, base_ref: str | None) -> list[str]:
+    """Return a line for each rule that fails, and for a ``max_drop`` that nothing checks."""
     metric, gate = item.metric, item.metric.gate
-    min_e4 = None if gate is None else gate.min_e4
-    max_drop_e4 = None if gate is None else gate.max_drop_e4
-    row = (
-        f"  {metric.grader_id:<{width}}   {format_units(metric.score_e4)}"
-        f"  base {units_or_dash(item.base_e4):<6}  delta {delta_text(item.delta_e4):<7}"
-        f"  min {units_or_dash(min_e4):<6}  max_drop {units_or_dash(max_drop_e4):<6}"
-        f"  {item.result}"
-    )
-    lines = [row if item.not_compared is None else f"{row} ({item.not_compared})"]
-    if item.below_min and min_e4 is not None:
-        lines.append(f"    {format_units(metric.score_e4)} < min {format_units(min_e4)} FAIL")
-    if item.over_max_drop and item.delta_e4 is not None and max_drop_e4 is not None:
-        lines.append(
-            f"    drop {format_units(-item.delta_e4)} > max_drop {format_units(max_drop_e4)} FAIL"
+    if gate is None:
+        return []
+    reasons: list[str] = []
+    if item.below_min:
+        reasons.append(f"below min: {format_units(metric.score_e4)} < {units_or_dash(gate.min_e4)}")
+    if item.over_max_drop and item.delta_e4 is not None:
+        reasons.append(
+            f"over max_drop: dropped {format_units(-item.delta_e4)} from {base_ref}, "
+            f"the limit is {units_or_dash(gate.max_drop_e4)}"
         )
+    if item.max_drop_skipped and item.not_compared is not None:
+        why = _NOT_COMPARED[item.not_compared]
+        reasons.append(f"max_drop {units_or_dash(gate.max_drop_e4)} is not checked: {why}")
+    return reasons
+
+
+def _wrong_lines(suite: SuiteResult, item: GatedMetric) -> list[str]:
+    """Return the first replies with the score 0, each with the expected text."""
+    wrong = [case_id for case_id, score in item.metric.case_scores if score == 0]
+    if not wrong:
+        return []
+    total = item.metric.case_count
+    lines = [
+        f"{len(wrong)} of {_count(total, 'reply', 'replies')} {'is' if len(wrong) == 1 else 'are'} wrong:"
+    ]
+    shown = wrong[:MAX_WRONG]
+    width = max(map(len, shown))
+    for case_id in shown:
+        reply = suite.replies[case_id]
+        want = "" if reply.expected is None else f"  expected {quoted(reply.expected)}"
+        lines.append(f"  {case_id:<{width}}{want}  got {quoted(reply.text)}")
+    if len(wrong) > len(shown):
+        lines.append(f"  and {len(wrong) - len(shown)} more")
     return lines
+
+
+def quoted(text: str) -> str:
+    """Return a short form of a reply in quotes, so that an empty reply is visible."""
+    text = redact(text)
+    shown = escape(text[: MAX_REPLY + 1], at_end=False)
+    return f'"{shown}"' if len(shown) <= MAX_REPLY else f'"{shown[: MAX_REPLY - 3]}..."'
+
+
+def _not_scored(result: CheckResult) -> list[str]:
+    names = [suite.name for suite in result.suites if not suite.scored]
+    if not names:
+        return []
+    return [f"not scored: {', '.join(names)}. The gate needs a current recording for each case."]
+
+
+# ---------------------------------------------------------------- stale recordings
+
+
+def stale_groups(items: Iterable[StaleRecording]) -> list[StaleGroup]:
+    """Join the recordings with the same change. A file that somebody edited comes first.
+
+    One change of a prompt can make each recording stale, and that is one problem.
+    """
+    equal: dict[tuple[str, tuple[Change, ...]], list[str]] = {}
+    order: dict[str, int] = {}
+    for item in items:
+        order[item.label] = len(order)
+        equal.setdefault((item.reason, item.changes), []).append(item.label)
+    similar: dict[tuple[str, ...], list[StaleGroup]] = {}
+    for (reason, changes), labels in equal.items():
+        suites = dict.fromkeys(map(_suite_of, labels))
+        key = (reason, *suites, "", *(change.path for change in changes))
+        similar.setdefault(key, []).append(StaleGroup(tuple(labels), reason, changes))
+    groups: list[StaleGroup] = []
+    for found in similar.values():
+        if len(found) <= MAX_BLOCKS:
+            groups.extend(found)
+            continue
+        labels = sorted((x for group in found for x in group.labels), key=order.__getitem__)
+        first = found[0]
+        groups.append(StaleGroup(tuple(labels), first.reason, first.changes, first.labels[0]))
+    return sorted(groups, key=lambda group: group.reason != EDITED_BY_HAND)
+
+
+def _suite_of(label: str) -> str:
+    return label.partition("/")[0]
+
+
+def case_names(labels: Sequence[str], sizes: Mapping[str, int]) -> str:
+    """Return a short name for the cases: ``all 12 cases of triage`` or ``tone/t-1, t-2``."""
+    parts: list[str] = []
+    for suite, found in groupby(labels, key=_suite_of):
+        ids = [label.partition("/")[2] for label in found]
+        if len(ids) > 1 and len(ids) == sizes.get(suite):
+            parts.append(f"all {len(ids)} cases of {suite}")
+        else:
+            parts.append(f"{suite}/{_first_names(ids)}")
+    return "; ".join(parts)
+
+
+def _stale_parts(result: CheckResult) -> list[list[str]]:
+    """Return a block for each cause of exit code 3."""
+    sizes = {suite.name: suite.case_count for suite in result.suites}
+    parts: list[list[str]] = []
+    for group in stale_groups(result.stale):
+        diff = diff_lines(group.changes)
+        sides = " (- in the recording, + now)" if diff else ""
+        lines = [f"STALE  {case_names(group.labels, sizes)}: {crop(group.reason)}{sides}"]
+        if group.example is not None:
+            lines.append(f"       the text is different in each case; this is {group.example}")
+        lines.extend(f"       {_diff_text(line)}" for line in diff)
+        parts.append(lines)
+    if result.missing:
+        parts.append([f"MISSING  {case_names(result.missing, sizes)}: no recording"])
+    if result.differences:
+        lines = [f"STALE  {scorefile.MISMATCH}"]
+        lines.extend(f"       {difference}" for difference in result.differences)
+        parts.append(lines)
+    return parts
+
+
+def _diff_text(line: DiffLine) -> str:
+    if line.mark is DiffMark.FIELD:
+        return f"{line.text} changed"
+    return f"... {line.text}" if line.mark is DiffMark.MORE else f"{line.mark} {line.text}"
+
+
+# ---------------------------------------------------------------- notes
+
+
+def _note_lines(result: CheckResult) -> list[str]:
+    """Return the warnings, the notices, and the changed recordings."""
+    lines = [note.line for note in result.sorted_notes]
+    if result.changed:
+        lines.append(f"notice: recordings changed from the base: {changed_text(result.changed)}")
+    return lines
+
+
+def changed_text(changed: Sequence[ChangedRecording]) -> str:
+    """Return the number of changed recordings of each kind, with names.
+
+    A pull request that adds many files must not hide one edited reply. So the modified files are
+    first, and the added files are only a number for each suite.
+    """
+    parts: list[str] = []
+    for status, word in _KINDS:
+        found = [_short_path(change.path) for change in changed if change.status == status]
+        if not found:
+            continue
+        if status == "A":
+            count: dict[str, int] = {}
+            for name in found:
+                count[_suite_of(name)] = count.get(_suite_of(name), 0) + 1
+            names = _first_names([f"{suite} {n}" for suite, n in count.items()])
+        else:
+            names = _by_suite(found[:MAX_NAMES]) + _more(found)
+        parts.append(f"{len(found)} {word} ({names})")
+    others = sum(change.status not in dict(_KINDS) for change in changed)
+    if others:
+        parts.append(f"{others} with a different change")
+    return ", ".join(parts)
+
+
+def _short_path(path: str) -> str:
+    """Return ``qa/q-1`` for ``.evalpin/recordings/qa/q-1.json``."""
+    return path.partition(".evalpin/recordings/")[2].removesuffix(".json") or path

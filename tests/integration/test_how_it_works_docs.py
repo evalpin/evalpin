@@ -107,9 +107,9 @@ def test_record_keeps_a_changed_reply_until_the_file_is_deleted(tmp_path: Path) 
     assert evalpin(project, "check").returncode == 3
     assert evalpin(project, "record").returncode == 0
     passed = evalpin(project, "check")
-    assert (passed.returncode, "exact-answer 1.0000" in passed.stdout) == (0, True)
+    assert (passed.returncode, "qa/exact-answer  1.0000  " in passed.stdout) == (0, True)
 
     recording.unlink()
     assert evalpin(project, "record").returncode == 0
     assert json.loads(recording.read_bytes())["response"] == json.loads(original)["response"]
-    assert "exact-answer 0.7500" in evalpin(project, "check").stdout
+    assert "qa/exact-answer  0.7500  " in evalpin(project, "check").stdout

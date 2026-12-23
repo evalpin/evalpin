@@ -112,7 +112,11 @@ def check(root: Path, *suites: str, base_ref: str | None = "origin/main") -> tup
         emit=lines.append,
         environ={},
     )
-    notes = [line for line in lines if line.startswith(("notice: ", "warning: "))]
+    notes = [
+        line
+        for line in lines
+        if line.startswith(("notice: ", "warning: ")) and not line.startswith(CHANGED)
+    ]
     report = out.read_text(encoding="utf-8")
     shown = report.partition("### Warnings and notices\n\n")[2].splitlines()
     assert [line.removeprefix("- ").strip("`") for line in shown if line.startswith("- ")] == [
@@ -122,6 +126,7 @@ def check(root: Path, *suites: str, base_ref: str | None = "origin/main") -> tup
 
 
 CASES_CHANGED = "notice: cases file changed: cases/qa.jsonl"
+CHANGED = "notice: recordings changed from the base: "  # the report has a section for them
 
 
 # --- the cases are not those of the base ---
@@ -206,7 +211,7 @@ def test_config_in_a_subfolder_shows_the_path_from_the_top_level(tmp_path: Path)
     git(top, "update-ref", "refs/remotes/origin/main", "HEAD")
     write_cases(root / "cases/qa.jsonl", dict.fromkeys(FOUR, "ok"))
     record(root)
-    assert check(root)[1][-1] == "notice: cases file changed: \u00e9vals/cases/qa.jsonl"
+    assert check(root)[1][-2] == "notice: cases file changed: \u00e9vals/cases/qa.jsonl"
 
     for name in ("q-4", "0"):
         (folder / f"{name}.json").write_text(text + "\n", encoding="utf-8")
@@ -303,10 +308,10 @@ def test_an_edited_reply_is_before_unused_and_new_recordings(repo: Path, tmp_pat
         emit=lines.append,
         environ={},
     )
-    (line,) = [line for line in lines if line.startswith("changed recordings ")]
+    (line,) = [line for line in lines if line.startswith(CHANGED)]
     prefix = ".evalpin/recordings/qa"
     first = [f"{prefix}/q-4.json", *(f"{prefix}/{name}.json" for name in new)]
-    assert line == f"changed recordings (51): {', '.join(first[:20])} and 31 more"
+    assert line == f"{CHANGED}1 modified (qa/q-4), 50 added (qa 50)"
     shown = [text for text in out.read_text(encoding="utf-8").splitlines() if "ed: `.ev" in text]
     assert shown[:26] == [
         f"- modified: `{first[0]}`",

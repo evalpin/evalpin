@@ -76,7 +76,7 @@ def tree(root: Path) -> dict[str, bytes]:
 def test_record_then_check_passes_and_writes_nothing_more(project: Path) -> None:
     first = evalpin(project, "check")
     assert first.returncode == 3
-    assert "MISSING qa/q-001\nMISSING qa/q-002\n" in first.stdout
+    assert "\nMISSING  all 2 cases of qa: no recording\n" in first.stdout
 
     recorded = evalpin(project, "record")
     assert recorded.returncode == 0
@@ -91,7 +91,7 @@ def test_record_then_check_passes_and_writes_nothing_more(project: Path) -> None
     passed = evalpin(project, "check")
     assert passed.returncode == 0
     assert passed.stderr == ""
-    assert "  exact-answer 1.0000 >= min 0.9000 PASS\n" in passed.stdout
+    assert "PASS   qa/exact-answer  1.0000  0.9000  0.9000  -\n" in passed.stdout
     assert evalpin(project, "record").returncode == 0
     assert tree(project) == files
 
@@ -101,7 +101,7 @@ def test_failed_gate_exits_1(project: Path) -> None:
     assert evalpin(project, "record").returncode == 0
     result = evalpin(project, "check")
     assert result.returncode == 1
-    assert "  exact-answer 0.6667 < min 0.9000 FAIL\n" in result.stdout
+    assert "FAIL   qa/exact-answer  0.6667  0.9000  0.9000  -\n" in result.stdout
 
 
 def test_contains_grader_next_to_an_exact_grader(project: Path) -> None:
@@ -115,7 +115,7 @@ def test_contains_grader_next_to_an_exact_grader(project: Path) -> None:
     assert recorded.stdout.endswith("qa/exact-answer 0.5000\nqa/has-answer 1.0000\n")
     result = evalpin(project, "check")
     assert result.returncode == 0
-    assert "  has-answer 1.0000 >= min 1.0000 PASS\n" in result.stdout
+    assert "PASS   qa/has-answer    1.0000  1.0000  1.0000  -\n" in result.stdout
 
     # A new option changes the fingerprint, so the score file is stale. No new call is necessary.
     (project / "evalpin.yaml").write_text(
@@ -141,7 +141,7 @@ def test_changed_prompt_exits_3(project: Path) -> None:
     )
     result = evalpin(project, "check")
     assert result.returncode == 3
-    assert "STALE qa/q-001: " in result.stdout
+    assert "\nSTALE  qa/q-001: " in result.stdout
 
 
 def test_call_cap_exits_4(project: Path) -> None:

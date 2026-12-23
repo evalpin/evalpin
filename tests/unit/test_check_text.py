@@ -2,16 +2,42 @@
 
 from __future__ import annotations
 
+from fractions import Fraction
+from typing import TYPE_CHECKING
+
 import pytest
 
+from evalpin import errors
 from evalpin.baseref import ChangedRecording
-from evalpin.check_result import CheckResult, Note, NoteKind, StaleRecording, SuiteResult
-from evalpin.check_text import MAX_PATHS, check_lines, path_list, result_text
+from evalpin.check_result import CheckResult, Note, NoteKind, Reply, StaleRecording, SuiteResult
+from evalpin.check_text import (
+    GATE_HINT,
+    MAX_NAMES,
+    case_names,
+    changed_text,
+    check_lines,
+    path_list,
+    quoted,
+    result_text,
+    stale_groups,
+)
 from evalpin.report import UnscoredMetric
 from evalpin.scoring import GatedMetric, GateUnits, MetricScore, NotCompared
 from evalpin.stale import Change
 
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
 FIX = "Run `evalpin record`."
+SIDES = " (- in the recording, + now)"
+REPLIES = {f"c-{n}": Reply("yes", "no") for n in range(1, 5)}
+
+
+@pytest.fixture
+def _no_secrets() -> Iterator[None]:
+    errors.clear_secrets()
+    yield
+    errors.clear_secrets()
 
 
 def gated(
@@ -21,128 +47,250 @@ def gated(
     base_e4: int | None = None,
     not_compared: NotCompared | None = None,
     grader_id: str = "exact",
+    wrong: tuple[str, ...] = (),
 ) -> GatedMetric:
-    """Return one metric of the suite ``qa`` with 4 cases."""
-    metric = MetricScore("qa", grader_id, score_e4, 4, "sha256:0", gate, ())
+    """Return one metric of the suite ``qa`` with 4 cases. ``wrong`` has the cases with score 0."""
+    scores = tuple((name, Fraction(name not in wrong)) for name in REPLIES)
+    metric = MetricScore("qa", grader_id, score_e4, 4, "sha256:0", gate, scores)
     return GatedMetric(metric, base_e4, not_compared)
 
 
 def result(
     *metrics: GatedMetric | UnscoredMetric,
+    base_ref: str | None = "main",
     stale: tuple[StaleRecording, ...] = (),
     missing: tuple[str, ...] = (),
     differences: tuple[str, ...] = (),
     changed: tuple[ChangedRecording, ...] | None = (),
-    orphans: tuple[Note, ...] = (),
     notes: tuple[Note, ...] = (),
     fix: str | None = None,
 ) -> CheckResult:
     """Return a result with the one suite ``qa``."""
     return CheckResult(
-        suites=(SuiteResult("qa", 4, metrics),),
+        suites=(SuiteResult("qa", 4, metrics, REPLIES),),
+        base_ref=base_ref,
         stale=stale,
         missing=missing,
         differences=differences,
         changed=changed,
-        orphans=orphans,
         notes=notes,
         fix=fix,
     )
 
 
-def test_a_metric_with_a_base_shows_each_number_and_each_failed_rule() -> None:
-    gate = GateUnits(min_e4=9000, max_drop_e4=500)
-    assert check_lines(result(gated(7500, gate=gate, base_e4=10000))) == [
-        "suite qa (4 cases)",
-        "  exact   0.7500  base 1.0000  delta -0.2500  min 0.9000  max_drop 0.0500  FAIL",
-        "    0.7500 < min 0.9000 FAIL",
-        "    drop 0.2500 > max_drop 0.0500 FAIL",
+def stale(label: str, new: str = "new", path: str = "model") -> StaleRecording:
+    return StaleRecording(label, "request changed", (Change(path, "old", new),))
+
+
+# --- the table ---
+
+
+def test_a_failed_metric_has_its_limits_the_failed_rules_and_the_wrong_replies() -> None:
+    gate = GateUnits(min_e4=8000, max_drop_e4=500)
+    found = result(gated(7500, gate=gate, base_e4=10000, wrong=("c-2",)))
+    assert check_lines(found) == [
+        "evalpin check  1 suite, 4 cases, base main",
+        "",
+        "                 score   base    needs   min     max_drop",
+        "FAIL   qa/exact  0.7500  1.0000  0.9500  0.8000  0.0500",
+        "       below min: 0.7500 < 0.8000",
+        "       over max_drop: dropped 0.2500 from main, the limit is 0.0500",
+        "       1 of 4 replies is wrong:",
+        '         c-2  expected "yes"  got "no"',
+        "",
+        f"next: {GATE_HINT}",
+        "",
         "result: exit 1 GATE_FAILED (1 below min, 1 over max_drop)",
     ]
 
 
-def test_the_names_of_the_metrics_have_one_width() -> None:
+def test_a_metric_with_no_gate_and_one_that_is_not_checked_are_not_stale() -> None:
+    drop = GateUnits(max_drop_e4=500)
     lines = check_lines(
-        result(gated(10000, base_e4=10000), gated(5000, base_e4=2500, grader_id="has-word"))
+        result(
+            gated(10000, base_e4=9000),
+            gated(5000, gate=drop, not_compared=NotCompared.NO_BASE_SCORE, grader_id="word"),
+        )
     )
-    assert lines[1:3] == [
-        "  exact      1.0000  base 1.0000  delta 0.0000   min -       max_drop -       no gate",
-        "  has-word   0.5000  base 0.2500  delta +0.2500  min -       max_drop -       no gate",
+    assert lines[3:6] == [
+        "no gate      qa/exact  1.0000  0.9000  -       -       -",
+        "NOT CHECKED  qa/word   0.5000  -       -       -       0.0500",
+        "             max_drop 0.0500 is not checked: no base score",
     ]
 
 
+def test_a_long_name_has_its_own_line() -> None:
+    name = "g" * 40
+    lines = check_lines(result(gated(10000, base_e4=9000, grader_id=name), base_ref=None))
+    assert lines[2:4] == [f"no gate  qa/{name}", "         1.0000  -       -       -"]
+
+
 @pytest.mark.parametrize(
-    ("score_e4", "gate", "expected"),
+    ("gate", "base_e4", "not_compared", "expected"),
     [
-        (7500, None, "  exact 0.7500 (no gate)"),
-        (7500, GateUnits(min_e4=9000), "  exact 0.7500 < min 0.9000 FAIL"),
-        (9000, GateUnits(min_e4=9000), "  exact 0.9000 >= min 0.9000 PASS"),
-        (
-            7500,
-            GateUnits(max_drop_e4=500),
-            "  exact 0.7500 (max_drop 0.0500 is not checked)",
-        ),
-        (
-            9000,
-            GateUnits(min_e4=9000, max_drop_e4=500),
-            "  exact 0.9000 >= min 0.9000 PASS (max_drop 0.0500 is not checked)",
-        ),
+        (None, 9000, None, None),
+        (GateUnits(min_e4=8000), 9000, None, 8000),
+        (GateUnits(max_drop_e4=500), 9000, None, 8500),
+        (GateUnits(min_e4=8000, max_drop_e4=500), 9000, None, 8500),
+        (GateUnits(min_e4=8800, max_drop_e4=500), 9000, None, 8800),
+        (GateUnits(max_drop_e4=5000), 1000, None, 0),
+        (GateUnits(min_e4=8000, max_drop_e4=500), 9000, NotCompared.GRADER_CHANGED, 8000),
+        (GateUnits(max_drop_e4=500), None, NotCompared.NO_BASE_SCORE, None),
     ],
 )
-def test_a_metric_with_no_base_ref_has_a_short_line(
-    score_e4: int, gate: GateUnits | None, expected: str
+def test_the_needed_score_is_the_border_between_pass_and_fail(
+    gate: GateUnits | None,
+    base_e4: int | None,
+    not_compared: NotCompared | None,
+    expected: int | None,
 ) -> None:
-    item = gated(score_e4, gate=gate, not_compared=NotCompared.NO_BASE_REF)
-    assert check_lines(result(item, changed=None))[1] == expected
+    def outcome(score_e4: int) -> str:
+        return gated(score_e4, gate=gate, base_e4=base_e4, not_compared=not_compared).result
+
+    item = gated(0, gate=gate, base_e4=base_e4, not_compared=not_compared)
+    assert item.needs_e4 == expected
+    if expected is not None:
+        assert outcome(expected) == "PASS"
+        assert expected == 0 or outcome(expected - 1) == "FAIL"
 
 
-def test_a_metric_that_is_not_compared_says_why() -> None:
-    item = gated(
-        9000,
-        gate=GateUnits(max_drop_e4=500),
-        base_e4=9500,
-        not_compared=NotCompared.GRADER_CHANGED,
-    )
-    assert check_lines(result(item))[1] == (
-        "  exact   0.9000  base 0.9500  delta -        min -       max_drop 0.0500"
-        "  NOT CHECKED (grader changed)"
-    )
+# --- replies ---
 
 
-def test_all_parts_have_a_fixed_order() -> None:
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("", '""'),
+        ("a ", '"a "'),
+        ("a\nresult: exit 0 OK", '"a\\nresult: exit 0 OK"'),
+        ("\x1b[2J\u202e", '"\\u001b[2J\\u202e"'),
+        ("a\u00a0b", '"a\\u00a0b"'),
+        ("x" * 60, '"' + "x" * 60 + '"'),
+        ("x" * 61, '"' + "x" * 57 + '..."'),
+    ],
+)
+def test_a_reply_is_one_short_line_in_quotes(text: str, expected: str) -> None:
+    assert quoted(text) == expected
+
+
+@pytest.mark.usefixtures("_no_secrets")
+def test_a_key_is_removed_before_a_reply_is_cut() -> None:
+    """The cut is inside the key. The first half of a key must not stay."""
+    key = "made-up-value-" + "k" * 20
+    errors.register_secret(key)
+    assert quoted("x" * 50 + key) == '"' + "x" * 50 + '***"'
+
+
+# --- stale recordings ---
+
+
+def test_one_change_of_many_recordings_is_one_block() -> None:
+    found = result(stale=tuple(stale(f"qa/c-{n}") for n in range(1, 5)), fix=FIX)
+    assert check_lines(found)[2:7] == [
+        f"STALE  all 4 cases of qa: request changed{SIDES}",
+        "       model changed",
+        "       - old",
+        "       + new",
+        "",
+    ]
+
+
+@pytest.mark.parametrize(("count", "blocks"), [(3, 3), (4, 1)])
+def test_many_blocks_with_the_same_changed_field_become_one(count: int, blocks: int) -> None:
+    labels = [f"qa/c-{n}" for n in range(count)]
+    groups = stale_groups(stale(label, new=label) for label in labels)
+    assert len(groups) == blocks
+    assert [label for group in groups for label in group.labels] == labels
+    assert groups[0].example == (None if blocks > 1 else "qa/c-0")
+
+
+def test_blocks_of_different_fields_or_suites_stay_apart() -> None:
+    items = [stale(f"{suite}/{n}", new=f"{suite}{n}") for suite in "ab" for n in range(4)]
+    items += [stale(f"a/x{n}", new=str(n), path="params.top_p") for n in range(4)]
+    assert [group.example for group in stale_groups(items)] == ["a/0", "b/0", "a/x0"]
+
+
+def test_a_recording_that_somebody_edited_is_the_first_block() -> None:
+    edited = StaleRecording("qa/z", "file edited by hand", ())
+    assert stale_groups([stale("qa/a"), edited])[0].labels == ("qa/z",)
+
+
+def test_case_names_have_the_suite_one_time_and_a_limit() -> None:
+    sizes = {"qa": 2, "tone": 30, "one": 1}
+    assert case_names(["qa/a", "qa/b", "tone/t"], sizes) == "all 2 cases of qa; tone/t"
+    assert case_names(["one/a"], sizes) == "one/a"
+    many = case_names([f"tone/t-{n}" for n in range(22)], sizes)
+    assert many.startswith("tone/t-0, t-1, ")
+    assert many.endswith(", t-19 and 2 more")
+
+
+# --- all parts ---
+
+
+def test_the_cause_of_exit_3_is_before_a_pass() -> None:
     lines = check_lines(
         result(
-            UnscoredMetric("qa", "exact", None),
-            stale=(
-                StaleRecording("qa/a", "request changed", (Change("model", '"old"', '"new"'),)),
-                StaleRecording("qa/b", "file edited by hand", ()),
-            ),
+            gated(9000, gate=GateUnits(min_e4=9000), base_e4=9000),
             missing=("qa/c",),
             differences=("old: in the file, not in the config",),
-            changed=(ChangedRecording("M", "r/a.json"),),
-            orphans=(Note(NoteKind.NOTICE, "orphan"),),
-            notes=(Note(NoteKind.WARNING, "first"), Note(NoteKind.NOTICE, "second")),
+            changed=(ChangedRecording("M", "x/.evalpin/recordings/qa/a.json"),),
+            notes=(Note(NoteKind.NOTICE, "second"), Note(NoteKind.WARNING, "first")),
             fix=FIX,
         )
     )
     assert lines == [
-        "suite qa (4 cases)",
-        "  no scores, because a recording is stale or missing",
-        "STALE qa/a: request changed",
-        "  changed: model",
-        '    - "old"',
-        '    + "new"',
-        "STALE qa/b: file edited by hand",
-        "MISSING qa/c",
-        "score file does not match the recordings",
-        "  old: in the file, not in the config",
-        FIX,
-        "notice: orphan",
-        "changed recordings (1): r/a.json",
+        "evalpin check  1 suite, 4 cases, base main",
+        "",
+        "MISSING  qa/c: no recording",
+        "",
+        "STALE  score file does not match the recordings",
+        "       old: in the file, not in the config",
+        "",
+        "                 score   base    needs   min     max_drop",
+        "PASS   qa/exact  0.9000  0.9000  0.9000  0.9000  -",
+        "",
         "warning: first",
         "notice: second",
-        "result: exit 3 STALE (2 stale, 1 missing, score file mismatch)",
+        "notice: recordings changed from the base: 1 modified (qa/a)",
+        "",
+        f"next: {FIX}",
+        "",
+        "result: exit 3 STALE (0 stale, 1 missing, score file mismatch)",
     ]
+
+
+def test_a_failed_gate_is_before_the_cause_of_exit_3() -> None:
+    lines = check_lines(
+        result(gated(1, gate=GateUnits(min_e4=9000), base_e4=1), missing=("qa/c",), fix=FIX)
+    )
+    first = [line.split(" ")[0] for line in lines if line.startswith(("FAIL", "MISSING"))]
+    assert first == ["FAIL", "MISSING"]
+
+
+def test_a_suite_with_no_score_is_named() -> None:
+    lines = check_lines(result(UnscoredMetric("qa", "exact", None), missing=("qa/c",)))
+    assert "not scored: qa. The gate needs a current recording for each case." in lines
+
+
+def test_the_changed_recordings_have_a_number_for_each_kind() -> None:
+    """New files must not hide one edited reply."""
+    folder = ".evalpin/recordings"
+    changed = [
+        *(ChangedRecording("A", f"{folder}/qa/n-{n}.json") for n in range(30)),
+        ChangedRecording("A", f"{folder}/tone/n.json"),
+        ChangedRecording("D", f"{folder}/qa/gone.json"),
+        ChangedRecording("M", f"{folder}/qa/a.json"),
+        ChangedRecording("M", f"{folder}/qa/b.json"),
+        ChangedRecording("T", f"{folder}/tone/link.json"),
+        ChangedRecording("U", f"{folder}/qa/c.json"),
+    ]
+    assert changed_text(changed) == (
+        "2 modified (qa/a, b), 1 type changed (tone/link), 1 deleted (qa/gone), "
+        "31 added (qa 30, tone 1), 1 with a different change"
+    )
+
+
+# --- the result line: scripts read it ---
 
 
 @pytest.mark.parametrize(
@@ -157,6 +305,7 @@ def test_the_result_text_has_the_exit_code_and_the_reasons(
     found: CheckResult, expected: str
 ) -> None:
     assert result_text(found) == expected
+    assert check_lines(found)[-1] == f"result: {expected}"
 
 
 def test_a_stale_recording_and_a_failed_gate_are_both_in_the_result() -> None:
@@ -171,7 +320,7 @@ def test_a_stale_recording_and_a_failed_gate_are_both_in_the_result() -> None:
 
 
 def test_a_long_list_of_paths_says_how_many_are_not_shown() -> None:
-    names = [str(i) for i in range(MAX_PATHS + 2)]
+    names = [str(i) for i in range(MAX_NAMES + 2)]
     assert path_list(names[:2]) == "(2): 0, 1"
-    assert path_list(names[:MAX_PATHS]).endswith(", 19")
+    assert path_list(names[:MAX_NAMES]).endswith(", 19")
     assert path_list(names).endswith(", 19 and 2 more")
