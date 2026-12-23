@@ -12,7 +12,7 @@ import pytest
 from rich.cells import cell_len
 from rich.text import Text
 
-from evalpin import check_styled, errors
+from evalpin import errors, styled
 from evalpin.baseref import ChangedRecording
 from evalpin.check_result import (
     CheckResult,
@@ -451,7 +451,7 @@ TRUE_COLOR: Final = {"COLORTERM": "truecolor", "TERM": "xterm-256color"}
 def _columns(monkeypatch: pytest.MonkeyPatch, columns: int) -> None:
     size = os.terminal_size((columns, 40))
     monkeypatch.setattr(os, "get_terminal_size", lambda _fd: size)
-    monkeypatch.setattr(check_styled, "_is_file", lambda _stream: False)
+    monkeypatch.setattr(styled, "_is_file", lambda _stream: False)
 
 
 @pytest.mark.usefixtures("_columns")

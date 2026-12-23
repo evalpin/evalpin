@@ -9,14 +9,16 @@ import pytest
 import evalpin.providers
 import evalpin.run_record as run_record_module
 from evalpin.config import Project
-from evalpin.errors import BudgetExceeded, ProviderFailure, UsageError
+from evalpin.errors import BudgetExceeded, EvalpinError, ProviderFailure, UsageError
 from evalpin.messages import ProviderRequest, ProviderResponse
 from evalpin.paths import recording_path, score_file_path
+from evalpin.record_events import CallsEnded, RecordEvent
+from evalpin.record_text import RecordOutput
 from evalpin.run_check import Evaluation, evaluate
 from evalpin.run_record import RecordResult, run_record
 
 _RULES = {"q-1": "one", "q-2": "two", "q-3": "three"}
-_NO_CALLS = "calls: 0, cost: $0.00, tokens: 0 in, 0 out, recordings written: 0"
+_NO_CALLS = "result: exit 0 OK (0 of 0 recordings written, 0 calls, $0.00)"
 
 
 def make_project(root: Path, *suites: str, gate: str = "{min: 0.7}") -> Path:
@@ -38,14 +40,30 @@ def make_project(root: Path, *suites: str, gate: str = "{min: 0.7}") -> Path:
 
 
 def go(config: Path, lines: list[str], *suites: str, max_calls: int | None = None) -> RecordResult:
-    return run_record(
-        config=config,
-        suites=suites,
-        max_cost=None,
-        max_calls=max_calls,
-        environ={},
-        emit=lines.append,
-    )
+    output = RecordOutput(lines.append)
+    code = 70
+    try:
+        result = run_record(
+            config=config,
+            suites=suites,
+            max_cost=None,
+            max_calls=max_calls,
+            environ={},
+            emit=output.show,
+        )
+    except EvalpinError as exc:
+        code = exc.exit_code
+        raise
+    except KeyboardInterrupt:
+        code = 130
+        raise
+    else:
+        code = 0
+        return result
+    finally:  # as in the command
+        if output.started:
+            output.finish(code)
+            output.result(code)
 
 
 def scores(root: Path) -> dict[str, Any]:
@@ -57,9 +75,14 @@ def test_a_run_writes_the_score_file_and_the_score_lines(tmp_path: Path) -> None
     config = make_project(tmp_path, "qa")
     lines: list[str] = []
     go(config, lines)
-    assert lines[-2:] == [
-        "calls: 4, cost: $0.00, tokens: 4 in, 5 out, recordings written: 4",
-        "qa/exact-answer 0.7500",
+    assert lines[-7:] == [
+        "total  4 of 4 recordings  4 in, 5 out  $0.00",
+        "",
+        "score  qa/exact-answer  0.7500",
+        "",
+        "next: Run `evalpin check`, then commit the files in .evalpin/.",
+        "",
+        "result: exit 0 OK (4 of 4 recordings written, 4 calls, $0.00)",
     ]
     metric = scores(tmp_path)["suites"]["qa"]["metrics"]["exact-answer"]
     assert metric.pop("grader_fingerprint").startswith("sha256:")
@@ -73,7 +96,13 @@ def test_no_call_and_no_change_keeps_the_bytes(tmp_path: Path) -> None:
     before = (path.read_bytes(), path.stat().st_mtime_ns)
     lines: list[str] = []
     go(config, lines)
-    assert lines == [_NO_CALLS, "qa/exact-answer 0.7500"]
+    assert lines == [
+        "evalpin record  0 calls, 4 recordings are fresh",
+        "",
+        "score  qa/exact-answer  0.7500",
+        "",
+        _NO_CALLS,
+    ]
     assert (path.read_bytes(), path.stat().st_mtime_ns) == before
 
 
@@ -102,7 +131,15 @@ def test_a_deleted_score_file_is_written_again_with_no_call(tmp_path: Path) -> N
     path.unlink()
     lines: list[str] = []
     assert go(config, lines).calls == 0
-    assert lines == [_NO_CALLS, "qa/exact-answer 0.7500"]
+    assert lines == [
+        "evalpin record  0 calls, 4 recordings are fresh",
+        "",
+        "score  qa/exact-answer  0.7500",
+        "",
+        "next: Run `evalpin check`, then commit the files in .evalpin/.",
+        "",
+        _NO_CALLS,
+    ]
     assert path.read_bytes() == before
 
 
@@ -113,7 +150,15 @@ def test_suite_keeps_the_other_entries_and_a_removed_suite_goes(tmp_path: Path) 
     old_b = scores(tmp_path)["suites"]["b"]
     lines: list[str] = []
     go(config, lines, "a")
-    assert lines == [_NO_CALLS, "a/exact-answer 1.0000"]
+    assert lines == [
+        "evalpin record  0 calls, 1 recording is fresh",
+        "",
+        "score  a/exact-answer  1.0000",
+        "",
+        "next: Run `evalpin check`, then commit the files in .evalpin/.",
+        "",
+        _NO_CALLS,
+    ]
     suites = scores(tmp_path)["suites"]
     assert suites["a"]["metrics"]["exact-answer"]["case_count"] == 1
     assert suites["b"] == old_b
@@ -163,8 +208,12 @@ def test_exit_5_writes_no_score_file(tmp_path: Path, monkeypatch: pytest.MonkeyP
         go(make_project(tmp_path, "qa"), lines)
     assert info.value.exit_code == 5
     assert info.value.what == "qa/q-1: the provider response cannot be stored"
-    assert len(lines) == 1
-    assert lines[0].startswith("calls: 1, ")
+    assert lines[2:] == [
+        "STOP   qa/q-1  no recording  $0.00",
+        "total  0 of 4 recordings  no usage  $0.00",
+        "",
+        "result: exit 5 PROVIDER_ERROR (0 of 4 recordings written, 1 call, $0.00)",
+    ]
     assert [p for p in (tmp_path / ".evalpin").rglob("*") if p.is_file()] == []
 
 
@@ -215,8 +264,8 @@ def test_another_format_version_during_the_run_is_not_replaced(tmp_path: Path) -
     config = make_project(tmp_path, "qa")
     path = score_file_path(tmp_path)
 
-    def emit(line: str) -> None:
-        if line.startswith("calls: "):
+    def emit(event: RecordEvent) -> None:
+        if isinstance(event, CallsEnded):
             path.write_bytes(b'{"format_version": 2}\n')
 
     with pytest.raises(UsageError) as info:
@@ -228,8 +277,8 @@ def test_another_format_version_during_the_run_is_not_replaced(tmp_path: Path) -
 def test_a_recording_that_changes_during_the_run_gives_no_score(tmp_path: Path) -> None:
     config = make_project(tmp_path, "qa")
 
-    def emit(line: str) -> None:
-        if line.startswith("calls: "):
+    def emit(event: RecordEvent) -> None:
+        if isinstance(event, CallsEnded):
             recording_path(tmp_path, "qa", "q-2").unlink()
 
     with pytest.raises(UsageError) as info:
@@ -255,8 +304,8 @@ def test_a_score_file_that_cannot_be_written_is_a_usage_error(tmp_path: Path) ->
 def test_a_score_file_that_turns_into_a_folder_keeps_the_recordings(tmp_path: Path) -> None:
     config = make_project(tmp_path, "qa")
 
-    def emit(line: str) -> None:
-        if line.startswith("calls: "):
+    def emit(event: RecordEvent) -> None:
+        if isinstance(event, CallsEnded):
             score_file_path(tmp_path).mkdir()
 
     with pytest.raises(UsageError) as info:

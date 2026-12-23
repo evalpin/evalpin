@@ -76,7 +76,7 @@ def record(root: Path, *expected: str) -> None:
         suites=(),
         max_cost=None,
         max_calls=None,
-        emit=lambda _line: None,
+        emit=lambda _event: None,
         environ={},
     )
     git(root, "add", "-A")
@@ -249,7 +249,7 @@ def test_a_commit_that_is_not_in_the_clone_is_not_fetched(remote: Path) -> None:
             suites=(),
             base_ref=commit,
             report_md=None,
-            emit=lambda _line: None,
+            emit=lambda _event: None,
             environ={},
         )
 

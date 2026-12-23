@@ -1,4 +1,4 @@
-"""``evalpin check`` as a real process: in a terminal, in a pipe, and in the log of a job."""
+"""``check`` and ``record`` as a real process: in a terminal, in a pipe, and in the log of a job."""
 
 from __future__ import annotations
 
@@ -31,12 +31,12 @@ def environ(**more: str) -> dict[str, str]:
     return keep | {"PYTHONUTF8": "1", "TERM": "xterm-256color"} | more
 
 
-def in_terminal(project: Path, columns: int, **more: str) -> tuple[int, str]:
-    """Run ``check`` in a terminal with this number of columns. Return the exit code and the text."""
+def in_terminal(project: Path, columns: int, *command: str, **more: str) -> tuple[int, str]:
+    """Run ``check``, or the command, in a terminal with this number of columns."""
     parent, child = pty.openpty()
     fcntl.ioctl(child, termios.TIOCSWINSZ, struct.pack("HHHH", 50, columns, 0, 0))
-    process = subprocess.Popen(
-        [sys.executable, "-m", "evalpin", "check"],
+    process = subprocess.Popen(  # noqa: S603 - fixed command, no user input
+        [sys.executable, "-m", "evalpin", *(command or ("check",))],
         cwd=project,
         env=environ(**more),
         stdin=child,
@@ -57,9 +57,9 @@ def in_terminal(project: Path, columns: int, **more: str) -> tuple[int, str]:
     return process.wait(timeout=60), b"".join(parts).decode()
 
 
-def in_pipe(project: Path, **more: str) -> tuple[int, str]:
-    done = subprocess.run(
-        [sys.executable, "-m", "evalpin", "check"],
+def in_pipe(project: Path, *command: str, **more: str) -> tuple[int, str]:
+    done = subprocess.run(  # noqa: S603 - fixed command, no user input
+        [sys.executable, "-m", "evalpin", *(command or ("check",))],
         cwd=project,
         env=environ(**more),
         capture_output=True,
@@ -108,3 +108,51 @@ def test_the_log_of_a_job_has_labels_and_a_plain_last_line(project: Path) -> Non
     assert code == 0
     assert "\x1b[" in text
     assert text.split("\n")[-2:] == [RESULT, ""]
+
+
+@pytest.fixture
+def stale(project: Path) -> Path:
+    prompt = project / "prompts" / "qa.yaml"
+    prompt.write_text(prompt.read_text().replace("Answer briefly", "Answer in one word"))
+    return project
+
+
+RECORDED = "result: exit 0 OK (4 of 4 recordings written, 4 calls, $0.00)"
+STOPPED = "result: exit 4 BUDGET_EXCEEDED (2 of 4 recordings written, 2 calls, $0.00)"
+
+
+def test_record_in_a_terminal_has_the_live_panel_and_the_picture(stale: Path) -> None:
+    code, text = in_terminal(stale, 90, "record", COLORTERM="truecolor")
+    assert code == 0
+    assert " CALL 1 OF 4 " in text
+    assert "\x1b[0J" in text
+    assert text.split("\r\n")[-2:] == [RECORDED, ""]
+
+
+def test_a_stopped_record_in_a_terminal_shows_the_error_before_the_last_line(stale: Path) -> None:
+    command = ("record", "--max-calls", "2")
+    code, text = in_terminal(stale, 90, *command, COLORTERM="truecolor")
+    assert code == 4
+    assert text.index(" ERROR ") < text.index("Run record again to continue.") < text.index(STOPPED)
+    assert text.split("\r\n")[-2:] == [STOPPED, ""]
+
+
+@pytest.mark.parametrize("more", [{}, {"COLORTERM": "truecolor", "NO_COLOR": "1"}])
+def test_record_in_another_terminal_has_no_control_code(stale: Path, more: dict[str, str]) -> None:
+    code, text = in_terminal(stale, 90, "record", **more)
+    assert code == 0
+    assert "\x1b" not in text
+    assert text.count("\r\nDONE   ") == 4
+
+
+def test_record_in_a_pipe_and_in_a_job_has_one_line_for_each_call(stale: Path) -> None:
+    code, text = in_pipe(stale, "record", "--max-calls", "2", COLORTERM="truecolor")
+    assert code == 4
+    assert "\x1b" not in text
+    assert text.count("\nDONE   ") == 2
+    assert text.split("\n")[-2:] == [STOPPED, ""]
+    code, text = in_pipe(stale, "record", GITHUB_ACTIONS="true")
+    assert code == 0
+    assert text.count(" \u2713 \x1b[0m") == 2
+    assert "\x1b[0J" not in text
+    assert text.split("\n")[-2] == "result: exit 0 OK (2 of 2 recordings written, 2 calls, $0.00)"

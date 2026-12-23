@@ -64,7 +64,7 @@ def record(root: Path, replies: dict[str, str], gate: str = "{min: 0.5}") -> Non
         suites=(),
         max_cost=None,
         max_calls=None,
-        emit=lambda _line: None,
+        emit=lambda _event: None,
         environ={},
     )
 

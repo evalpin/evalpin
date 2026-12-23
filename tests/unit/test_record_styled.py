@@ -1,0 +1,360 @@
+"""Tests for the output of ``record`` with color. The expected lines are written by hand."""
+
+from __future__ import annotations
+
+import re
+from decimal import Decimal
+from typing import TYPE_CHECKING, Final
+
+import pytest
+from rich.cells import cell_len
+from rich.text import Text
+
+from evalpin.errors import BudgetExceeded, EvalpinError, ProviderFailure, register_secret
+from evalpin.messages import Usage
+from evalpin.record_events import (
+    CallDone,
+    CallFailed,
+    CallsEnded,
+    CallStarted,
+    LiveProvider,
+    Planned,
+    RecordEvent,
+    Scored,
+    Warned,
+)
+from evalpin.record_styled import LogOutput, TerminalOutput
+from evalpin.scoring import MetricScore
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from evalpin.record_text import RecordOutput
+
+D = Decimal
+WIDTHS: Final = (72, 80, 100)
+CENT: Final = D("0.01")
+
+
+def plan(*suites: tuple[str, int], fresh: int = 0, cap: str | None = "0.05") -> Planned:
+    return Planned(
+        cases=[(name, f"c-{n}") for name, count in suites for n in range(1, count + 1)],
+        fresh=fresh,
+        providers=[LiveProvider("acme", "api.example.com", "providers.acme.api_key_env")],
+        worst_case_usd=D("0.04"),
+        cap_usd=None if cap is None else D(cap),
+    )
+
+
+def calls(suite: str, start: int, end: int, before: int = 0) -> list[RecordEvent]:
+    """Return the events of good calls. Each one costs one cent."""
+    events: list[RecordEvent] = []
+    for i, n in enumerate(range(start, end + 1), start=before + 1):
+        events += [
+            CallStarted(suite, f"c-{n}"),
+            CallDone(suite, f"c-{n}", Usage(10, 2), CENT, CENT * i),
+        ]
+    return events
+
+
+def scored(*names: str) -> Scored:
+    metrics = [MetricScore(name, "exact", 7500, 4, "sha256:0", None, ()) for name in names]
+    return Scored(metrics, changed=True)
+
+
+COMPLETE: Final = [plan(("qa", 3)), *calls("qa", 1, 3), CallsEnded(), scored("qa")]
+STOPPED: Final = [
+    plan(("qa", 3), ("triage", 2)),
+    *calls("qa", 1, 1),
+    CallStarted("qa", "c-2"),
+    CallFailed("qa", "c-2", CENT, CENT * 2),
+    CallsEnded(),
+]
+DOWN: Final = ProviderFailure(
+    "qa/c-2: the provider call failed",
+    cause=RuntimeError(),
+    why="HTTP 503 from api.example.com",
+    fix="Run record again to continue with the missing cases.",
+)
+CAP: Final = BudgetExceeded(
+    "the call cap is reached", why="the run made 1 of 1 calls", fix="Go on."
+)
+
+
+class Clock:
+    def __init__(self, step: float) -> None:
+        self.now, self.step = 0.0, step
+
+    def __call__(self) -> float:
+        self.now += self.step
+        return self.now
+
+
+def terminal(
+    parts: list[str], width: int = 80, *, live: bool = True, step: float = 1, stderr: bool = True
+) -> TerminalOutput:
+    return TerminalOutput(
+        lambda text: parts.append(f"{text}\n"),
+        parts.append,
+        width,
+        width if stderr else None,
+        live=live,
+        clock=Clock(step),
+    )
+
+
+def run(
+    output: RecordOutput, events: Sequence[RecordEvent], code: int, error: EvalpinError | None
+) -> None:
+    for event in events:
+        output.show(event)
+    output.finish(code, error)
+    output.result(code)
+
+
+def plain(text: str) -> list[str]:
+    """Return the lines with no color and no space at the end."""
+    return [line.rstrip() for line in Text.from_ansi(text).plain.split("\n")]
+
+
+def words(text: str) -> list[str]:
+    """Return the lines that have words: no line of the picture, no bar, and no empty line."""
+    lines = (re.sub(r"[\u2580]", "", line).strip() for line in plain(text))
+    return [re.sub(r" {3,}", "  ", line) for line in lines if line]
+
+
+def screen(text: str) -> list[str]:
+    """Show the text as a terminal does. It knows the codes that ``record`` uses."""
+    rows: list[str] = [""]
+    x = y = 0
+    for part in re.split(r"(\x1b\[[0-9;]*[A-Za-z]|\n)", text):
+        code = re.fullmatch(r"\x1b\[([0-9;]*)([A-Za-z])", part)
+        if part == "\n":
+            y, x = y + 1, 0
+            rows += [""] * (y + 1 - len(rows))
+        elif code is None:
+            rows[y] = rows[y][:x].ljust(x) + part + rows[y][x + len(part) :]
+            x += len(part)
+        elif code[2] == "A":
+            y -= int(code[1])
+        elif code[2] == "G":
+            x = 0
+        elif code[2] == "J":
+            rows[y:] = [rows[y][:x]]
+        else:
+            assert code[2] == "m"
+    return [row.rstrip() for row in rows]
+
+
+@pytest.mark.parametrize("width", WIDTHS)
+def test_a_complete_run_in_a_terminal(width: int) -> None:
+    parts: list[str] = []
+    run(terminal(parts, width, live=False), COMPLETE, 0, None)
+    # A long line wraps at 72 columns.
+    assert " ".join(words("".join(parts))) == " ".join(
+        [
+            "evalpin record  3 calls",
+            "highest possible cost $0.04, spend cap $0.05",
+            "provider acme: host api.example.com, key from providers.acme.api_key_env",
+            "3 of 3 recordings are written.",
+            "The cost is $0.03 of $0.05.",
+            "DONE  qa  3 of 3 recordings  30 in, 6 out  $0.03",
+            "SCORE  qa/exact  0.7500",
+            "NEXT  Run `evalpin check`, then commit the files in .evalpin/.",
+            "result: exit 0 OK (3 of 3 recordings written, 3 calls, $0.03)",
+        ]
+    )
+
+
+def test_a_stopped_run_shows_each_suite_and_the_cost_of_the_failed_call() -> None:
+    parts: list[str] = []
+    output = terminal(parts, live=False)
+    run(output, STOPPED, 5, DOWN)
+    assert words("".join(parts))[3:] == [
+        "1 of 5 recordings are written.",
+        "qa/c-2: the provider call failed.",
+        "STOP  qa  1 of 3 recordings  10 in, 2 out  $0.02",
+        "NOT RUN  triage  0 of 2 recordings  no usage  $0.00",
+        "qa/c-2 has no recording. The total has $0.01 for this call.",
+        "result: exit 5 PROVIDER_ERROR (1 of 5 recordings written, 2 calls, $0.02)",
+    ]
+    assert words("\n".join(output.error_lines(DOWN))) == [
+        "ERROR  qa/c-2: the provider call failed.",
+        "HTTP 503 from api.example.com.",
+        "NEXT  Run record again to continue with the missing cases.",
+    ]
+
+
+def test_the_error_is_one_plain_line_if_stderr_is_not_a_terminal() -> None:
+    assert terminal([], stderr=False).error_lines(CAP) == [
+        "error: the call cap is reached. the run made 1 of 1 calls. Go on."
+    ]
+
+
+@pytest.mark.parametrize(
+    ("events", "code", "error", "title", "text"),
+    [
+        ([plan(("qa", 3))], 4, CAP, "The run made no call.", "The call cap is reached."),
+        (
+            [plan(("qa", 1)), *calls("qa", 1, 1), CallsEnded(), scored("qa")],
+            0,
+            None,
+            "1 of 1 recording is written.",
+            "The cost is $0.01 of $0.05.",
+        ),
+        (
+            [plan(("qa", 1), cap=None), *calls("qa", 1, 1), CallsEnded(), scored("qa")],
+            0,
+            None,
+            "1 of 1 recording is written.",
+            "The cost is $0.01.",
+        ),
+        (
+            STOPPED,
+            130,
+            None,
+            "1 of 5 recordings are written.",
+            "You stopped the run. Record again to continue.",
+        ),
+        (
+            STOPPED,
+            70,
+            None,
+            "1 of 5 recordings are written.",
+            "An error in evalpin stopped the run.",
+        ),
+    ],
+)
+def test_the_two_sentences(
+    events: list[RecordEvent], code: int, error: EvalpinError | None, title: str, text: str
+) -> None:
+    parts: list[str] = []
+    run(terminal(parts, live=False), events, code, error)
+    found = words("".join(parts))
+    assert found[found.index(title) + 1] == text
+    lines: list[str] = []
+    run(LogOutput(lines.append), events, code, error)
+    log = words("\n".join(lines))
+    assert next(line for line in log if line.endswith(title))
+    assert text in log
+
+
+def test_a_run_with_no_call_has_no_plan_and_no_next_step() -> None:
+    parts: list[str] = []
+    scores = Scored([MetricScore("qa", "exact", 10000, 4, "", None, ())], changed=False)
+    events: list[RecordEvent] = [plan(fresh=4), scores]
+    run(terminal(parts), events, 0, None)
+    assert words("".join(parts)) == [
+        "Each recording is fresh. No call was necessary.",
+        "SCORE  qa/exact  1.0000",
+        "result: exit 0 OK (0 of 0 recordings written, 0 calls, $0.00)",
+    ]
+
+
+@pytest.mark.parametrize("width", WIDTHS)
+def test_each_row_has_the_width_of_the_picture(width: int) -> None:
+    long = "a-very-long-name-of-a-suite-" * 5
+    parts: list[str] = []
+    events = [plan((long, 2), ("qa", 1)), *calls(long, 1, 1), Warned("w " * 90), scored(long)]
+    run(terminal(parts, width), events, 5, DOWN)
+    rows = screen("".join(parts))
+    assert max(cell_len(row) for row in rows[:-2]) <= width
+    # The end of a long name is different in each row, and the numbers are never cut.
+    text = "\n".join(rows)
+    assert "of-a-suite-\n" in text
+    assert "1 of 2 recordings  10 in, 2 out" in text
+
+
+def test_the_live_panel_leaves_nothing_on_the_screen() -> None:
+    with_panel: list[str] = []
+    run(terminal(with_panel), COMPLETE, 0, None)
+    without: list[str] = []
+    run(terminal(without, live=False), COMPLETE, 0, None)
+    assert "".join(with_panel).count("\x1b[0J") == 4  # three calls, and the end
+    assert screen("".join(with_panel)) == screen("".join(without))
+
+
+def test_the_live_panel_shows_the_call_and_the_cost_until_now() -> None:
+    parts: list[str] = []
+    output = terminal(parts)
+    for event in [plan(("qa", 3)), *calls("qa", 1, 1), CallStarted("qa", "c-2")]:
+        output.show(event)
+    assert words(screen_text(parts))[-2:] == ["CALL 2 OF 3  qa/c-2", "spent $0.01 of $0.05"]
+
+
+def screen_text(parts: list[str]) -> str:
+    return "\n".join(screen("".join(parts)))
+
+
+def test_a_text_of_ctrl_c_stays_and_the_panel_goes() -> None:
+    """The handler of Ctrl-C writes at once, when the panel is on the screen."""
+    parts: list[str] = []
+    output = terminal(parts)
+    output.show(plan(("qa", 3)))
+    output.show(CallStarted("qa", "c-1"))
+    parts.append("^Cinterrupted\n")
+    output.show(CallFailed("qa", "c-1", CENT, CENT))
+    output.finish(130)
+    text = screen_text(parts)
+    assert "\n^Cinterrupted\n" in text
+    assert "CALL 1 OF 3" not in text
+    assert "spent" not in text
+
+
+def test_the_live_panel_changes_at_most_12_times_in_one_second() -> None:
+    parts: list[str] = []
+    output = terminal(parts, step=0.01)
+    for event in [plan(("qa", 500)), *calls("qa", 1, 500)]:
+        output.show(event)
+    assert 50 <= sum("CALL " in part for part in parts) <= 61  # 500 calls in 5 seconds
+
+
+def test_the_log_has_one_line_for_each_call() -> None:
+    lines: list[str] = []
+    run(LogOutput(lines.append), [*STOPPED[:-1], Warned("provider acme"), CallsEnded()], 5, DOWN)
+    assert plain("\n".join(lines)) == [
+        "evalpin record  5 calls",
+        "highest possible cost $0.04, spend cap $0.05",
+        "provider acme: host api.example.com, key from providers.acme.api_key_env",
+        "",
+        " \u2713  qa/c-1      10 in, 2 out  $0.01",
+        " \u2715  qa/c-2      no recording  $0.01",
+        " warning:  provider acme",
+        "",
+        " \u2715 STOP   1 of 5 recordings are written.",
+        "  qa/c-2: the provider call failed.",
+        "  2 calls, 10 in, 2 out",
+        "",
+        "result: exit 5 PROVIDER_ERROR (1 of 5 recordings written, 2 calls, $0.02)",
+    ]
+
+
+def test_the_log_of_a_complete_run_has_the_scores_and_the_next_step() -> None:
+    lines: list[str] = []
+    run(LogOutput(lines.append), COMPLETE, 0, None)
+    assert plain("\n".join(lines))[8:] == [
+        " \u2713 DONE   3 of 3 recordings are written.",
+        "  The cost is $0.03 of $0.05.",
+        "  3 calls, 30 in, 6 out",
+        "",
+        " SCORE  qa/exact  0.7500",
+        "",
+        " NEXT  Run `evalpin check`, then commit the files in .evalpin/.",
+        "",
+        "result: exit 0 OK (3 of 3 recordings written, 3 calls, $0.03)",
+    ]
+
+
+def test_an_error_text_has_no_key_and_no_github_command() -> None:
+    key = "made-up-key-0123456789"  # gitleaks:allow
+    register_secret(key)
+    error = ProviderFailure(
+        f"qa/c-2: {key}\n::error::x", cause=RuntimeError(), why=f"\x1b[31m{key}", fix="Go on."
+    )
+    for output in (terminal([]), LogOutput(lambda _text: None)):
+        for event in STOPPED:
+            output.show(event)
+        text = "\n".join([*output.last_lines(5, error), *output.error_lines(error)])
+        assert key not in text
+        assert "\n::error::" not in text
+        assert "\x1b[31m" not in text

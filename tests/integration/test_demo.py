@@ -28,7 +28,7 @@ FILES = [
     "prompts/qa.yaml",
 ]
 TITLE = "evalpin check  1 suite, 4 cases, no base branch"
-NO_CALLS = "calls: 0, cost: $0.00, tokens: 0 in, 0 out, recordings written: 0"
+NO_CALLS = "result: exit 0 OK (0 of 0 recordings written, 0 calls, $0.00)"
 
 
 def run(folder: Path, *args: str) -> tuple[int, list[str], str]:
@@ -89,8 +89,8 @@ def test_the_demo_steps(demo: Path) -> None:
     # 6 and 7: record makes the 4 calls, and the check passes again
     code, out, err = run(demo, "record")
     assert (code, err) == (0, "")
-    assert out[4].startswith("calls: 4, cost: $0.00, ")
-    assert out[5] == "qa/exact-answer 0.7500"
+    assert out[-1] == "result: exit 0 OK (4 of 4 recordings written, 4 calls, $0.00)"
+    assert "score  qa/exact-answer  0.7500" in out
     assert run(demo, "check")[0] == 0
 
     # 8 and 9: the score is below a stricter gate. The score file holds the gate, so the
@@ -98,7 +98,7 @@ def test_the_demo_steps(demo: Path) -> None:
     replace(config, "min: 0.7", "min: 0.9")
     assert run(demo, "check")[0] == 3
     code, out, _ = run(demo, "record")
-    assert (code, out[0]) == (0, NO_CALLS)
+    assert (code, out[-1]) == (0, NO_CALLS)
     code, out, _ = run(demo, "check")
     assert code == 1
     assert "FAIL   qa/exact-answer  0.7500  0.9000  0.9000  -" in out
@@ -124,7 +124,9 @@ def test_the_demo_steps(demo: Path) -> None:
 def test_record_on_the_committed_example_changes_no_file(demo: Path) -> None:
     before = content(demo)
     code, out, err = run(demo, "record")
-    assert (code, out, err) == (0, [NO_CALLS, "qa/exact-answer 0.7500"], "")
+    title = "evalpin record  0 calls, 4 recordings are fresh"
+    score = "score  qa/exact-answer  0.7500"
+    assert (code, out, err) == (0, [title, "", score, "", NO_CALLS], "")
     assert content(demo) == before
 
 
