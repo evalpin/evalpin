@@ -81,25 +81,11 @@ CAP: Final = BudgetExceeded(
 )
 
 
-class Clock:
-    def __init__(self, step: float) -> None:
-        self.now, self.step = 0.0, step
-
-    def __call__(self) -> float:
-        self.now += self.step
-        return self.now
-
-
 def terminal(
-    parts: list[str], width: int = 80, *, live: bool = True, step: float = 1, stderr: bool = True
+    parts: list[str], width: int = 80, *, live: bool = True, stderr: bool = True
 ) -> TerminalOutput:
     return TerminalOutput(
-        lambda text: parts.append(f"{text}\n"),
-        parts.append,
-        width,
-        width if stderr else None,
-        live=live,
-        clock=Clock(step),
+        lambda text: parts.append(f"{text}\n"), width, width if stderr else None, live=live
     )
 
 
@@ -301,12 +287,33 @@ def test_a_text_of_ctrl_c_stays_and_the_panel_goes() -> None:
     assert "spent" not in text
 
 
-def test_the_live_panel_changes_at_most_12_times_in_one_second() -> None:
+def test_each_call_has_its_own_live_panel() -> None:
+    """A slow call after fast ones must not show the name of an old call."""
     parts: list[str] = []
-    output = terminal(parts, step=0.01)
-    for event in [plan(("qa", 500)), *calls("qa", 1, 500)]:
+    output = terminal(parts)
+    for event in [plan(("qa", 5)), *calls("qa", 1, 5)]:
         output.show(event)
-    assert 50 <= sum("CALL " in part for part in parts) <= 61  # 500 calls in 5 seconds
+    names = [line.split()[-1] for part in parts for line in words(part) if "CALL " in line]
+    assert names == ["qa/c-1", "qa/c-2", "qa/c-3", "qa/c-4", "qa/c-5"]
+
+
+def test_the_live_panel_ends_with_a_line_end() -> None:
+    """The output keeps the end of a text with no line end if a key can start with it."""
+    parts: list[str] = []
+    output = terminal(parts)
+    output.show(plan(("qa", 1)))
+    output.show(CallStarted("qa", "c-1"))
+    assert parts[-1].endswith("A\n")
+
+
+def test_very_large_numbers_do_not_stop_the_output() -> None:
+    parts: list[str] = []
+    usage = Usage(10**30, 10**30)
+    done = CallDone("qa", "c-1", usage, D(10) ** 60, D(10) ** 60)
+    events: list[RecordEvent] = [plan(("qa", 1)), done]
+    run(terminal(parts, 72), events, 0, None)
+    assert "result: exit 0 OK" in parts[-1]
+    assert f"{10**30} in, {10**30} out" in "".join(parts)
 
 
 def test_the_log_has_one_line_for_each_call() -> None:

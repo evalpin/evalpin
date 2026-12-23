@@ -16,7 +16,6 @@ import sys
 import threading
 from dataclasses import dataclass
 from decimal import Decimal
-from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, TextIO, cast
 
@@ -74,10 +73,10 @@ def _safe_text(text: str, encoding: str = "utf-8") -> str:
     return safe
 
 
-def _write_stdout(text: str, end: str = "\n") -> None:
+def _write_stdout(text: str) -> None:
     """Write one line to stdout. A closed pipe never changes the exit code."""
     try:
-        _console(stderr=False).print(_safe_text(text), end=end)
+        _console(stderr=False).print(_safe_text(text))
     except BrokenPipeError:
         _redirect_stdout_to_devnull()
     except OSError as exc:
@@ -212,9 +211,7 @@ def record(
     from evalpin.record_styled import pick_output
     from evalpin.run_record import run_record
 
-    output = pick_output(
-        sys.stdout, sys.stderr, os.environ, _write_stdout, partial(_write_stdout, end="")
-    )
+    output = pick_output(sys.stdout, sys.stderr, os.environ, _write_stdout)
     error: errors.EvalpinError | None = None
     code = int(errors.ExitCode.INTERNAL_ERROR)
     try:

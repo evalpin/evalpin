@@ -56,7 +56,7 @@ _TONES: Final = {"PASS": GOOD, "FAIL": BAD, "NOT CHECKED": OLD, "no gate": NEUTR
 # ---------------------------------------------------------------- which form
 
 
-def pick_form(stream: TextIO, environ: Mapping[str, str]) -> Form:
+def pick_form(stream: TextIO | None, environ: Mapping[str, str]) -> Form:
     """Return the form of the output of ``check`` for this stream."""
     look = pick_look(stream, environ)
     if isinstance(look, int):

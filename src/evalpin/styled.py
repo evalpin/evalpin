@@ -30,11 +30,13 @@ _PICTURE_HEIGHT: Final = 11
 NEUTRAL: Final = Tone(TEXT, "#2d2a5c", "#2d2a5c", "#2d2a5c", "#5a5687")
 
 
-def pick_look(stream: TextIO, environ: Mapping[str, str]) -> Look:
+def pick_look(stream: TextIO | None, environ: Mapping[str, str]) -> Look:
     """Return ``plain``, ``log`` for GitHub Actions, or the width of the picture in a terminal.
 
-    In doubt, it is ``plain``.
+    In doubt, it is ``plain``. A closed stream is ``None``.
     """
+    if stream is None:
+        return "plain"
     if environ.get("NO_COLOR") or environ.get("TERM") == "dumb":
         return "plain"
     try:
@@ -97,10 +99,12 @@ def wrap(text: str, width: int) -> list[str]:
         if lines[-1]:
             lines.append("")
         while cell_len(rest) > width:
-            head = set_cell_size(rest, width).rstrip()
-            lines[-1] = head
+            part = set_cell_size(rest, width)
+            # A wide character at the end does not fit: then the last cell is a space.
+            size = max(len(part) if rest.startswith(part) else len(part) - 1, 1)
+            lines[-1] = rest[:size].rstrip()
             lines.append("")
-            rest = rest[len(head) :]
+            rest = rest[size:]
         lines[-1] = rest
     return lines
 

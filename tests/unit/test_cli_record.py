@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
@@ -290,3 +291,19 @@ def test_arguments_reach_the_pipeline(
 def test_bad_config_exits_2(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert cli.main(["record", "--config", str(tmp_path / "missing.yaml")]) == 2
     assert capsys.readouterr().err.startswith("error: ")
+
+
+@pytest.mark.parametrize("closed", [("stdout",), ("stderr",), ("stdout", "stderr")])
+def test_a_closed_stream_does_not_change_the_exit_code(
+    closed: tuple[str, ...], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Python sets a standard stream to None when its file descriptor is closed."""
+    config = str(make_project(tmp_path))
+    monkeypatch.setenv("COLORTERM", "truecolor")
+    monkeypatch.setenv("TERM", "xterm-256color")
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    for name in closed:
+        monkeypatch.setattr(sys, name, None)
+    assert cli.main(["record", "--config", config, "--max-calls", "1"]) == 4
+    assert cli.main(["record", "--config", config]) == 0
+    assert cli.main(["check", "--config", config]) == 0

@@ -205,7 +205,7 @@ The output has these parts:
   first part, there is no last line.
 
 In a terminal with color, a panel shows the current call and the cost, and a picture shows the result. The
-rules for the [form of the output](#form-of-the-output) are the same as for `check`.
+table with the forms of the output is in [evalpin check](#evalpin-check), and it also applies to `record`.
 
 ## Files of a project
 

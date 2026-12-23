@@ -4,7 +4,6 @@ Both forms have the facts of ``record_text``, and the same last line.
 """
 
 import os
-import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final, TextIO
@@ -49,18 +48,18 @@ from evalpin.styled import (
 
 type Write = Callable[[str], None]
 
-_FRAME_SECONDS: Final = 1 / 12
+ERASE: Final = "\x1b[0J"  # from the cursor to the end of the screen
 _LIVE_HEIGHT: Final = 6  # the panel, and the empty row above it
 
 
 def pick_output(
-    stdout: TextIO, stderr: TextIO, environ: Mapping[str, str], write: Write, write_part: Write
+    stdout: TextIO | None, stderr: TextIO | None, environ: Mapping[str, str], write: Write
 ) -> RecordOutput:
-    """Return the output for this stream. ``write_part`` writes with no line end."""
+    """Return the output for this stream. A closed stream is ``None``."""
     look = pick_look(stdout, environ)
-    if isinstance(look, int):
-        error_width = look if stderr.isatty() else None
-        return TerminalOutput(write, write_part, look, error_width, live=_has_room(stdout))
+    if stdout is not None and isinstance(look, int):
+        error_width = look if stderr is not None and stderr.isatty() else None
+        return TerminalOutput(write, look, error_width, live=_has_room(stdout))
     return LogOutput(write) if look == "log" else RecordOutput(write)
 
 
@@ -157,21 +156,16 @@ class TerminalOutput(RecordOutput):
     def __init__(
         self,
         write: Write,
-        write_part: Write,
         width: int,
         error_width: int | None,
         *,
         live: bool,
-        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         super().__init__(write)
-        self._write_part = write_part
         self._width = width
         self._room = width - 2 * MARGIN
         self._error_width = error_width
         self._live = live
-        self._clock = clock
-        self._next_frame = 0.0
         self._warnings: list[str] = []
         self._drawn = False
 
@@ -194,15 +188,13 @@ class TerminalOutput(RecordOutput):
         return []
 
     def _draw(self, event: CallStarted) -> None:
-        """Draw the live panel, at most 12 times in one second.
+        """Draw the live panel again, one time for each call.
 
         The cursor stays on the empty row above the panel. So a text of another program, or
         ``interrupted``, does not move the panel, and the next text goes over it.
         """
-        now = self._clock()
-        if not self._live or now < self._next_frame:
+        if not self._live:
             return
-        self._next_frame = now + _FRAME_SECONDS
         total = self.progress.total
         tag = f"CALL {total.written + 1} OF {total.planned}"
         first = Text.assemble(label(tag, NEUTRAL), "  ")
@@ -212,12 +204,12 @@ class TerminalOutput(RecordOutput):
         bar = _bar(total.written, total.planned, self._room, paint.ACCENT)
         rows = paint.to_ansi(panel([first, bar, money], self._width))
         self._drawn = True
-        self._write_part("\x1b[0J\n" + "\n".join(rows) + f"\x1b[{len(rows)}A\x1b[G")
+        # The line end moves the cursor down one row. It also sends the text at once: the output
+        # keeps an incomplete line that ends like the first part of a key.
+        self._write("\n".join([ERASE, *rows]) + f"\x1b[{len(rows) + 1}A")
 
     def last_lines(self, code: int, error: EvalpinError | None) -> list[str]:
         """Return the picture, the suites, the scores, and the next step."""
-        if self._drawn:
-            self._write_part("\x1b[0J")
         state = _state_of(code)
         title, text = _headline(self, code, error)
         parts = [picture(self._width, state.tone, state.mark, state.word, title, text)]
@@ -225,7 +217,8 @@ class TerminalOutput(RecordOutput):
         parts += [panel(block, self._width) for block in blocks if block]
         if (step := self.progress.next_step) is not None:
             parts.append(next_rows(step, self._width))
-        return list(paint.to_ansi([row for part in parts for row in (*part, Text())]))
+        first, *others = paint.to_ansi([row for part in parts for row in (*part, Text())])
+        return [f"{ERASE if self._drawn else ''}{first}", *others]
 
     def _suite_rows(self, stop: Tone) -> list[Text]:
         """Return the numbers and a bar for each suite."""
@@ -248,7 +241,7 @@ class TerminalOutput(RecordOutput):
             else:
                 row.append(name, style(TEXT, bold=True))
             row.append(numbers, style(TEXT))
-            row.append(f"{cost:>{self._room - row.cell_len}}", style(TEXT, bold=True))
+            row.append(f"  {cost:>{max(self._room - row.cell_len - 2, 0)}}", style(TEXT, bold=True))
             fill = SOFT if tone is NEUTRAL else tone.fill
             rows += [row, Text(" " * first) + _bar(calls.written, calls.planned, space, fill)]
         if (failed := self.progress.failed) is not None:
@@ -265,7 +258,9 @@ class TerminalOutput(RecordOutput):
             space = self._room - len(tag[0]) - len(score) - 4
             name = cut_start(f"{metric.suite}/{metric.grader_id}", space)
             row = Text.assemble(tag, "  ", (name, style(TEXT, bold=True)))
-            row.append(f"{score:>{self._room - row.cell_len}}", style(TEXT, bold=True))
+            row.append(
+                f"  {score:>{max(self._room - row.cell_len - 2, 0)}}", style(TEXT, bold=True)
+            )
             rows.append(row)
         return rows
 
