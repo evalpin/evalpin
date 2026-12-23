@@ -38,8 +38,9 @@ class Note:
 
 @dataclass(frozen=True, slots=True)
 class Reply:
-    """The recorded reply of one case, and the text that the case expects."""
+    """The recorded reply of one case, the last message before it, and the expected text."""
 
+    input: str
     expected: str | None
     text: str
 

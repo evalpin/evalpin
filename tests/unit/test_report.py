@@ -107,10 +107,16 @@ def test_code_span_is_literal_for_every_text(text: str) -> None:
     assert literals(f"- {code_span(text)}") == [shown(text)]
 
 
+def test_code_block_shows_no_github_command() -> None:
+    assert literals(code_block(["##[group]x", "a::b::c"])) == ["##\\[group]x\na:\\:b::c\n"]
+
+
 @given(st.lists(st.text(alphabet=st.one_of(st.sampled_from("`~ \n"), st.characters())), min_size=1))
+@example(["##["])
+@example(["a::b::c"])
 def test_code_block_is_literal_for_every_text(lines: list[str]) -> None:
     markdown = f"{code_block(lines)}\n\nafter"
-    assert literals(markdown) == ["\n".join(one_line(line) for line in lines) + "\n"]
+    assert literals(markdown) == ["\n".join(shown(line) for line in lines) + "\n"]
     assert [t.content for t in tokens(markdown) if t.type == "text"] == ["after"]
 
 

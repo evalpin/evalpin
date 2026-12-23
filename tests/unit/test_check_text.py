@@ -30,7 +30,7 @@ if TYPE_CHECKING:
 
 FIX = "Run `evalpin record`."
 SIDES = " (- in the recording, + now)"
-REPLIES = {f"c-{n}": Reply("yes", "no") for n in range(1, 5)}
+REPLIES = {f"c-{n}": Reply("Is it?", "yes", "no") for n in range(1, 5)}
 
 
 @pytest.fixture
