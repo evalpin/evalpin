@@ -63,6 +63,19 @@ The output has these parts, in this order:
 A script can use the exit code and the line that starts with `result:`. The other lines are for people, and
 they can change in each version.
 
+The place of the output sets its form. Each form has the same facts and the same last line:
+
+| Place | Form |
+|-------|------|
+| A terminal with 24-bit color and 72 columns or more | A picture with the result, and then the parts as colored blocks. |
+| The log of GitHub Actions | Text with colored labels. A pipe in a job also gets this form. |
+| All other places, for example a file, a pipe, or a small terminal | Plain text with no color codes. |
+
+The line `result:` never has color codes. To get the plain text in each place, set the environment variable
+`NO_COLOR` to `1`. evalpin finds 24-bit color with the variables `COLORTERM` and `WT_SESSION`.
+
+The picture shows the first 5 wrong replies. The log of GitHub Actions shows the first 20.
+
 The columns of the table are:
 
 | Column | Meaning |

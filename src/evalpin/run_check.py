@@ -7,13 +7,13 @@ provider. The Markdown report is the only file that ``check`` writes.
 
 import contextlib
 import os
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from evalpin import baseref, paths, report, scorefile
 from evalpin.check_result import CheckResult, Note, NoteKind, Reply, StaleRecording, SuiteResult
-from evalpin.check_text import check_lines, path_list, result_text
+from evalpin.check_text import path_list, plain_lines, result_text
 from evalpin.config import (
     Case,
     Project,
@@ -259,7 +259,9 @@ def _suite_results(
         if isinstance(item.status, Fresh):
             case = item.prepared.case
             text = item.status.recording.response.text
-            replies[item.prepared.suite.name][case.id] = Reply(case.expected, text)
+            replies[item.prepared.suite.name][case.id] = Reply(
+                item.prepared.messages[-1].content, case.expected, text
+            )
     scored = {(item.metric.suite, item.metric.grader_id): item for item in gated}
     return tuple(
         SuiteResult(
@@ -442,8 +444,9 @@ def run_check(
     report_md: Path | None,
     emit: Callable[[str], None],
     environ: Mapping[str, str] | None = None,
+    form: Callable[[CheckResult], Iterable[str]] = plain_lines,
 ) -> Findings:
-    """Run ``check`` and print each line with ``emit``. Return what the run found.
+    """Run ``check`` and print each line of ``form`` with ``emit``. Return what the run found.
 
     The base ref is ``base_ref``, else ``origin/$GITHUB_BASE_REF`` from ``environ`` (default:
     the process environment). Raise an ``EvalpinError`` with exit code 2 for a problem in the
@@ -457,7 +460,7 @@ def run_check(
     summary = env.get(report.SUMMARY_VARIABLE, "")
     try:
         ref = baseref.resolve_base_ref(base_ref, env)
-        return _check(config, suites, ref, report_md, summary, emit)
+        return _check(config, suites, ref, report_md, summary, emit, form)
     except Exception as exc:
         for warning in report.deliver_error(exc, report_md, summary, config.parent):
             with contextlib.suppress(Exception):  # the first error can come from emit
@@ -521,11 +524,12 @@ def _check(
     report_md: Path | None,
     summary: str,
     emit: Callable[[str], None],
+    form: Callable[[CheckResult], Iterable[str]],
 ) -> Findings:
     project = load_project(config, suites=suites)
     result = collect(project, suites, ref)
-    for line in check_lines(result):
-        emit(one_line(line))
+    for line in form(result):
+        emit(line)
     if report_md is None and not summary:
         return result.findings
     # After the console lines, so that a problem with the report does not hide the result.

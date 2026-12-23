@@ -159,6 +159,7 @@ def check(
 ) -> int:
     """Replay recordings, verify them, and apply the gate. This is the CI command."""
     # Import here, so that --version and --help do not load the check pipeline.
+    from evalpin.check_styled import pick_form
     from evalpin.run_check import run_check
 
     findings = run_check(
@@ -167,6 +168,7 @@ def check(
         base_ref=base_ref,
         report_md=report_md,
         emit=_write_stdout,
+        form=pick_form(sys.stdout, os.environ),
     )
     return int(errors.exit_code(findings))  # main() returns the result of the command
 

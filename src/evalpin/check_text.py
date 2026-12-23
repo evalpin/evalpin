@@ -4,8 +4,7 @@ The parts are in this order: what stops the check, the other parts, the notes, t
 the result. Each line with a text of a pull request starts with a word or an indent of evalpin, so
 such a text cannot look like the result line.
 
-The lines are not safe to print as they are: the caller makes each one a single line and removes
-the secrets. A text that is cut here has no secret, because half of a key is still a secret.
+``plain_lines`` makes each line a single line. The caller must still remove the secrets. A text that is cut here has no secret, because half of a key is still a secret.
 """
 
 from collections.abc import Iterable, Mapping, Sequence
@@ -16,6 +15,7 @@ from typing import Final
 from evalpin import scorefile
 from evalpin.baseref import ChangedRecording
 from evalpin.check_result import CheckResult, StaleRecording, SuiteResult
+from evalpin.config import one_line
 from evalpin.errors import exit_code, redact
 from evalpin.recordings import EDITED_BY_HAND
 from evalpin.scoring import GatedMetric, NotCompared, format_units, units_or_dash
@@ -61,12 +61,12 @@ def path_list(names: Sequence[str]) -> str:
     return f"({len(names)}): {_first_names(names)}"
 
 
-def _first_names(names: Sequence[str]) -> str:
-    return ", ".join(names[:MAX_NAMES]) + _more(names)
+def _first_names(names: Sequence[str], limit: int = MAX_NAMES) -> str:
+    return ", ".join(names[:limit]) + _more(names, limit)
 
 
-def _more(names: Sequence[str]) -> str:
-    more = len(names) - MAX_NAMES
+def _more(names: Sequence[str], limit: int = MAX_NAMES) -> str:
+    more = len(names) - limit
     return f" and {more} more" if more > 0 else ""
 
 
@@ -79,7 +79,7 @@ def _by_suite(names: Sequence[str]) -> str:
     return ", ".join(parts)
 
 
-def _count(n: int, one: str, many: str | None = None) -> str:
+def count(n: int, one: str, many: str | None = None) -> str:
     return f"{n} {one if n == 1 else many or f'{one}s'}"
 
 
@@ -90,7 +90,7 @@ def check_lines(result: CheckResult) -> list[str]:
         # What stops the check comes first. A PASS must not be the first word of a red run.
         parts = [*parts[1:], parts[0]]
     parts.append(_not_scored(result))
-    parts.append(_note_lines(result))
+    parts.append(note_lines(result))
     if (step := next_step(result)) is not None:
         parts.append([f"next: {step}"])
     parts.append([f"result: {result_text(result)}"])
@@ -98,6 +98,11 @@ def check_lines(result: CheckResult) -> list[str]:
     for part in filter(None, parts):
         lines.extend(("", *part))
     return lines
+
+
+def plain_lines(result: CheckResult) -> list[str]:
+    """Return ``check_lines`` with no control character, so a text cannot start a new line."""
+    return [one_line(line) for line in check_lines(result)]
 
 
 def next_step(result: CheckResult) -> str | None:
@@ -125,7 +130,7 @@ def result_text(result: CheckResult) -> str:
 def _header(result: CheckResult) -> str:
     cases = sum(suite.case_count for suite in result.suites)
     base = "no base branch" if result.base_ref is None else f"base {result.base_ref}"
-    return f"evalpin check  {_count(len(result.suites), 'suite')}, {_count(cases, 'case')}, {base}"
+    return f"evalpin check  {count(len(result.suites), 'suite')}, {count(cases, 'case')}, {base}"
 
 
 # ---------------------------------------------------------------- scores
@@ -156,7 +161,7 @@ def _metric_part(result: CheckResult) -> list[str]:
             lines.append(start)
             start = " " * status
         lines.append(f"{start}  {_numbers(item, with_base=with_base)}")
-        lines.extend(f"{indent}{reason}" for reason in _reasons(item, result.base_ref))
+        lines.extend(f"{indent}{reason}" for reason in failed_rules(item, result.base_ref))
         wrong = _wrong_lines(suite, item) if item.result == "FAIL" else []
         lines.extend(f"{indent}{line}" for line in wrong)
         after_list = bool(wrong)
@@ -172,7 +177,7 @@ def _numbers(item: GatedMetric, *, with_base: bool) -> str:
     return "  ".join(f"{cell:<6}" for cell in (format_units(item.metric.score_e4), *cells)).rstrip()
 
 
-def _reasons(item: GatedMetric, base_ref: str | None) -> list[str]:
+def failed_rules(item: GatedMetric, base_ref: str | None) -> list[str]:
     """Return a line for each rule that fails, and for a ``max_drop`` that nothing checks."""
     metric, gate = item.metric, item.metric.gate
     if gate is None:
@@ -193,12 +198,12 @@ def _reasons(item: GatedMetric, base_ref: str | None) -> list[str]:
 
 def _wrong_lines(suite: SuiteResult, item: GatedMetric) -> list[str]:
     """Return the first replies with the score 0, each with the expected text."""
-    wrong = [case_id for case_id, score in item.metric.case_scores if score == 0]
+    wrong = wrong_cases(item)
     if not wrong:
         return []
     total = item.metric.case_count
     lines = [
-        f"{len(wrong)} of {_count(total, 'reply', 'replies')} {'is' if len(wrong) == 1 else 'are'} wrong:"
+        f"{len(wrong)} of {count(total, 'reply', 'replies')} {'is' if len(wrong) == 1 else 'are'} wrong:"
     ]
     shown = wrong[:MAX_WRONG]
     width = max(map(len, shown))
@@ -209,6 +214,11 @@ def _wrong_lines(suite: SuiteResult, item: GatedMetric) -> list[str]:
     if len(wrong) > len(shown):
         lines.append(f"  and {len(wrong) - len(shown)} more")
     return lines
+
+
+def wrong_cases(item: GatedMetric) -> list[str]:
+    """Return the cases with the score 0."""
+    return [case_id for case_id, score in item.metric.case_scores if score == 0]
 
 
 def quoted(text: str) -> str:
@@ -258,7 +268,7 @@ def _suite_of(label: str) -> str:
     return label.partition("/")[0]
 
 
-def case_names(labels: Sequence[str], sizes: Mapping[str, int]) -> str:
+def case_names(labels: Sequence[str], sizes: Mapping[str, int], limit: int = MAX_NAMES) -> str:
     """Return a short name for the cases: ``all 12 cases of triage`` or ``tone/t-1, t-2``."""
     parts: list[str] = []
     for suite, found in groupby(labels, key=_suite_of):
@@ -266,7 +276,7 @@ def case_names(labels: Sequence[str], sizes: Mapping[str, int]) -> str:
         if len(ids) > 1 and len(ids) == sizes.get(suite):
             parts.append(f"all {len(ids)} cases of {suite}")
         else:
-            parts.append(f"{suite}/{_first_names(ids)}")
+            parts.append(f"{suite}/{_first_names(ids, limit)}")
     return "; ".join(parts)
 
 
@@ -300,7 +310,7 @@ def _diff_text(line: DiffLine) -> str:
 # ---------------------------------------------------------------- notes
 
 
-def _note_lines(result: CheckResult) -> list[str]:
+def note_lines(result: CheckResult) -> list[str]:
     """Return the warnings, the notices, and the changed recordings."""
     lines = [note.line for note in result.sorted_notes]
     if result.changed:
@@ -320,10 +330,10 @@ def changed_text(changed: Sequence[ChangedRecording]) -> str:
         if not found:
             continue
         if status == "A":
-            count: dict[str, int] = {}
+            added: dict[str, int] = {}
             for name in found:
-                count[_suite_of(name)] = count.get(_suite_of(name), 0) + 1
-            names = _first_names([f"{suite} {n}" for suite, n in count.items()])
+                added[_suite_of(name)] = added.get(_suite_of(name), 0) + 1
+            names = _first_names([f"{suite} {n}" for suite, n in added.items()])
         else:
             names = _by_suite(found[:MAX_NAMES]) + _more(found)
         parts.append(f"{len(found)} {word} ({names})")

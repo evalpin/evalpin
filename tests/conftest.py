@@ -16,9 +16,9 @@ if TYPE_CHECKING:
 
 @pytest.fixture(autouse=True)
 def _clear_github_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Remove every GITHUB_* variable, so a test on a CI runner sees a clean environment."""
+    """Remove each variable that changes the output, so a test on a CI runner sees a clean environment."""
     for name in list(os.environ):
-        if name.startswith("GITHUB_"):
+        if name.startswith("GITHUB_") or name in ("NO_COLOR", "FORCE_COLOR"):
             monkeypatch.delenv(name)
 
 
