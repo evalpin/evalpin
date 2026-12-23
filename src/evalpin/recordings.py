@@ -224,6 +224,11 @@ def read_recording(path: Path) -> Recording:
         raise
     except OSError as exc:
         raise _unreadable(f"{type(exc).__name__}: {exc.strerror or exc}") from exc
+    return parse_recording(raw)
+
+
+def parse_recording(raw: bytes) -> Recording:
+    """Validate the bytes of a recording. Raise ``RecordingReadError`` if they are not valid."""
     try:
         text = raw.decode("utf-8-sig")
         loaded = json.loads(

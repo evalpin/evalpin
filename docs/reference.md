@@ -55,10 +55,11 @@ The output has these parts, in this order:
    file and the recordings. If a gate failed, part 3 comes before this part.
 3. A table with a row for each metric. The metrics that fail are the first rows. Each of them has a line for
    each rule that fails, and the first 5 wrong replies.
-4. The suites with no scores, because one of their recordings is stale or missing.
-5. The [notices and warnings](#notices-and-warnings), and the changed recordings.
-6. The next step after `next:`, if the check fails.
-7. The result, for example `result: exit 0 OK`. The codes are in [Exit codes](#exit-codes).
+4. The replies that changed from the base branch. See [Changed replies](#changed-replies).
+5. The suites with no scores, because one of their recordings is stale or missing.
+6. The [notices and warnings](#notices-and-warnings), and the changed recordings.
+7. The next step after `next:`, if the check fails.
+8. The result, for example `result: exit 0 OK`. The codes are in [Exit codes](#exit-codes).
 
 A script can use the exit code and the line that starts with `result:`. The other lines are for people, and
 they can change in each version.
@@ -133,6 +134,8 @@ the table are about the report, so they are only in the output, after the result
 | `warning: <suite>/<grader>: the number of cases changed: base <number>, now <number>` | The change added or removed cases. This alone can change the score. |
 | `notice: cases file changed: <path>` | The file is different from the base branch. Look for removed cases and changed `expected` values. |
 | `notice: recordings changed from the base: <list>` | The number and the names of the modified and deleted recordings, and the number of added ones. The report has a section for them. |
+| `notice: the replies on the base are not known (<number>): <names>` | evalpin cannot read these recordings on the base branch, so it cannot compare the replies. |
+| `notice: the replies on the base are not known: <reason>` | `git` cannot read the recordings of the base branch. |
 | `notice: removed: <name>` | The base score file has this suite or grader, and the config does not. |
 | `notice: <number> of <number> suites checked; not checked (<number>): <names>` | You used `--suite`. |
 | ``notice: replies with a `finish_reason` that is not `stop` (<number>): <names>`` | For example, the output limit cut the reply. |
@@ -142,6 +145,21 @@ the table are about the report, so they are only in the output, after the result
 | `warning: the report is not complete: internal error: <error>` | evalpin has a bug. The result stays the same. |
 
 A list in a line has a maximum of 20 items. After them, the line has `and <number> more`.
+
+### Changed replies
+
+A gate can pass although a good reply is wrong now, for example if a different reply is right now. So `check`
+compares each reply with the reply on the base branch, and shows the texts that are different:
+
+| Word | Meaning |
+|------|---------|
+| `now wrong` | A grader gives the new reply a lower score than the old reply. |
+| `same result` | The text is different, but no score changed. |
+| `now right` | A grader gives the new reply a higher score, and no grader gives it a lower score. |
+
+The graders and the cases of this run score both replies. The words have no effect on the exit code. The
+output has the replies that are `now wrong` first. It does not show a reply again that is in the list of a
+failed metric.
 
 ### Orphan recordings
 

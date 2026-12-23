@@ -45,6 +45,29 @@ class Reply:
     text: str
 
 
+class Move(StrEnum):
+    """How the score of a reply changed from the base. The value is the printed text."""
+
+    WORSE = "now wrong"
+    OTHER = "same result"
+    BETTER = "now right"
+
+
+@dataclass(frozen=True, slots=True)
+class ReplyChange:
+    """A reply with a text that is different from the text on the base branch.
+
+    Both texts are scored with the graders and the cases of this run. ``lost`` has the ids of the
+    graders that give the new reply a lower score.
+    """
+
+    label: str
+    move: Move
+    before: str
+    after: str
+    lost: tuple[str, ...] = ()
+
+
 @dataclass(frozen=True, slots=True)
 class SuiteResult:
     """One selected suite, with each metric of the config in config order.
@@ -76,7 +99,8 @@ class StaleRecording:
 class CheckResult:
     """All facts of one run. ``base_ref`` and ``changed`` are ``None`` if there is no base ref.
 
-    ``fix`` is the next step, or ``None`` if ``record`` does not help.
+    ``fix`` is the next step, or ``None`` if ``record`` does not help. ``reply_changes`` has the
+    replies that are wrong now first.
     """
 
     suites: tuple[SuiteResult, ...]
@@ -87,6 +111,39 @@ class CheckResult:
     changed: tuple[ChangedRecording, ...] | None
     notes: tuple[Note, ...]
     fix: str | None
+    reply_changes: tuple[ReplyChange, ...] = ()
+
+    @property
+    def now_wrong(self) -> int:
+        """Return the number of replies that were right on the base and are wrong now."""
+        return sum(change.move is Move.WORSE for change in self.reply_changes)
+
+    def lost_cases(self, item: GatedMetric) -> frozenset[str]:
+        """Return the cases for which this metric gives a lower score than on the base."""
+        suite, grader = item.metric.suite, item.metric.grader_id
+        return frozenset(
+            change.label.removeprefix(f"{suite}/")
+            for change in self.reply_changes
+            if grader in change.lost and change.label.startswith(f"{suite}/")
+        )
+
+    def wrong_cases(self, item: GatedMetric) -> list[str]:
+        """Return the cases with the score 0. The cases that were right on the base are first."""
+        lost = self.lost_cases(item)
+        wrong = [case_id for case_id, score in item.metric.case_scores if score == 0]
+        return sorted(wrong, key=lambda case_id: case_id not in lost)
+
+    @property
+    def other_reply_changes(self) -> tuple[ReplyChange, ...]:
+        """Return the changed replies that are not in the list of wrong replies of a metric."""
+        listed = {
+            f"{suite.name}/{case_id}"
+            for suite in self.suites
+            for item in suite.scored
+            if item.result == "FAIL"
+            for case_id in self.wrong_cases(item)
+        }
+        return tuple(change for change in self.reply_changes if change.label not in listed)
 
     @property
     def sorted_notes(self) -> Sequence[Note]:

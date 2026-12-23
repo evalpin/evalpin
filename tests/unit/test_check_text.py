@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from fractions import Fraction
 from typing import TYPE_CHECKING
 
@@ -9,7 +10,16 @@ import pytest
 
 from evalpin import errors
 from evalpin.baseref import ChangedRecording
-from evalpin.check_result import CheckResult, Note, NoteKind, Reply, StaleRecording, SuiteResult
+from evalpin.check_result import (
+    CheckResult,
+    Move,
+    Note,
+    NoteKind,
+    Reply,
+    ReplyChange,
+    StaleRecording,
+    SuiteResult,
+)
 from evalpin.check_text import (
     GATE_HINT,
     MAX_NAMES,
@@ -324,3 +334,57 @@ def test_a_long_list_of_paths_says_how_many_are_not_shown() -> None:
     assert path_list(names[:2]) == "(2): 0, 1"
     assert path_list(names[:MAX_NAMES]).endswith(", 19")
     assert path_list(names).endswith(", 19 and 2 more")
+
+
+# ---------------------------------------------------------------- replies that changed
+
+
+def test_a_reply_that_is_wrong_now_is_visible_after_a_pass() -> None:
+    passed = result(gated(7500, gate=GateUnits(5000, None), base_e4=7500, wrong=("c-2",)))
+    changes = (
+        ReplyChange("qa/c-2", Move.WORSE, "yes", "no", ("exact",)),
+        ReplyChange("qa/c-10", Move.OTHER, "a", ""),
+        ReplyChange("qa/c-3", Move.BETTER, "no", "yes"),
+    )
+    lines = check_lines(replace(passed, reply_changes=changes))
+    at = lines.index("3 replies changed from main: 1 now wrong, 1 same result, 1 now right")
+    assert lines[at - 1 : at + 5] == [
+        "",
+        "3 replies changed from main: 1 now wrong, 1 same result, 1 now right",
+        '       now wrong    qa/c-2   was "yes"  now "no"',
+        '       same result  qa/c-10  was "a"  now ""',
+        '       now right    qa/c-3   was "no"  now "yes"',
+        "",
+    ]
+    assert lines[-1] == "result: exit 0 OK"
+
+
+def test_a_failed_metric_lists_the_replies_that_are_wrong_now_first() -> None:
+    failed = result(
+        gated(5000, gate=GateUnits(9000, None), base_e4=7500, wrong=("c-1", "c-4")),
+    )
+    changes = (ReplyChange("qa/c-4", Move.WORSE, "yes", "no", ("exact",)),)
+    lines = check_lines(replace(failed, reply_changes=changes))
+    at = next(i for i, line in enumerate(lines) if "replies are wrong" in line)
+    assert lines[at + 1 : at + 5] == [
+        '         c-4  expected "yes"  got "no"  now wrong',
+        '         c-1  expected "yes"  got "no"',
+        "",
+        "1 reply changed from main: 1 now wrong",  # the reply is in the list above
+    ]
+    assert lines[at + 5] == ""
+
+
+def test_a_reply_that_another_grader_lost_has_no_tag_in_this_metric() -> None:
+    failed = result(gated(7500, gate=GateUnits(9000, None), base_e4=7500, wrong=("c-1",)))
+    changes = (ReplyChange("qa/c-1", Move.WORSE, "a", "b", ("other-grader",)),)
+    text = "\n".join(check_lines(replace(failed, reply_changes=changes)))
+    assert 'expected "yes"  got "no"  now wrong' not in text
+
+
+def test_a_long_list_of_changed_replies_has_a_count() -> None:
+    changes = tuple(ReplyChange(f"qa/n-{n}", Move.OTHER, "a", "b") for n in range(8))
+    lines = check_lines(replace(result(gated(10000)), reply_changes=changes))
+    assert "8 replies changed from main: 8 same result" in lines
+    assert sum("qa/n-" in line for line in lines) == 5
+    assert "       and 3 more" in lines

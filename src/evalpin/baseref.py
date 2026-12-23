@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Final
 from evalpin.errors import BaseRefError
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Collection, Mapping, Sequence
     from pathlib import Path
 
 NO_BASE_REF_NOTICE: Final = "no base ref; only `min` is checked"
@@ -133,9 +133,17 @@ def _display(data: bytes) -> str:
 
 
 def _run_git(
-    config_dir: Path, args: list[str], *, fix: str, ok_codes: tuple[int, ...] = (0,)
+    config_dir: Path,
+    args: list[str],
+    *,
+    fix: str,
+    ok_codes: tuple[int, ...] = (0,),
+    data: bytes | None = None,
 ) -> subprocess.CompletedProcess[bytes]:
-    """Run `git <args>` in config_dir. Return the result if its exit code is in ok_codes."""
+    """Run `git <args>` in config_dir. Return the result if its exit code is in ok_codes.
+
+    `data` is the standard input of git. It is never the standard input of evalpin.
+    """
     if not config_dir.is_dir():
         raise BaseRefError(
             f"config directory {config_dir} not found",
@@ -149,7 +157,8 @@ def _run_git(
             ["git", *args],  # noqa: S607
             cwd=config_dir,
             env=_child_env(),
-            stdin=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL if data is None else None,
+            input=data,
             capture_output=True,
             check=False,
             timeout=_TIMEOUT_SECONDS,
@@ -192,7 +201,7 @@ def _is_partial_clone(config_dir: Path) -> bool:
 
 
 def _read_base(
-    config_dir: Path, args: list[str], *, fix: str
+    config_dir: Path, args: list[str], *, fix: str, data: bytes | None = None
 ) -> subprocess.CompletedProcess[bytes]:
     """Run a git command that reads objects of the base commit.
 
@@ -201,7 +210,7 @@ def _read_base(
     clone can have a different problem.
     """
     try:
-        return _run_git(config_dir, args, fix=fix)
+        return _run_git(config_dir, args, fix=fix, data=data)
     except BaseRefError as exc:
         if not _is_partial_clone(config_dir):
             raise
@@ -356,6 +365,52 @@ def read_base_score_file(config_dir: Path, base: BaseCommit) -> BaseScoreFile:
         return BaseScoreFile(ref=base.ref, path=path, content=None)
     blob = _read_base(config_dir, ["cat-file", "blob", f"{base.commit}:{path}"], fix=_REPO_FIX)
     return BaseScoreFile(ref=base.ref, path=path, content=blob.stdout)
+
+
+def read_base_files(config_dir: Path, base: BaseCommit, files: Collection[str]) -> dict[str, bytes]:
+    """Return the content of each of these files that is a regular file in the base.
+
+    ``files`` are relative to ``config_dir``. git gets only the object ids of its own list, and no
+    name, because a pull request selects the names.
+    """
+    wanted = {os.fsencode(f"{base.prefix}{file}"): file for file in files}
+    if not wanted:
+        return {}
+    folders = sorted({file.rpartition("/")[0] for file in files})
+    pathspecs = [f":(top,literal){base.prefix}{folder}/" for folder in folders]
+    options = ["-r", "--full-tree", "-z"]
+    listing = _read_base(
+        config_dir, ["ls-tree", *options, base.commit, "--", *pathspecs], fix=_REPO_FIX
+    )
+    ids: dict[str, bytes] = {}
+    for entry in listing.stdout.split(b"\0")[:-1]:
+        info, _, name = entry.partition(b"\t")
+        mode, _kind, object_id = info.split(b" ")
+        if name in wanted and mode.startswith(b"100"):  # not a symbolic link
+            ids[wanted[name]] = object_id
+    if not ids:
+        return {}
+    unique = list(dict.fromkeys(ids.values()))
+    output = _read_base(
+        config_dir, ["cat-file", "--batch"], fix=_REPO_FIX, data=b"\n".join(unique) + b"\n"
+    ).stdout
+    contents = _batch_contents(output)
+    return {file: contents[object_id] for file, object_id in ids.items() if object_id in contents}
+
+
+def _batch_contents(output: bytes) -> dict[bytes, bytes]:
+    """Read the output of `git cat-file --batch`. An object that git does not have is left out."""
+    contents: dict[bytes, bytes] = {}
+    at = 0
+    while at < len(output):
+        end = output.index(b"\n", at)
+        header = output[at:end].split(b" ")
+        at = end + 1
+        if len(header) == 3:  # <id> <type> <size>, and not: <id> missing
+            size = int(header[2])
+            contents[header[0]] = output[at : at + size]
+            at += size + 1  # git writes a line break after the content
+    return contents
 
 
 def changed_files(config_dir: Path, base: BaseCommit, files: Sequence[str]) -> tuple[str, ...]:

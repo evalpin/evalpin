@@ -14,7 +14,16 @@ from rich.text import Text
 
 from evalpin import check_styled, errors
 from evalpin.baseref import ChangedRecording
-from evalpin.check_result import CheckResult, Note, NoteKind, Reply, StaleRecording, SuiteResult
+from evalpin.check_result import (
+    CheckResult,
+    Move,
+    Note,
+    NoteKind,
+    Reply,
+    ReplyChange,
+    StaleRecording,
+    SuiteResult,
+)
 from evalpin.check_styled import headline, log_lines, pick_form, state_of, terminal_lines
 from evalpin.check_text import plain_lines
 from evalpin.recordings import EDITED_BY_HAND, KEY_VERSION_CHANGED, REQUEST_CHANGED
@@ -80,7 +89,15 @@ SKIPPED: Final = replace(
         Note(NoteKind.WARNING, "a warning"),
     ),
 )
+CHANGES: Final = (
+    ReplyChange("qa/c-2", Move.WORSE, "yes", "no", ("exact",)),
+    ReplyChange("qa/c-7", Move.OTHER, "a", "b"),
+    ReplyChange("qa/c-8", Move.BETTER, "c", "yes"),
+)
+MOVED: Final = replace(PASS, reply_changes=CHANGES)
 ALL: Final = {
+    "moved": MOVED,
+    "moved and failed": replace(FAIL, reply_changes=CHANGES),
     "pass": PASS,
     "fail": FAIL,
     "stale": STALE,
@@ -176,6 +193,28 @@ def test_a_cut_diff_does_not_look_like_an_added_line(form: object) -> None:
     assert all("..." in line or "cut" in line or "more" in line for line in cut)
 
 
+@pytest.mark.parametrize("form", [screen, log])
+def test_a_reply_that_is_wrong_now_is_visible_after_a_pass(form: object) -> None:
+    assert callable(form)
+    text = form(MOVED)
+    assert "3 replies changed from origin/main: 1 now wrong, 1 same result, 1 now right" in text
+    order = [text.index(part) for part in ("qa/c-2", "qa/c-7", "qa/c-8", "result: exit 0")]
+    assert order == sorted(order)
+    row = text[text.index("qa/c-2") :].split("qa/c-7")[0]
+    assert " ".join(row.replace("now wrong", "").split()).startswith('qa/c-2 was "yes" now "no"')
+
+
+@pytest.mark.parametrize("form", [screen, log])
+def test_a_failed_metric_marks_the_reply_that_is_wrong_now(form: object) -> None:
+    assert callable(form)
+    lines = form(replace(FAIL, reply_changes=CHANGES[:1])).split("\n")
+    tagged = [line for line in lines if "now wrong" in line and "qa/c-" in line]
+    assert len(tagged) == 1  # not again in the list of the changed replies
+    assert "qa/c-2" in tagged[0]
+    first = next(line for line in lines if "qa/c-" in line)
+    assert first == tagged[0]
+
+
 # ---------------------------------------------------------------- hostile text
 
 
@@ -189,6 +228,7 @@ def test_text_of_a_pull_request_cannot_make_a_line_a_color_or_a_command(form: ob
         stale=(StaleRecording("qa/c-1", REQUEST_CHANGED, (Change(bad, bad, bad + "2"),)),),
         differences=(bad,),
         notes=(Note(NoteKind.WARNING, bad),),
+        reply_changes=(ReplyChange("qa/c-9", Move.WORSE, bad, bad),),
     )
     lines = form(result)
     text = "\n".join(lines)
@@ -213,6 +253,7 @@ def test_a_key_is_removed_before_a_text_is_cut_or_gets_a_color(form: object) -> 
         suites=(suite(gate=GateUnits(9000, None), reply=Reply(text, text, text)),),
         stale=(StaleRecording("qa/c-1", REQUEST_CHANGED, (Change("params.x", text, "1"),)),),
         notes=(Note(NoteKind.WARNING, text),),
+        reply_changes=(ReplyChange("qa/c-9", Move.WORSE, text, text),),
     )
     shown = "".join(line.strip() for line in plain(form(result)))
     assert "***" in shown
@@ -230,6 +271,7 @@ def test_wide_characters_and_a_long_word_keep_the_width() -> None:
         suites=(suite(gate=GateUnits(9000, None), reply=Reply(text, text, text)),),
         stale=(StaleRecording("qa/c-1", REQUEST_CHANGED, (Change("params.x", text, "1"),)),),
         notes=(Note(NoteKind.WARNING, text),),
+        reply_changes=(ReplyChange("qa/" + "c" * 80, Move.OTHER, text, text),),
     )
     for width in WIDTHS:
         assert max(cell_len(line) for line in plain(terminal_lines(result, width))) <= width
@@ -299,6 +341,18 @@ def test_a_long_list_of_replies_has_a_count(form: object, shown: int) -> None:
             "PASS",
             "Every score is high enough.",
             "Read the changed recordings before you merge.",
+        ),
+        (
+            MOVED,
+            "PASS",
+            "Every score is high enough.",
+            "But 1 reply that was right on origin/main is wrong now.",
+        ),
+        (
+            replace(PASS, reply_changes=CHANGES[1:]),
+            "PASS",
+            "Every score is high enough.",
+            "Read the changed replies before you merge.",
         ),
         (
             replace(PASS, base_ref=None),
