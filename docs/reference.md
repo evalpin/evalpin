@@ -50,12 +50,33 @@ Write the full name of a flag. A short form such as `--conf` is an error (exit 2
 
 The output has these parts, in this order:
 
-1. For each suite, the score of each metric and its result. If a recording is stale or missing, the suite
-   has no scores.
-2. Each stale recording with its changes, and each missing recording.
-3. Each difference between the score file and the recordings.
-4. The [notices and warnings](#notices-and-warnings), and the changed recordings.
-5. The result, for example `result: exit 0 OK`. The codes are in [Exit codes](#exit-codes).
+1. The number of suites and cases, and the base branch.
+2. The stale recordings with their changes, the missing recordings, and each difference between the score
+   file and the recordings. If a gate failed, part 3 comes before this part.
+3. A table with a row for each metric. The metrics that fail are the first rows. Each of them has a line for
+   each rule that fails, and the first 5 wrong replies.
+4. The suites with no scores, because one of their recordings is stale or missing.
+5. The [notices and warnings](#notices-and-warnings), and the changed recordings.
+6. The next step after `next:`, if the check fails.
+7. The result, for example `result: exit 0 OK`. The codes are in [Exit codes](#exit-codes).
+
+A script can use the exit code and the line that starts with `result:`. The other lines are for people, and
+they can change in each version.
+
+The columns of the table are:
+
+| Column | Meaning |
+|--------|---------|
+| `score` | The score of this run. |
+| `base` | The score of the base branch. The column is there only with a base branch. |
+| `needs` | The lowest score that passes: the higher of `min` and (`base` - `max_drop`). |
+| `min`, `max_drop` | The limits in the config. If `check` cannot use `max_drop`, a line below the row says why. |
+
+Recordings that are stale for the same reason and with the same change are one block. The text of a case
+can be a part of the change, and then the change is different in each case. More than 3 such blocks of one
+suite with the same changed fields become one block with one example.
+
+A wrong reply is a reply with the score 0. The output shows a maximum of 60 characters of each text.
 
 Errors go to stderr. All other lines go to stdout.
 
@@ -78,7 +99,8 @@ missing, and changed recordings, and the notices and warnings.
   GitHub Actions sets the variable. If `check` cannot write this file, it prints a warning.
 - If the two files are the same, `check` appends the report one time.
 - If `check` stops with an error, the report shows the error. A wrong flag gives no report.
-- The output lists a maximum of 20 changed recordings. The report lists all of them, to a total size
+- For added recordings, the output shows only the number in each suite. For modified and deleted recordings,
+  it shows a maximum of 20 names each. The report lists all changed recordings, to a total size
   of 500 KiB. Above this size, a line such as `report truncated: 12 more changed recordings` shows how many
   items are missing.
 
@@ -97,6 +119,7 @@ the table are about the report, so they are only in the output, after the result
 | `warning: <suite>/<grader>: grader changed; the scores are not comparable` | The type or the options of the grader changed. `max_drop` does not apply. |
 | `warning: <suite>/<grader>: the number of cases changed: base <number>, now <number>` | The change added or removed cases. This alone can change the score. |
 | `notice: cases file changed: <path>` | The file is different from the base branch. Look for removed cases and changed `expected` values. |
+| `notice: recordings changed from the base: <list>` | The number and the names of the modified and deleted recordings, and the number of added ones. The report has a section for them. |
 | `notice: removed: <name>` | The base score file has this suite or grader, and the config does not. |
 | `notice: <number> of <number> suites checked; not checked (<number>): <names>` | You used `--suite`. |
 | ``notice: replies with a `finish_reason` that is not `stop` (<number>): <names>`` | For example, the output limit cut the reply. |

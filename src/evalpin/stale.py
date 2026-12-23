@@ -9,6 +9,7 @@ import unicodedata
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from difflib import SequenceMatcher
+from enum import StrEnum
 from typing import Any, Final
 
 from evalpin.config import one_line
@@ -34,6 +35,17 @@ _FIELDS: Final = (
 )
 _MISSING: Final = object()
 
+
+class DiffMark(StrEnum):
+    """What one line of a diff is. A line that is cut out must not look like an added line."""
+
+    FIELD = "changed"
+    OLD = "-"
+    NEW = "+"
+    CUT = "..."
+    MORE = "more"
+
+
 type _Block = tuple[Sequence[str | None], Sequence[str | None]]
 
 
@@ -49,6 +61,14 @@ class Change:
     old: str | None
     new: str | None
     is_text: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class DiffLine:
+    """One line of the diff of a recording. ``text`` is one escaped line with a limit."""
+
+    mark: DiffMark
+    text: str
 
 
 def find_changes(
@@ -167,7 +187,7 @@ def _blocks(change: Change) -> list[_Block]:
     return [([change.old], [change.new])]
 
 
-def _escape(text: str, *, at_end: bool) -> str:
+def escape(text: str, *, at_end: bool) -> str:
     """Escape what is not visible. ``at_end``: the text ends the line, so a last space counts."""
     body = text.rstrip(" ") if at_end else text
     shown = "".join(
@@ -195,36 +215,42 @@ def crop(text: str | None, other: str | None = None) -> str:
     if text == "":
         return "(empty line)"
     if len(text) <= MAX_TEXT:
-        whole = _escape(text, at_end=True)
+        whole = escape(text, at_end=True)
         if len(whole) <= MAX_TEXT:
             return whole
     start = 0 if other is None else _first_difference(text, other)
-    before = _escape(text[max(0, start - _LEAD) : start], at_end=start == len(text))
-    after = _escape(text[start : start + MAX_TEXT], at_end=start + MAX_TEXT >= len(text))
+    before = escape(text[max(0, start - _LEAD) : start], at_end=start == len(text))
+    after = escape(text[start : start + MAX_TEXT], at_end=start + MAX_TEXT >= len(text))
     room = MAX_TEXT - _LEAD - 6  # 6 for the two marks
     left = "..." if start > _LEAD or len(before) > _LEAD else ""
     right = "..." if start + MAX_TEXT < len(text) or len(after) > room else ""
     return f"{left}{before[-_LEAD:]}{after[:room]}{right}"
 
 
-def _block_lines(block: _Block, room: int) -> list[str]:
+def _block_lines(block: _Block, room: int) -> list[DiffLine]:
     """Return the lines of a block, at most ``room``. A cut block keeps lines of both sides."""
     old, new = block
     keep_old = len(old)
     if len(old) + len(new) > room:
         keep_old = min(len(old), max(room // 2, room - len(new)))
     keep_new = min(len(new), room - keep_old)
-    lines = [f"    - {crop(old[i], new[i] if i < len(new) else None)}" for i in range(keep_old)]
-    lines.extend(f"    + {crop(new[i], old[i] if i < len(old) else None)}" for i in range(keep_new))
+    lines = [
+        DiffLine(DiffMark.OLD, crop(old[i], new[i] if i < len(new) else None))
+        for i in range(keep_old)
+    ]
+    lines.extend(
+        DiffLine(DiffMark.NEW, crop(new[i], old[i] if i < len(old) else None))
+        for i in range(keep_new)
+    )
     return lines
 
 
-def _render(changes: Sequence[Change], room: int) -> tuple[list[str], bool]:
+def _render(changes: Sequence[Change], room: int) -> tuple[list[DiffLine], bool]:
     """Return the lines, and True if the diff lines do not fit in ``room``."""
-    lines: list[str] = []
+    lines: list[DiffLine] = []
     cut = False
     for change in changes:
-        lines.append(f"  changed: {crop(change.path)}")
+        lines.append(DiffLine(DiffMark.FIELD, crop(change.path)))
         for block in _blocks(change):
             if room == 0:
                 cut = True
@@ -236,8 +262,8 @@ def _render(changes: Sequence[Change], room: int) -> tuple[list[str], bool]:
     return lines, cut
 
 
-def change_lines(changes: Sequence[Change]) -> list[str]:
-    """Return the printed lines for one recording: the path of each change and its diff.
+def diff_lines(changes: Sequence[Change]) -> list[DiffLine]:
+    """Return the diff of one recording: the path of each change, then its old and new lines.
 
     There are at most ``MAX_DIFF_LINES`` diff lines for all changes together. The line that
     says that the diff is cut is one of them.
@@ -246,7 +272,15 @@ def change_lines(changes: Sequence[Change]) -> list[str]:
     lines, cut = _render(shown, MAX_DIFF_LINES)
     if cut:
         lines, _ = _render(shown, MAX_DIFF_LINES - 1)
-        lines.append(f"    ... the diff is cut at {MAX_DIFF_LINES} lines")
+        lines.append(DiffLine(DiffMark.CUT, f"the diff is cut at {MAX_DIFF_LINES} lines"))
     if len(changes) > len(shown):
-        lines.append(f"  ... {len(changes) - len(shown)} more changed fields")
+        lines.append(DiffLine(DiffMark.MORE, f"{len(changes) - len(shown)} more changed fields"))
     return lines
+
+
+def change_lines(changes: Sequence[Change]) -> list[str]:
+    """Return ``diff_lines`` as text: ``changed: <path>``, then lines with ``-`` and ``+``."""
+    starts = {DiffMark.FIELD: "  changed: ", DiffMark.MORE: "  ... "}
+    return [
+        f"{starts.get(line.mark, f'    {line.mark} ')}{line.text}" for line in diff_lines(changes)
+    ]

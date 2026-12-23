@@ -104,9 +104,13 @@ evalpin check                # exit 0
 
 <!-- ci:output -->
 ```text
-suite qa (4 cases)
-  exact-answer 0.7500 >= min 0.7000 PASS
+evalpin check  1 suite, 4 cases, no base branch
+
+                        score   needs   min     max_drop
+PASS   qa/exact-answer  0.7500  0.7000  0.7000  -
+
 notice: no base ref; only `min` is checked
+
 result: exit 0 OK
 ```
 
@@ -123,15 +127,19 @@ evalpin check                # exit 3
 
 <!-- ci:output -->
 ```text
-suite qa (4 cases)
-  no scores, because a recording is stale or missing
-STALE qa/q-1: request changed
-  changed: messages[0].content
-    - Answer briefly.
-    + Answer in one word.
-...
-Run `evalpin record`, then commit the files in .evalpin/.
+evalpin check  1 suite, 4 cases, no base branch
+
+STALE  all 4 cases of qa: request changed (- in the recording, + now)
+       messages[0].content changed
+       - Answer briefly.
+       + Answer in one word.
+
+not scored: qa. The gate needs a current recording for each case.
+
 notice: no base ref; only `min` is checked
+
+next: Run `evalpin record`, then commit the files in .evalpin/.
+
 result: exit 3 STALE (4 stale, 0 missing)
 ```
 
@@ -153,9 +161,13 @@ qa/q-3 completion ok 14 in, 1 out, $0.00
 qa/q-4 completion ok 11 in, 1 out, $0.00
 calls: 4, cost: $0.00, tokens: 46 in, 4 out, recordings written: 4
 qa/exact-answer 0.7500
-suite qa (4 cases)
-  exact-answer 0.7500 >= min 0.7000 PASS
+evalpin check  1 suite, 4 cases, no base branch
+
+                        score   needs   min     max_drop
+PASS   qa/exact-answer  0.7500  0.7000  0.7000  -
+
 notice: no base ref; only `min` is checked
+
 result: exit 0 OK
 ```
 
@@ -186,12 +198,23 @@ In this example, a change of the provider settings made one more reply wrong. Th
 0.75 to 0.50, and the check exits with 1:
 
 ```text
-suite qa (4 cases)
-  exact-answer   0.5000  base 0.7500  delta -0.2500  min 0.4000  max_drop 0.1000  FAIL
-    drop 0.2500 > max_drop 0.1000 FAIL
-changed recordings (4): .evalpin/recordings/qa/q-1.json, .evalpin/recordings/qa/q-2.json, .evalpin/recordings/qa/q-3.json, .evalpin/recordings/qa/q-4.json
+evalpin check  1 suite, 4 cases, base origin/main
+
+                        score   base    needs   min     max_drop
+FAIL   qa/exact-answer  0.5000  0.7500  0.6500  0.4000  0.1000
+       over max_drop: dropped 0.2500 from origin/main, the limit is 0.1000
+       2 of 4 replies are wrong:
+         q-3  expected "green"  got "I do not know."
+         q-4  expected "Mercury"  got "Venus"
+
+notice: recordings changed from the base: 4 modified (qa/q-1, q-2, q-3, q-4)
+
+next: Correct the prompt, the model settings, or a wrong `expected` text. Then run `evalpin record`, and commit the files in .evalpin/.
+
 result: exit 1 GATE_FAILED (1 over max_drop)
 ```
+
+`needs` is the lowest score that passes: the higher of `min` and the base score minus `max_drop`.
 
 - A drop that is equal to `max_drop` passes.
 - If there is no base branch, or the base branch has no score for this grader, evalpin cannot check

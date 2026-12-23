@@ -212,8 +212,10 @@ def test_merge_queue_step_compares_with_the_base_commit(project: Path) -> None:
     check = command("queue", "check", "evalpin check")
     env = steps("queue", "check")[-1]["env"]
     assert env == {"QUEUE_BASE": "${{ github.event.merge_group.base_sha }}"}
-    assert "base 0.7500" in run(project, check, QUEUE_BASE=base)
-    assert "base 0.7500" in run(project, check, QUEUE_BASE="", GITHUB_BASE_REF="main")
+    assert "qa/exact-answer  0.7500  0.7500  " in run(project, check, QUEUE_BASE=base)
+    assert "qa/exact-answer  0.7500  0.7500  " in run(
+        project, check, QUEUE_BASE="", GITHUB_BASE_REF="main"
+    )
     assert "notice: no base ref" in run(project, check, QUEUE_BASE="")
 
 
@@ -236,7 +238,7 @@ def test_fork_steps_remove_false_replies_and_record_the_change(project: Path) ->
     assert run(project, "git diff main -- .evalpin") == ""
 
     result = shell(project, BLOCKS["fork record"])
-    assert "changed recordings (1): .evalpin/recordings/qa/q-1.json" in result.stdout
+    assert "notice: recordings changed from the base: 1 modified (qa/q-1)\n" in result.stdout
     assert reply(project, "q-4") == "Venus"
 
 

@@ -157,6 +157,13 @@ def tree(root: Path) -> dict[str, bytes]:
     return {str(p.relative_to(root)): p.read_bytes() for p in root.rglob("*") if p.is_file()}
 
 
+HEAD = "evalpin check  1 suite, 4 cases, no base branch"
+TABLE = " " * 24 + "score   needs   min     max_drop"
+NOT_SCORED = "not scored: qa. The gate needs a current recording for each case."
+SIDES = " (- in the recording, + now)"
+NEXT = f"next: {RECORD_HINT}"
+
+
 # --- exit 0 ---
 
 
@@ -167,9 +174,13 @@ def test_fresh_project_passes_and_writes_nothing(tmp_path: Path) -> None:
     assert findings == Findings()
     assert exit_code(findings) == 0
     assert lines == [
-        "suite qa (4 cases)",
-        "  exact-answer 0.7500 >= min 0.7000 PASS",
+        HEAD,
+        "",
+        TABLE,
+        "PASS   qa/exact-answer  0.7500  0.7000  0.7000  -",
+        "",
         NO_BASE_REF,
+        "",
         OK_LINE,
     ]
     assert tree(tmp_path) == before
@@ -178,20 +189,25 @@ def test_fresh_project_passes_and_writes_nothing(tmp_path: Path) -> None:
 def test_score_equal_to_min_passes(tmp_path: Path) -> None:
     findings, lines = check(make_project(tmp_path, {"qa": "{min: 0.75}"}))
     assert exit_code(findings) == 0
-    assert "  exact-answer 0.7500 >= min 0.7500 PASS" in lines
+    assert "PASS   qa/exact-answer  0.7500  0.7500  0.7500  -" in lines
 
 
 def test_metric_with_no_gate(tmp_path: Path) -> None:
     findings, lines = check(make_project(tmp_path, {"qa": ""}))
     assert exit_code(findings) == 0
-    assert lines[1] == "  exact-answer 0.7500 (no gate)"
+    assert lines[3] == "no gate  qa/exact-answer  0.7500  -       -       -"
 
 
 def test_max_drop_is_shown_as_not_checked(tmp_path: Path) -> None:
     gates = {"both": "{min: 0.7, max_drop: 0.05}", "drop": "{max_drop: 0.05}"}
     _, lines = check(make_project(tmp_path, gates))
-    assert lines[1] == ("  exact-answer 0.7500 >= min 0.7000 PASS (max_drop 0.0500 is not checked)")
-    assert lines[3] == "  exact-answer 0.7500 (max_drop 0.0500 is not checked)"
+    # The result with the most letters, "NOT CHECKED", gives the width of the first column.
+    assert lines[3:7] == [
+        "PASS         both/exact-answer  0.7500  0.7000  0.7000  0.0500",
+        "             max_drop 0.0500 is not checked: no base branch",
+        "NOT CHECKED  drop/exact-answer  0.7500  -       -       0.0500",
+        "             max_drop 0.0500 is not checked: no base branch",
+    ]
 
 
 # --- exit 1 ---
@@ -201,8 +217,22 @@ def test_score_below_min_fails(tmp_path: Path) -> None:
     findings, lines = check(make_project(tmp_path, {"qa": "{min: 0.9}"}))
     assert findings == Findings(gate_failed=True)
     assert exit_code(findings) == 1
-    assert "  exact-answer 0.7500 < min 0.9000 FAIL" in lines
-    assert lines[-1] == "result: exit 1 GATE_FAILED (1 below min)"
+    assert lines == [
+        HEAD,
+        "",
+        TABLE,
+        "FAIL   qa/exact-answer  0.7500  0.9000  0.9000  -",
+        "       below min: 0.7500 < 0.9000",
+        "       1 of 4 replies is wrong:",
+        '         q-004  expected "14"  got "unknown"',
+        "",
+        NO_BASE_REF,
+        "",
+        "next: Correct the prompt, the model settings, or a wrong `expected` text. "
+        "Then run `evalpin record`, and commit the files in .evalpin/.",
+        "",
+        "result: exit 1 GATE_FAILED (1 below min)",
+    ]
 
 
 # --- exit 2 ---
@@ -317,11 +347,16 @@ def test_new_case_with_no_recording_is_missing(tmp_path: Path) -> None:
     assert findings == Findings(stale=True)
     assert exit_code(findings) == 3
     assert lines == [
-        "suite qa (5 cases)",
-        "  no scores, because a recording is stale or missing",
-        "MISSING qa/q-005",
-        RECORD_HINT,
+        "evalpin check  1 suite, 5 cases, no base branch",
+        "",
+        "MISSING  qa/q-005: no recording",
+        "",
+        NOT_SCORED,
+        "",
         NO_BASE_REF,
+        "",
+        NEXT,
+        "",
         "result: exit 3 STALE (0 stale, 1 missing)",
     ]
 
@@ -332,14 +367,14 @@ def test_changed_prompt_makes_every_case_stale(tmp_path: Path) -> None:
     prompt.write_text(prompt.read_text("utf-8").replace("briefly", "now"), encoding="utf-8")
     findings, lines = check(config)
     assert exit_code(findings) == 3
-    assert [line for line in lines if line.startswith("STALE ")] == [
-        f"STALE qa/q-00{n}: request changed" for n in (1, 2, 3, 4)
-    ]
-    assert lines[2:6] == [
-        "STALE qa/q-001: request changed",
-        "  changed: messages[0].content",
-        "    - Answer briefly. 2+2?",
-        "    + Answer now. 2+2?",
+    # The prompt holds the question, so each case has a different diff. It is still one change.
+    assert lines[2:8] == [
+        f"STALE  all 4 cases of qa: request changed{SIDES}",
+        "       the text is different in each case; this is qa/q-001",
+        "       messages[0].content changed",
+        "       - Answer briefly. 2+2?",
+        "       + Answer now. 2+2?",
+        "",
     ]
     assert lines[-1] == "result: exit 3 STALE (4 stale, 0 missing)"
 
@@ -349,15 +384,13 @@ def test_changed_model_shows_the_old_and_the_new_value(tmp_path: Path) -> None:
     config.write_text(config.read_text("utf-8").replace("fake-1", "fake-2"), encoding="utf-8")
     findings, lines = check(config)
     assert exit_code(findings) == 3
-    expected = []
-    for n in (1, 2, 3, 4):
-        expected += [
-            f"STALE qa/q-00{n}: request changed",
-            "  changed: model",
-            '    - "fake-1"',
-            '    + "fake-2"',
-        ]
-    assert lines[2:-3] == expected
+    assert lines[2:7] == [
+        f"STALE  all 4 cases of qa: request changed{SIDES}",
+        "       model changed",
+        '       - "fake-1"',
+        '       + "fake-2"',
+        "",
+    ]
 
 
 def forge(root: Path, changes: dict[str, object]) -> None:
@@ -379,8 +412,8 @@ def test_other_key_version_has_its_own_reason_and_no_diff(tmp_path: Path, versio
     findings, lines = check(config)
     assert exit_code(findings) == 3
     assert lines[2:4] == [
-        "STALE qa/q-001: key_version changed; all recordings are stale; see CHANGELOG",
-        RECORD_HINT,
+        "STALE  qa/q-001: key_version changed; all recordings are stale; see CHANGELOG",
+        "",
     ]
 
 
@@ -399,10 +432,11 @@ def test_forged_recording_cannot_print_its_own_lines_or_long_lines(tmp_path: Pat
     assert exit_code(findings) == 3
     assert OK_LINE not in lines
     assert all(line.isprintable() for line in lines)
-    assert max(len(line) for line in lines) <= 212  # 200 and the longest indent with its label
-    assert len([line for line in lines if line.startswith("    ")]) == 20
-    assert len([line for line in lines if line.startswith("  changed: ")]) == 20
-    assert "  ... 32 more changed fields" in lines
+    assert max(len(line) for line in lines) <= 215  # the indent, 200 characters, and " changed"
+    diff = [line for line in lines if line.startswith("       ")]
+    assert len([line for line in diff if line.endswith(" changed")]) == 20
+    assert diff[-1] == "       ... 32 more changed fields"
+    assert len(diff) == 41  # 20 fields, 20 lines of the diff, and the line above
 
 
 def test_long_reason_of_a_bad_recording_is_cropped(tmp_path: Path) -> None:
@@ -412,9 +446,9 @@ def test_long_reason_of_a_bad_recording_is_cropped(tmp_path: Path) -> None:
     data["z" * 5000] = 1
     path.write_text(json.dumps(data), encoding="utf-8")
     _, lines = check(config)
-    assert lines[2].startswith("STALE qa/q-001: unreadable: zzz")
+    assert lines[2].startswith("STALE  qa/q-001: unreadable: zzz")
     assert lines[2].endswith("z...")
-    assert len(lines[2]) <= 216
+    assert len(lines[2]) <= 217
 
 
 def test_hand_edited_recording_is_stale(tmp_path: Path) -> None:
@@ -422,7 +456,7 @@ def test_hand_edited_recording_is_stale(tmp_path: Path) -> None:
     path = tmp_path / ".evalpin" / "recordings" / "qa" / "q-001.json"
     path.write_text(path.read_text("utf-8").replace("2+2", "2+3"), encoding="utf-8")
     _, lines = check(config)
-    assert "STALE qa/q-001: file edited by hand" in lines
+    assert "STALE  qa/q-001: file edited by hand" in lines
 
 
 def test_text_of_a_bad_recording_cannot_print_a_second_line(tmp_path: Path) -> None:
@@ -435,7 +469,7 @@ def test_text_of_a_bad_recording_cannot_print_a_second_line(tmp_path: Path) -> N
     findings, lines = check(config)
     assert exit_code(findings) == 3
     assert lines[2] == (
-        f"STALE qa/q-001: unreadable: a {OK_LINE}\\u001b[2K\\u202e: Extra inputs are not permitted"
+        f"STALE  qa/q-001: unreadable: a {OK_LINE}\\u001b[2K\\u202e: Extra inputs are not permitted"
     )
     assert OK_LINE not in lines
     assert all(line.isprintable() for line in lines)
@@ -449,14 +483,19 @@ def test_suite_with_one_stale_case_has_no_scores_and_no_gate(tmp_path: Path) -> 
     findings, lines = check(config)
     assert findings == Findings(stale=True)
     assert lines == [
-        "suite qa (4 cases)",
-        "  no scores, because a recording is stale or missing",
-        "STALE qa/q-001: request changed",
-        "  changed: messages[0].content",
-        "    - Answer briefly. 2+2?",
-        "    + Answer briefly. 1+1?",
-        RECORD_HINT,
+        HEAD,
+        "",
+        f"STALE  qa/q-001: request changed{SIDES}",
+        "       messages[0].content changed",
+        "       - Answer briefly. 2+2?",
+        "       + Answer briefly. 1+1?",
+        "",
+        NOT_SCORED,
+        "",
         NO_BASE_REF,
+        "",
+        NEXT,
+        "",
         "result: exit 3 STALE (1 stale, 0 missing)",
     ]
 
@@ -469,10 +508,16 @@ def test_score_file_that_does_not_match(tmp_path: Path) -> None:
     assert findings == Findings(score_file_mismatch=True)
     assert exit_code(findings) == 3
     assert lines[2:] == [
-        "score file does not match the recordings",
-        "  qa/exact-answer: score_e4 is 9500 in the file, 7500 from the recordings",
-        RECORD_HINT,
+        "STALE  score file does not match the recordings",
+        "       qa/exact-answer: score is 0.9500 in the file, 0.7500 from the recordings",
+        "",
+        TABLE,
+        "PASS   qa/exact-answer  0.7500  0.7000  0.7000  -",
+        "",
         NO_BASE_REF,
+        "",
+        NEXT,
+        "",
         "result: exit 3 STALE (score file mismatch)",
     ]
 
@@ -482,7 +527,7 @@ def test_missing_score_file_is_a_mismatch(tmp_path: Path) -> None:
     score_file_path(tmp_path).unlink()
     findings, lines = check(config)
     assert exit_code(findings) == 3
-    assert "  the score file does not exist" in lines
+    assert "       the score file does not exist" in lines
 
 
 def test_changed_gate_is_a_mismatch(tmp_path: Path) -> None:
@@ -496,7 +541,7 @@ def test_suite_that_left_the_config_is_a_mismatch(tmp_path: Path) -> None:
     config = write_config(tmp_path, {"qa": ""})
     findings, lines = check(config)
     assert findings == Findings(score_file_mismatch=True)
-    assert "  old: in the file, not in the config" in lines
+    assert "       old: in the file, not in the config" in lines
     assert check(config, "qa")[0] == Findings()
 
 
@@ -509,8 +554,8 @@ def test_stale_suite_and_failed_gate_give_exit_3_and_both_print(tmp_path: Path) 
     findings, lines = check(config)
     assert findings == Findings(stale=True, gate_failed=True)
     assert exit_code(findings) == 3
-    assert "  exact-answer 0.7500 < min 0.9000 FAIL" in lines
-    assert "MISSING qa/q-002" in lines
+    assert lines[3] == "FAIL   bad/exact-answer  0.7500  0.9000  0.9000  -"
+    assert "MISSING  qa/q-002: no recording" in lines
     assert lines[-1] == "result: exit 3 STALE (0 stale, 1 missing, 1 below min)"
 
 
@@ -530,9 +575,19 @@ def test_suite_reads_only_that_suite(tmp_path: Path) -> None:
 def test_suites_print_in_config_order(tmp_path: Path) -> None:
     config = make_project(tmp_path, {"b": "", "a": "", "c": ""})
     _, lines = check(config, "a", "b", "a")
-    assert [line for line in lines if line.startswith("suite ")] == [
-        "suite b (4 cases)",
-        "suite a (4 cases)",
+    assert [line.split()[2] for line in lines if line.startswith("no gate ")] == [
+        "b/exact-answer",
+        "a/exact-answer",
+    ]
+
+
+def test_a_failed_metric_is_the_first_row(tmp_path: Path) -> None:
+    config = make_project(tmp_path, {"b": "", "a": "{min: 0.7}", "c": "{min: 0.9}"})
+    _, lines = check(config)
+    assert [line.split("  ")[0] for line in lines if "/exact-answer" in line] == [
+        "FAIL",
+        "no gate",
+        "PASS",
     ]
 
 
@@ -555,13 +610,17 @@ def test_orphan_recordings_are_a_notice_with_no_effect_on_the_exit_code(tmp_path
     findings, lines = check(config)
     assert findings == Findings()
     assert lines == [
-        "suite qa (4 cases)",
-        "  exact-answer 0.7500 >= min 0.7000 PASS",
+        HEAD,
+        "",
+        TABLE,
+        "PASS   qa/exact-answer  0.7500  0.7000  0.7000  -",
+        "",
+        NO_BASE_REF,
         "notice: orphan recordings (6): .evalpin/recordings/qa/a-1.json, "
         ".evalpin/recordings/qa/z-9.json, .evalpin/recordings/old/q-001.json, "
         ".evalpin/recordings/old/q-002.json, .evalpin/recordings/old/q-003.json, "
         ".evalpin/recordings/old/q-004.json",
-        NO_BASE_REF,
+        "",
         OK_LINE,
     ]
     assert tree(tmp_path) == before
@@ -574,11 +633,8 @@ def test_renamed_case_gives_one_missing_and_one_orphan(tmp_path: Path) -> None:
     )
     findings, lines = check(config)
     assert exit_code(findings) == 3
-    assert lines[2:5] == [
-        "MISSING qa/q-005",
-        RECORD_HINT,
-        "notice: orphan recordings (1): .evalpin/recordings/qa/q-004.json",
-    ]
+    assert lines[2] == "MISSING  qa/q-005: no recording"
+    assert "notice: orphan recordings (1): .evalpin/recordings/qa/q-004.json" in lines
 
 
 def test_folders_of_removed_suites_are_listed_in_name_order(tmp_path: Path) -> None:
@@ -587,7 +643,7 @@ def test_folders_of_removed_suites_are_listed_in_name_order(tmp_path: Path) -> N
         (recordings_dir(tmp_path) / name).mkdir()
         (recordings_dir(tmp_path) / name / "x.json").write_text("{}", encoding="utf-8")
     _, lines = check(config)
-    assert lines[2] == "notice: orphan recordings (4): " + ", ".join(
+    assert lines[-3] == "notice: orphan recordings (4): " + ", ".join(
         f".evalpin/recordings/{name}/x.json" for name in "abcd"
     )
 
@@ -598,7 +654,7 @@ def test_orphan_line_has_at_most_20_paths(tmp_path: Path) -> None:
         (recordings_dir(tmp_path) / "qa" / f"x-{n:02d}.json").write_text("{}", encoding="utf-8")
     _, lines = check(config)
     names = ", ".join(f".evalpin/recordings/qa/x-{n:02d}.json" for n in range(20))
-    assert lines[2] == f"notice: orphan recordings (25): {names} and 5 more"
+    assert lines[-3] == f"notice: orphan recordings (25): {names} and 5 more"
 
 
 @pytest.mark.parametrize("part", [".evalpin", ".evalpin/recordings"])

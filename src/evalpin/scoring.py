@@ -181,6 +181,17 @@ class GatedMetric:
         return gate is not None and gate.max_drop_e4 is not None and self.delta_e4 is None
 
     @property
+    def needs_e4(self) -> int | None:
+        """Return the lowest score that passes all rules that were checked, or ``None``."""
+        gate = self.metric.gate
+        if gate is None:
+            return None
+        limits = [] if gate.min_e4 is None else [gate.min_e4]
+        if gate.max_drop_e4 is not None and self.delta_e4 is not None and self.base_e4 is not None:
+            limits.append(max(self.base_e4 - gate.max_drop_e4, 0))
+        return max(limits, default=None)
+
+    @property
     def result(self) -> str:
         """Return ``PASS`` only if at least one rule was checked and no rule failed."""
         gate = self.metric.gate

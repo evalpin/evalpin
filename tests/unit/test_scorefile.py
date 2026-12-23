@@ -548,7 +548,7 @@ def test_differences_score() -> None:
     committed = file_of({"qa": suite(**{"exact-answer": metric(9000)})})
     calculated = {"qa": suite(**{"exact-answer": metric(7500)})}
     assert differences(committed, calculated, suites=["qa"]) == (
-        "qa/exact-answer: score_e4 is 9000 in the file, 7500 from the recordings",
+        "qa/exact-answer: score is 0.9000 in the file, 0.7500 from the recordings",
     )
 
 
@@ -623,7 +623,7 @@ def test_differences_compare_only_the_given_suites() -> None:
     calculated = {"qa": suite(g=metric()), "other": suite(g=metric(2)), "third": suite(g=metric())}
     assert differences(committed, calculated, suites=["qa"]) == ()
     assert differences(committed, calculated, suites=["qa", "other"]) == (
-        "other/g: score_e4 is 1 in the file, 2 from the recordings",
+        "other/g: score is 0.0001 in the file, 0.0002 from the recordings",
     )
 
 
@@ -643,9 +643,9 @@ def test_differences_are_sorted_one_line_each() -> None:
     result = differences(committed, calculated, suites=["b", "a"])
     assert result == (
         "a/g: case_count is 2 in the file, 7 from the recordings",
-        "a/g: score_e4 is 1 in the file, 5 from the recordings",
-        "b/a: score_e4 is 1 in the file, 3 from the recordings",
-        "b/z: score_e4 is 1 in the file, 2 from the recordings",
+        "a/g: score is 0.0001 in the file, 0.0005 from the recordings",
+        "b/a: score is 0.0001 in the file, 0.0003 from the recordings",
+        "b/z: score is 0.0001 in the file, 0.0002 from the recordings",
     )
     assert list(result) == sorted(result)
 
@@ -667,7 +667,7 @@ def test_acceptance_hand_edited_score_file_does_not_match_the_recordings(tmp_pat
 
     edited = read_score_file(path)
     result = differences(edited, calculated, suites=["qa"])
-    assert result == ("qa/exact-answer: score_e4 is 9000 in the file, 7500 from the recordings",)
+    assert result == ("qa/exact-answer: score is 0.9000 in the file, 0.7500 from the recordings",)
     assert MISMATCH == "score file does not match the recordings"
 
 

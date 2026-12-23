@@ -27,6 +27,7 @@ FILES = [
     "evalpin.yaml",
     "prompts/qa.yaml",
 ]
+TITLE = "evalpin check  1 suite, 4 cases, no base branch"
 NO_CALLS = "calls: 0, cost: $0.00, tokens: 0 in, 0 out, recordings written: 0"
 
 
@@ -65,7 +66,6 @@ def demo(tmp_path: Path) -> Path:
 
 def test_the_demo_steps(demo: Path) -> None:
     config, prompt, cases = demo / "evalpin.yaml", demo / "prompts/qa.yaml", demo / "cases/qa.jsonl"
-    labels = [f"qa/q-{i}" for i in range(1, 5)]
 
     # 1 and 2: the version, and the copied folder
     assert run(demo, "--version") == (0, [f"evalpin {evalpin.__version__}"], "")
@@ -74,15 +74,16 @@ def test_the_demo_steps(demo: Path) -> None:
     # 3: the committed example passes
     code, out, err = run(demo, "check")
     assert (code, err) == (0, "")
-    assert out[:2] == ["suite qa (4 cases)", "  exact-answer 0.7500 >= min 0.7000 PASS"]
+    assert out[0] == TITLE
+    assert out[3] == "PASS   qa/exact-answer  0.7500  0.7000  0.7000  -"
     assert out[-1] == "result: exit 0 OK"
 
     # 4 and 5: a prompt edit makes every recording stale
     replace(prompt, "Answer briefly", "Answer in one word")
     code, out, _ = run(demo, "check")
     assert code == 3
-    assert [line.split(":")[0] for line in out if line.startswith("STALE ")] == [
-        f"STALE {label}" for label in labels
+    assert [line for line in out if line.startswith("STALE ")] == [
+        "STALE  all 4 cases of qa: request changed (- in the recording, + now)"
     ]
 
     # 6 and 7: record makes the 4 calls, and the check passes again
@@ -100,7 +101,7 @@ def test_the_demo_steps(demo: Path) -> None:
     assert (code, out[0]) == (0, NO_CALLS)
     code, out, _ = run(demo, "check")
     assert code == 1
-    assert "  exact-answer 0.7500 < min 0.9000 FAIL" in out
+    assert "FAIL   qa/exact-answer  0.7500  0.9000  0.9000  -" in out
 
     # 10: the old gate passes again
     replace(config, "min: 0.9", "min: 0.7")
@@ -117,7 +118,7 @@ def test_the_demo_steps(demo: Path) -> None:
         file.write('{"id":"q-5","vars":{"question":"New?"},"expected":"x"}\n')
     code, out, _ = run(demo, "check")
     assert code == 3
-    assert "MISSING qa/q-5" in out
+    assert "MISSING  qa/q-5: no recording" in out
 
 
 def test_record_on_the_committed_example_changes_no_file(demo: Path) -> None:
@@ -144,4 +145,4 @@ def test_check_from_the_top_of_the_repository() -> None:
     """The command that the CI job runs. It writes nothing."""
     root = QUICKSTART.parents[1]
     code, out, err = run(root, "check", "--config", "examples/quickstart/evalpin.yaml")
-    assert (code, err, out[0]) == (0, "", "suite qa (4 cases)")
+    assert (code, err, out[0]) == (0, "", TITLE)

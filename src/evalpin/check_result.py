@@ -5,7 +5,7 @@ it can come from a file of a pull request, and nothing here escapes it. The code
 must do that.
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -37,12 +37,24 @@ class Note:
 
 
 @dataclass(frozen=True, slots=True)
+class Reply:
+    """The recorded reply of one case, and the text that the case expects."""
+
+    expected: str | None
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
 class SuiteResult:
-    """One selected suite, with each metric of the config in config order."""
+    """One selected suite, with each metric of the config in config order.
+
+    ``replies`` maps each case id to its reply. A case with no fresh recording is not in it.
+    """
 
     name: str
     case_count: int
     metrics: tuple[GatedMetric | UnscoredMetric, ...]
+    replies: Mapping[str, Reply]
 
     @property
     def scored(self) -> tuple[GatedMetric, ...]:
@@ -61,20 +73,24 @@ class StaleRecording:
 
 @dataclass(frozen=True, slots=True)
 class CheckResult:
-    """All facts of one run. ``changed`` is ``None`` if there is no base ref.
+    """All facts of one run. ``base_ref`` and ``changed`` are ``None`` if there is no base ref.
 
-    ``orphans`` has the notes about recordings that no case uses. ``fix`` is the next step, or
-    ``None`` if ``record`` does not help.
+    ``fix`` is the next step, or ``None`` if ``record`` does not help.
     """
 
     suites: tuple[SuiteResult, ...]
+    base_ref: str | None
     stale: tuple[StaleRecording, ...]
     missing: tuple[str, ...]
     differences: tuple[str, ...]
     changed: tuple[ChangedRecording, ...] | None
-    orphans: tuple[Note, ...]
     notes: tuple[Note, ...]
     fix: str | None
+
+    @property
+    def sorted_notes(self) -> Sequence[Note]:
+        """Return the warnings, and then the notices. The output and the report use this order."""
+        return sorted(self.notes, key=lambda note: note.kind is not NoteKind.WARNING)
 
     @property
     def metrics(self) -> Sequence[GatedMetric | UnscoredMetric]:

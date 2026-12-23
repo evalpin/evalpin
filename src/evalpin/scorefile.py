@@ -24,7 +24,7 @@ import evalpin
 from evalpin import paths
 from evalpin.config import GRADER_ID_PATTERN, SUITE_NAME_PATTERN
 from evalpin.errors import UsageError
-from evalpin.scoring import MetricScore
+from evalpin.scoring import MetricScore, format_units
 
 FORMAT_VERSION: Final = 1
 MISMATCH: Final = "score file does not match the recordings"
@@ -261,9 +261,12 @@ def _metric_differences(label: str, committed: MetricEntry, calculated: MetricEn
     for field in ("case_count", "gate", "grader_fingerprint", "score_e4"):
         old, new = getattr(committed, field), getattr(calculated, field)
         if old != new:
+            name = field
             if field == "gate":
                 old, new = _gate_text(committed.gate), _gate_text(calculated.gate)
-            lines.append(f"{label}: {field} is {old} in the file, {new} from the recordings")
+            elif field == "score_e4":  # the output has the same form for each score
+                name, old, new = "score", format_units(old), format_units(new)
+            lines.append(f"{label}: {name} is {old} in the file, {new} from the recordings")
     return lines
 
 

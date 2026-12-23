@@ -51,7 +51,7 @@ def test_the_readme_agrees_with_the_tool() -> None:
     ("old", "new", "message"),
     [
         ("evalpin check                # exit 3", "evalpin check", "exit code 3, but the README"),
-        ("PASS\nnotice", "FAIL\nnotice", "the output is not the output in the README"),
+        ("PASS   qa", "FAIL   qa", "the output is not the output in the README"),
         ("(4 stale, 0 missing)", "(3 stale, 0 missing)", "the output is not the output"),
         ("s/Answer briefly/", "s/No such text/", "exit code 0, but the README says 3"),
         ("evalpin record               #", "evalpin rekord               #", "exit code 2"),
