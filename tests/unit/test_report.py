@@ -15,9 +15,12 @@ from evalpin.baseref import ChangedRecording
 from evalpin.config import one_line
 from evalpin.report import (
     MAX_BYTES,
+    VISIBLE,
+    ReplyItem,
     Report,
     StaleItem,
     UnscoredMetric,
+    WrongItem,
     _fit,
     _section_limit,
     code_block,
@@ -76,7 +79,7 @@ def literals(markdown: str) -> list[str]:
 SAFE_TYPES = {
     *("heading_open", "heading_close", "paragraph_open", "paragraph_close", "inline", "text"),
     *("bullet_list_open", "bullet_list_close", "list_item_open", "list_item_close"),
-    *("code_inline", "fence"),
+    *("code_inline", "fence", "strong_open", "strong_close"),
     *(f"{part}_{side}" for part in ("table", "thead", "tbody", "tr", "th", "td") for side in ("open", "close")),
 }  # fmt: skip
 
@@ -143,17 +146,23 @@ def report(
     differences: list[str] | None = None,
     changed: list[ChangedRecording] | None = None,
     notes: list[str] | None = None,
-    fix: str | None = None,
+    next_step: str | None = None,
+    wrong: list[WrongItem] | None = None,
+    replies: list[ReplyItem] | None = None,
+    reply_counts: str = "",
 ) -> Report:
     return Report(
         result=result,
+        next_step=next_step,
         metrics=metrics or [],
+        wrong=wrong or [],
+        replies=replies or [],
+        reply_counts=reply_counts,
         stale=stale or [],
         missing=missing or [],
         differences=differences or [],
         changed=changed,
         notes=notes or [],
-        fix=fix,
     )
 
 
@@ -169,11 +178,23 @@ def test_golden_report() -> None:
                 gated(5000, 4000, max_drop=500, reason=NotCompared.GRADER_CHANGED, grader="g"),
                 UnscoredMetric("other", "exact-answer", GateUnits(min_e4=9000)),
             ],
+            wrong=[
+                WrongItem("qa/q-2", '"yes"', '"no"', "now wrong"),
+                WrongItem("qa/q-1", None, '""', ""),
+            ],
+            replies=[
+                ReplyItem("qa/q-2", "now wrong", '"yes"', '"no"'),
+                ReplyItem("qa/q-5", "same result", '"a"', '"b"'),
+            ],
+            reply_counts="1 now wrong, 1 same result",
             stale=[
+                StaleItem("other/q-2", 1, "file edited by hand", []),
                 StaleItem(
-                    "other/q-1", "request changed", ["  changed: model", "    - a", "    + b"]
+                    "other/q-1, q-4",
+                    2,
+                    "request changed",
+                    ["  changed: model", "    - a", "    + b"],
                 ),
-                StaleItem("other/q-2", "file edited by hand", []),
             ],
             missing=["other/q-3"],
             changed=[
@@ -182,7 +203,7 @@ def test_golden_report() -> None:
                 ChangedRecording("D", ".evalpin/recordings/qa/q-3.json"),
             ],
             notes=["warning: qa/g: grader changed; `max_drop` is not checked"],
-            fix="Run `evalpin record`, then commit the files in .evalpin/.",
+            next_step="Run `evalpin record`, then commit the files in .evalpin/.",
         )
     )
     assert (
@@ -190,26 +211,38 @@ def test_golden_report() -> None:
         == """\
 ## evalpin check: exit 3 STALE (1 stale, 1 missing, 1 over max_drop)
 
-| Metric | Score | Base | Delta | Gate | Result |
-|---|---|---|---|---|---|
-| `qa/exact-answer` | 0.8000 | 0.9000 | -0.1000 | min 0.7000, max_drop 0.0500 | FAIL (over max_drop) |
-| `qa/up` | 1.0000 | 0.9000 | +0.1000 | min 0.7000 | PASS |
-| `qa/low` | 0.6000 | 0.6000 | 0.0000 | min 0.7000 | FAIL (below min) |
-| `qa/new` | 0.6000 | - | - | none | no gate (no base score) |
-| `qa/g` | 0.5000 | 0.4000 | - | max_drop 0.0500 | NOT CHECKED (grader changed) |
-| `other/exact-answer` | - | - | - | min 0.9000 | no score |
+**Next:** Run `evalpin record`, then commit the files in .evalpin/.
 
-### Stale recordings (2)
+| Result | Metric | Score | Base | Change | Needs | min | max_drop |
+|---|---|---|---|---|---|---|---|
+| **FAIL** (over max_drop) | `qa/exact-answer` | 0.8000 | 0.9000 | -0.1000 | 0.8500 | 0.7000 | 0.0500 |
+| PASS | `qa/up` | 1.0000 | 0.9000 | +0.1000 | 0.7000 | 0.7000 | - |
+| **FAIL** (below min) | `qa/low` | 0.6000 | 0.6000 | 0.0000 | 0.7000 | 0.7000 | - |
+| no gate (no base score) | `qa/new` | 0.6000 | - | - | - | - | - |
+| NOT CHECKED (grader changed) | `qa/g` | 0.5000 | 0.4000 | - | - | - | 0.0500 |
+| no score | `other/exact-answer` | - | - | - | - | 0.9000 | - |
 
-`other/q-1`: `request changed`
+### Wrong replies (2)
+
+- `qa/q-2`: expected `"yes"`, got `"no"` (**now wrong**)
+- `qa/q-1`: got `""`
+
+### Changed replies (2): 1 now wrong, 1 same result
+
+- **now wrong**: `qa/q-2` was `"yes"`, now `"no"`
+- **same result**: `qa/q-5` was `"a"`, now `"b"`
+
+### Stale recordings (3)
+
+`other/q-2`: `file edited by hand`
+
+`other/q-1, q-4`: `request changed`
 
 ```text
   changed: model
     - a
     + b
 ```
-
-`other/q-2`: `file edited by hand`
 
 ### Missing recordings (1)
 
@@ -228,8 +261,6 @@ Maintainer: read the diff of each changed recording, or record it again, before 
 ### Warnings and notices
 
 - ``warning: qa/g: grader changed; `max_drop` is not checked``
-
-Run `evalpin record`, then commit the files in .evalpin/.
 """
     )
 
@@ -244,8 +275,11 @@ def test_no_base_ref_is_said_once() -> None:
             ]
         )
     ).decode()
-    assert "| min 0.0001 | PASS |" in text
-    assert "| max_drop 0.0001 | NOT CHECKED (no base ref) |" in text
+    assert "| PASS | `qa/exact-answer` | 0.9000 | - | - | 0.0001 | 0.0001 | - |" in text
+    assert (
+        "| NOT CHECKED (no base ref) | `qa/exact-answer` | 0.9000 | - | - | - | - | 0.0001 |"
+        in text
+    )
     assert "Changed recordings: not known (no base ref)" in text
 
 
@@ -258,7 +292,10 @@ def test_hostile_text_in_every_field_stays_literal(text: str) -> None:
     markdown = render(
         report(
             metrics=[gated(9000, 9000)],
-            stale=[StaleItem(text, text, [f"    + {text}"])],
+            wrong=[WrongItem(text, text, text, "now wrong")],
+            replies=[ReplyItem(text, "now wrong", text, text)],
+            reply_counts="1 now wrong",
+            stale=[StaleItem(text, 1, text, [f"    + {text}"])],
             missing=[text],
             differences=[text],
             changed=[ChangedRecording(text, text)],
@@ -267,8 +304,10 @@ def test_hostile_text_in_every_field_stays_literal(text: str) -> None:
     ).decode()
     found = tokens(markdown)
     assert {t.type for t in found} <= SAFE_TYPES
-    assert sum(t.type == "heading_open" for t in found) == 6
+    assert sum(t.type == "heading_open" for t in found) == 8
     assert sum(t.type == "tr_open" for t in found) == 2
+    bold = [found[i + 1].content for i, t in enumerate(found) if t.type == "strong_open"]
+    assert bold == ["now wrong", "now wrong"]  # fixed words of evalpin
     visible = "".join(t.content for t in found if t.type == "text")
     assert "evil" not in visible
     assert "exit 0 OK" not in visible.replace("evalpin check: exit 0 OK", "", 1)
@@ -295,7 +334,8 @@ def test_a_secret_is_redacted() -> None:
 
 def test_a_flood_cannot_hide_the_other_sections() -> None:
     flood = [
-        StaleItem(f"qa/q-{i}", "request changed", ["    + " + "`" * 190] * 20) for i in range(900)
+        StaleItem(f"qa/q-{i}", 1, "request changed", ["    + " + "`" * 190] * 20)
+        for i in range(900)
     ]
     data = render(
         report(
@@ -303,7 +343,7 @@ def test_a_flood_cannot_hide_the_other_sections() -> None:
             stale=flood,
             changed=[ChangedRecording("M", "the/changed/file.json")],
             notes=["warning: last"],
-            fix="Run it.",
+            next_step="Run it.",
         )
     )
     assert len(data) <= MAX_BYTES
@@ -312,10 +352,10 @@ def test_a_flood_cannot_hide_the_other_sections() -> None:
     shown = text.count("`: `request changed`")
     assert 0 < shown < 900
     assert len(data) > MAX_BYTES - 25 * 1024  # the small sections leave their part to this one
-    assert f"\nreport truncated: {900 - shown} more stale recordings\n" in text
+    assert f"\nreport truncated: {900 - shown} more changes of stale recordings\n" in text
     assert "- modified: `the/changed/file.json`" in text
     assert "- `warning: last`" in text
-    assert text.endswith("\nRun it.\n")
+    assert "\n\n**Next:** Run it.\n\n| Result |" in text
     assert {t.type for t in tokens(text)} <= SAFE_TYPES  # no open code block
 
 
@@ -325,16 +365,18 @@ def test_every_section_is_cut_below_the_limit() -> None:
     data = render(
         report(
             metrics=[gated(9000, 9000, min_e4=8000, max_drop=100)] * many,
-            stale=[StaleItem(wide, wide, [wide] * 40)] * 100,
+            wrong=[WrongItem(wide, wide, wide, "now wrong")] * many,
+            replies=[ReplyItem(wide, "now wrong", wide, wide)] * many,
+            stale=[StaleItem(wide, 1, wide, [wide] * 40)] * 100,
             missing=[wide] * many,
             differences=[wide] * many,
             changed=[ChangedRecording("A", wide)] * many,
             notes=[wide] * many,
-            fix="Run it.",
+            next_step="Run it.",
         )
     )
     assert len(data) <= MAX_BYTES
-    assert data.count(b"report truncated: ") == 6
+    assert data.count(b"report truncated: ") == 8
 
 
 def test_a_report_at_the_limit_is_complete_and_one_byte_more_is_cut() -> None:
@@ -356,6 +398,32 @@ def test_a_list_that_fits_exactly_is_not_cut() -> None:
     blocks = ["\u00e9", "ab"]  # 3 bytes each with the line end
     assert _fit(blocks, "items", 6) == "\u00e9\nab"
     assert _fit(blocks, "items", 5) == "\u00e9\n\nreport truncated: 1 more items"
+
+
+def test_the_end_of_a_long_list_is_folded() -> None:
+    names = [f"qa/q-{n:02d}" for n in range(VISIBLE + 3)]
+    text = render(report(missing=names)).decode()
+    shown, _, folded = text.partition("\n\n<details><summary>3 more</summary>\n\n")
+    assert shown.endswith("- `qa/q-19`")
+    assert folded.startswith("- `qa/q-20`\n- `qa/q-21`\n- `qa/q-22`\n\n</details>\n")
+    assert "<details>" not in render(report(missing=names[:VISIBLE])).decode()
+
+
+def test_the_fold_has_only_fixed_html_and_the_list_in_it_stays_a_list() -> None:
+    replies = [ReplyItem("qa/q", "now wrong", text, text) for text in HOSTILE * 2]
+    markdown = render(report(replies=replies)).decode()
+    found = tokens(markdown)
+    html = [t.content.strip() for t in found if t.type.startswith("html")]
+    assert html == [f"<details><summary>{len(replies) - VISIBLE} more</summary>", "</details>"]
+    assert sum(t.type == "list_item_open" for t in found) == len(replies)
+
+
+def test_a_fold_that_is_cut_is_closed_and_has_the_count() -> None:
+    blocks = ["ab"] * 6  # 3 bytes each with the line end
+    assert _fit(blocks, "items", 9, visible=2) == (
+        "ab\nab\n\n<details><summary>1 more</summary>\n\nab\n\n</details>\n\n"
+        "report truncated: 3 more items"
+    )
 
 
 @pytest.mark.parametrize(

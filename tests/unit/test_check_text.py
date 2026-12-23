@@ -388,3 +388,14 @@ def test_a_long_list_of_changed_replies_has_a_count() -> None:
     assert "8 replies changed from main: 8 same result" in lines
     assert sum("qa/n-" in line for line in lines) == 5
     assert "       and 3 more" in lines
+
+
+def test_the_report_gets_each_different_change() -> None:
+    items = [
+        StaleRecording(f"qa/c-{n}", "request changed", (Change("params.x", str(n % 5), "9"),))
+        for n in range(10)
+    ]
+    assert [group.example for group in stale_groups(items)] == ["qa/c-0"]
+    groups = stale_groups(items, max_blocks=None)
+    assert [group.labels for group in groups] == [(f"qa/c-{n}", f"qa/c-{n + 5}") for n in range(5)]
+    assert {group.example for group in groups} == {None}

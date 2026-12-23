@@ -222,13 +222,16 @@ def _wrong_lines(result: CheckResult, suite: SuiteResult, item: GatedMetric) -> 
 
 def moves_text(result: CheckResult) -> str:
     """Return ``3 replies changed from origin/main: 1 now wrong, 2 same result``, or no text."""
-    changes = result.reply_changes
-    if not changes:
+    if not result.reply_changes:
         return ""
-    counts = [(sum(change.move is move for change in changes), move) for move in Move]
-    parts = ", ".join(f"{n} {move}" for n, move in counts if n)
-    changed = count(len(changes), "reply", "replies")
-    return f"{changed} changed from {result.base_ref}: {parts}"
+    changed = count(len(result.reply_changes), "reply", "replies")
+    return f"{changed} changed from {result.base_ref}: {move_counts(result)}"
+
+
+def move_counts(result: CheckResult) -> str:
+    """Return ``1 now wrong, 2 same result``."""
+    counts = [(sum(x.move is move for x in result.reply_changes), move) for move in Move]
+    return ", ".join(f"{n} {move}" for n, move in counts if n)
 
 
 def _reply_part(result: CheckResult) -> list[str]:
@@ -264,8 +267,12 @@ def _not_scored(result: CheckResult) -> list[str]:
 # ---------------------------------------------------------------- stale recordings
 
 
-def stale_groups(items: Iterable[StaleRecording]) -> list[StaleGroup]:
+def stale_groups(
+    items: Iterable[StaleRecording], max_blocks: int | None = MAX_BLOCKS
+) -> list[StaleGroup]:
     """Join the recordings with the same change. A file that somebody edited comes first.
+
+    With ``max_blocks``, more different changes of the same fields than this become one group.
 
     One change of a prompt can make each recording stale, and that is one problem.
     """
@@ -281,7 +288,7 @@ def stale_groups(items: Iterable[StaleRecording]) -> list[StaleGroup]:
         similar.setdefault(key, []).append(StaleGroup(tuple(labels), reason, changes))
     groups: list[StaleGroup] = []
     for found in similar.values():
-        if len(found) <= MAX_BLOCKS:
+        if max_blocks is None or len(found) <= max_blocks:
             groups.extend(found)
             continue
         labels = sorted((x for group in found for x in group.labels), key=order.__getitem__)

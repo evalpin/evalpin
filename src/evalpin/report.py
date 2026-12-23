@@ -4,7 +4,9 @@ A pull request from a fork can control each text that comes from a recording, a 
 a file name, or the config. So such a text is only written inside a code span or a fenced code
 block. Markdown does not interpret anything there: no HTML, link, mention, or table row. The
 fence is always longer than the longest run of backticks in the text, and the text is one line
-with no control character. The table has only fixed words, numbers, and validated ids.
+with no control character. The table has only fixed words, numbers, and validated ids: a ``|`` in a
+code span ends the cell of a table on GitHub, so each other text is in a list. The only HTML is the
+fixed text of a part that is folded.
 """
 
 import contextlib
@@ -37,6 +39,7 @@ _LISTS_BYTES: Final = MAX_BYTES - 10 * 1024
 # 200 characters of at most 4 bytes for each line: always below MAX_BYTES.
 _MAX_ERROR_LINES: Final = 500
 TRUNCATED: Final = "report truncated"
+VISIBLE: Final = 20  # the rest of a longer list is folded
 
 _BACKTICKS: Final = re.compile("`+")
 _STATUS_WORDS: Final = {"A": "added", "D": "deleted", "M": "modified", "T": "type changed"}
@@ -70,11 +73,32 @@ class UnscoredMetric:
 
 @dataclass(frozen=True, slots=True)
 class StaleItem:
-    """A stale recording. ``lines`` are the lines of ``stale.change_lines``."""
+    """The stale recordings with one change. ``lines`` are the lines of ``stale.change_lines``."""
 
-    label: str
+    names: str
+    count: int
     reason: str
     lines: Sequence[str]
+
+
+@dataclass(frozen=True, slots=True)
+class WrongItem:
+    """A wrong reply of a metric that fails. The two texts are in quotes, and short."""
+
+    label: str
+    expected: str | None
+    reply: str
+    word: str
+
+
+@dataclass(frozen=True, slots=True)
+class ReplyItem:
+    """A reply that changed from the base. The two texts are in quotes, and short."""
+
+    label: str
+    word: str
+    before: str
+    after: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,13 +106,16 @@ class Report:
     """What the report shows. ``changed`` is ``None`` if there is no base ref."""
 
     result: str
+    next_step: str | None
     metrics: Sequence[GatedMetric | UnscoredMetric]
+    wrong: Sequence[WrongItem]
+    replies: Sequence[ReplyItem]
+    reply_counts: str
     stale: Sequence[StaleItem]
     missing: Sequence[str]
     differences: Sequence[str]
     changed: Sequence[_Changed] | None
     notes: Sequence[str]
-    fix: str | None
 
 
 def _longest_run(text: str) -> int:
@@ -115,13 +142,6 @@ def code_block(lines: Sequence[str]) -> str:
     return f"{fence}text\n{text}\n{fence}"
 
 
-def _gate_text(gate: GateUnits | None) -> str:
-    if gate is None:
-        return "none"
-    rules = (("min", gate.min_e4), ("max_drop", gate.max_drop_e4))
-    return ", ".join(f"{name} {format_units(e4)}" for name, e4 in rules if e4 is not None)
-
-
 def _result_text(item: GatedMetric) -> str:
     reasons = []
     if item.below_min:
@@ -133,27 +153,41 @@ def _result_text(item: GatedMetric) -> str:
         item.not_compared is not NotCompared.NO_BASE_REF or item.max_drop_skipped
     ):
         reasons.append(str(item.not_compared))
-    return f"{item.result} ({', '.join(reasons)})" if reasons else item.result
+    word = f"**{item.result}**" if item.result == "FAIL" else item.result
+    return f"{word} ({', '.join(reasons)})" if reasons else word
 
 
 def _row(item: GatedMetric | UnscoredMetric) -> str:
     if isinstance(item, UnscoredMetric):
-        name, gate = f"{item.suite}/{item.grader_id}", _gate_text(item.gate)
-        return f"| `{name}` | - | - | - | {gate} | no score |"
-    metric = item.metric
-    cells = (
-        f"`{metric.suite}/{metric.grader_id}`",
-        format_units(metric.score_e4),
-        units_or_dash(item.base_e4),
-        delta_text(item.delta_e4),
-        _gate_text(metric.gate),
-        _result_text(item),
-    )
-    return f"| {' | '.join(cells)} |"
+        name, gate = f"{item.suite}/{item.grader_id}", item.gate
+        numbers = ["-"] * 4
+        result = "no score"
+    else:
+        name, gate = f"{item.metric.suite}/{item.metric.grader_id}", item.metric.gate
+        numbers = [
+            format_units(item.metric.score_e4),
+            units_or_dash(item.base_e4),
+            delta_text(item.delta_e4),
+            units_or_dash(item.needs_e4),
+        ]
+        result = _result_text(item)
+    limits = (None, None) if gate is None else (gate.min_e4, gate.max_drop_e4)
+    return f"| {' | '.join([result, f'`{name}`', *numbers, *map(units_or_dash, limits)])} |"
+
+
+def _wrong_line(item: WrongItem) -> str:
+    expected = "" if item.expected is None else f"expected {code_span(item.expected)}, "
+    word = f" (**{item.word}**)" if item.word else ""
+    return f"- {code_span(item.label)}: {expected}got {code_span(item.reply)}{word}"
+
+
+def _reply_line(item: ReplyItem) -> str:
+    texts = f"was {code_span(item.before)}, now {code_span(item.after)}"
+    return f"- **{item.word}**: {code_span(item.label)} {texts}"
 
 
 def _stale_block(item: StaleItem) -> str:
-    line = f"{code_span(item.label)}: {code_span(crop(item.reason))}"
+    line = f"{code_span(item.names)}: {code_span(crop(item.reason))}"
     return f"{line}\n\n{code_block(item.lines)}\n" if item.lines else f"{line}\n"
 
 
@@ -167,15 +201,24 @@ def _size(block: str) -> int:
     return len(block.encode("utf-8", "backslashreplace")) + 1
 
 
-def _fit(blocks: Sequence[str], what: str, limit: int | None) -> str:
-    """Join the blocks. With a limit, leave out the blocks at the end that do not fit."""
-    size = 0
-    for kept, block in enumerate(blocks):
+def _fit(blocks: Sequence[str], what: str, limit: int | None, visible: int | None = None) -> str:
+    """Join the blocks. With a limit, leave out the blocks at the end that do not fit.
+
+    With ``visible``, the blocks after this number are folded. A reader can open them.
+    """
+    size, kept = 0, 0
+    for block in blocks:
         size += _size(block)
         if limit is not None and size > limit:
-            cut = f"{TRUNCATED}: {len(blocks) - kept} more {what}"
-            return "\n".join([*blocks[:kept], "", cut])
-    return "\n".join(blocks)
+            break
+        kept += 1
+    lines = list(blocks[:kept])
+    if visible is not None and kept > visible:
+        title = f"<details><summary>{kept - visible} more</summary>"
+        lines[visible:] = ["", title, "", *lines[visible:], "", "</details>"]
+    if kept < len(blocks):
+        lines += ["", f"{TRUNCATED}: {len(blocks) - kept} more {what}"]
+    return "\n".join(lines)
 
 
 def _section_limit(sizes: Sequence[int], total: int) -> int:
@@ -196,7 +239,9 @@ def _lists(report: Report) -> dict[str, list[str]]:
     """Return the blocks of each section. The key is the name in the line of a cut."""
     return {
         "metrics": [_row(item) for item in report.metrics],
-        "stale recordings": [_stale_block(item) for item in report.stale],
+        "wrong replies": [_wrong_line(item) for item in report.wrong],
+        "changed replies": [_reply_line(item) for item in report.replies],
+        "changes of stale recordings": [_stale_block(item) for item in report.stale],
         "missing recordings": [f"- {code_span(crop(label))}" for label in report.missing],
         # Not cropped: the new value is at the end of the line.
         "differences": [f"- {code_span(line)}" for line in report.differences],
@@ -206,13 +251,30 @@ def _lists(report: Report) -> dict[str, list[str]]:
 
 
 def _render(report: Report, lists: Mapping[str, Sequence[str]], limit: int | None) -> str:
-    def section(what: str) -> str:
-        return _fit(lists[what], what, limit)
+    def section(what: str, visible: int | None = VISIBLE) -> str:
+        return _fit(lists[what], what, limit, visible)
 
-    header = "| Metric | Score | Base | Delta | Gate | Result |\n|---|---|---|---|---|---|\n"
-    parts = [f"## evalpin check: {report.result}", header + section("metrics")]
+    header = (
+        "| Result | Metric | Score | Base | Change | Needs | min | max_drop |\n"
+        "|---|---|---|---|---|---|---|---|\n"
+    )
+    parts = [f"## evalpin check: {report.result}"]
+    if report.next_step is not None:
+        parts.append(f"**Next:** {report.next_step}")
+    parts.append(header + section("metrics", None))
+    if report.wrong:
+        parts += [f"### Wrong replies ({len(report.wrong)})", section("wrong replies")]
+    if report.replies:
+        parts += [
+            f"### Changed replies ({len(report.replies)}): {report.reply_counts}",
+            section("changed replies"),
+        ]
     if report.stale:
-        parts += [f"### Stale recordings ({len(report.stale)})", section("stale recordings")]
+        number = sum(item.count for item in report.stale)
+        parts += [
+            f"### Stale recordings ({number})",
+            section("changes of stale recordings", None),
+        ]
     if report.missing:
         parts += [f"### Missing recordings ({len(report.missing)})", section("missing recordings")]
     if report.stale or report.missing:
@@ -225,9 +287,7 @@ def _render(report: Report, lists: Mapping[str, Sequence[str]], limit: int | Non
         parts += [f"### Changed recordings ({len(report.changed)})", section("changed recordings")]
         parts.append(_CHANGED_POLICY)
     if report.notes:
-        parts += ["### Warnings and notices", section("warnings and notices")]
-    if report.fix is not None:
-        parts.append(report.fix)
+        parts += ["### Warnings and notices", section("warnings and notices", None)]
     return "\n\n".join(part.rstrip("\n") for part in parts) + "\n"
 
 

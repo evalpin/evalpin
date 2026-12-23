@@ -100,8 +100,8 @@ The report does the same.
 
 ### Report
 
-The report is Markdown. It has the same facts as the output: the result, a row for each metric, the stale,
-missing, and changed recordings, and the notices and warnings.
+The report is Markdown. It has the same facts as the output: the result, the next step, a row for each metric,
+the wrong and the changed replies, the stale, missing, and changed recordings, and the notices and warnings.
 
 - `--report-md` writes it to a file and replaces an existing file. If `check` cannot write the file, it
   exits with 2. It prints the result first.
@@ -113,10 +113,11 @@ missing, and changed recordings, and the notices and warnings.
   GitHub Actions sets the variable. If `check` cannot write this file, it prints a warning.
 - If the two files are the same, `check` appends the report one time.
 - If `check` stops with an error, the report shows the error. A wrong flag gives no report.
-- For added recordings, the output shows only the number in each suite. For modified and deleted recordings,
-  it shows a maximum of 20 names each. The report lists all changed recordings, to a total size
-  of 500 KiB. Above this size, a line such as `report truncated: 12 more changed recordings` shows how many
-  items are missing.
+- The lists of the output have a limit. The report has all wrong replies, all changed replies, each different
+  change of the stale recordings, and all changed recordings. A list shows 20 items, and the others are
+  below `<number> more`, which you can open.
+- The report has a maximum size of 500 KiB. Above this size, a line such as
+  `report truncated: 12 more changed recordings` shows how many items are missing.
 
 ### Notices and warnings
 

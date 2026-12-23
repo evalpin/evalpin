@@ -69,6 +69,15 @@ class ReplyChange:
 
 
 @dataclass(frozen=True, slots=True)
+class WrongReply:
+    """A wrong reply of a metric that fails. ``now_wrong``: it was right on the base."""
+
+    label: str
+    reply: Reply
+    now_wrong: bool
+
+
+@dataclass(frozen=True, slots=True)
 class SuiteResult:
     """One selected suite, with each metric of the config in config order.
 
@@ -134,15 +143,27 @@ class CheckResult:
         return sorted(wrong, key=lambda case_id: case_id not in lost)
 
     @property
+    def wrong_replies(self) -> tuple[WrongReply, ...]:
+        """Return the wrong replies of the metrics that fail, each one time.
+
+        The replies that were right on the base are first.
+        """
+        found: dict[str, WrongReply] = {}
+        for suite in self.suites:
+            for item in suite.scored:
+                if item.result != "FAIL":
+                    continue
+                lost = self.lost_cases(item)
+                for case_id in self.wrong_cases(item):
+                    label = f"{suite.name}/{case_id}"
+                    now_wrong = case_id in lost or (label in found and found[label].now_wrong)
+                    found[label] = WrongReply(label, suite.replies[case_id], now_wrong)
+        return tuple(sorted(found.values(), key=lambda item: not item.now_wrong))
+
+    @property
     def other_reply_changes(self) -> tuple[ReplyChange, ...]:
         """Return the changed replies that are not in the list of wrong replies of a metric."""
-        listed = {
-            f"{suite.name}/{case_id}"
-            for suite in self.suites
-            for item in suite.scored
-            if item.result == "FAIL"
-            for case_id in self.wrong_cases(item)
-        }
+        listed = {item.label for item in self.wrong_replies}
         return tuple(change for change in self.reply_changes if change.label not in listed)
 
     @property

@@ -222,18 +222,16 @@ class _Wrong:
 
 
 def _wrong_replies(result: CheckResult) -> list[_Wrong]:
-    found: dict[str, _Wrong] = {}
-    for suite in result.suites:
-        for item in suite.scored:
-            lost = result.lost_cases(item)
-            for case_id in result.wrong_cases(item) if item.result == "FAIL" else ():
-                reply = suite.replies[case_id]
-                label = safe(f"{suite.name}/{case_id}")
-                expected = "-" if reply.expected is None else safe(quoted(reply.expected))
-                shown = safe(quoted(reply.text))
-                new = case_id in lost or (label in found and found[label].new)
-                found[label] = _Wrong(label, safe(quoted(reply.input)), expected, shown, new)
-    return sorted(found.values(), key=lambda item: not item.new)
+    return [
+        _Wrong(
+            safe(item.label),
+            safe(quoted(item.reply.input)),
+            "-" if item.reply.expected is None else safe(quoted(item.reply.expected)),
+            safe(quoted(item.reply.text)),
+            item.now_wrong,
+        )
+        for item in result.wrong_replies
+    ]
 
 
 # ---------------------------------------------------------------- text
