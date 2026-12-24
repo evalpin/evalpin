@@ -68,14 +68,16 @@ The place of the output sets its form. Each form has the same facts and the same
 
 | Place | Form |
 |-------|------|
-| A terminal with 24-bit color and 72 columns or more | A picture with the result, and then the parts as colored blocks. |
+| A terminal with 24-bit color and 72 columns or more | A short form: the result in the first line, one row for each score, and the colors of your terminal theme. |
 | The log of GitHub Actions | Text with colored labels. A pipe in a job also gets this form. |
 | All other places, for example a file, a pipe, or a small terminal | Plain text with no color codes. |
 
 The line `result:` never has color codes. To get the plain text in each place, set the environment variable
 `NO_COLOR` to `1`. evalpin finds 24-bit color with the variables `COLORTERM` and `WT_SESSION`.
 
-The picture shows the first 5 wrong replies. The log of GitHub Actions shows the first 20.
+The short form shows the first 5 wrong replies. The log of GitHub Actions shows the first 20. In the short
+form, a score that passes shows only the score that it needs. A score that fails, or that evalpin cannot
+fully check, has a second row with each limit.
 
 The columns of the table are:
 
@@ -204,7 +206,7 @@ The output has these parts:
   The recordings that a stopped run wrote stay. An error goes to stderr. If an error occurs before the
   first part, there is no last line.
 
-In a terminal with color, a panel shows the current call and the cost, and a picture shows the result. The
+In a terminal with color, one line shows the current call and the cost, and each suite has one row. The
 table with the forms of the output is in [evalpin check](#evalpin-check), and it also applies to `record`.
 
 ## Files of a project
