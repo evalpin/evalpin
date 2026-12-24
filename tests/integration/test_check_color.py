@@ -71,11 +71,11 @@ def in_pipe(project: Path, *command: str, **more: str) -> tuple[int, str]:
     return done.returncode, done.stdout
 
 
-def test_a_terminal_gets_the_picture_and_the_same_last_line(project: Path) -> None:
+def test_a_terminal_gets_color_and_the_same_last_line(project: Path) -> None:
     code, text = in_terminal(project, 90, COLORTERM="truecolor")
     assert code == 0
-    assert "\x1b[38;2;" in text
-    assert "▀" in text
+    assert "\x1b[1;32m✓ PASS  \x1b[0m" in text
+    assert "━" in text
     assert text.split("\r\n")[-2:] == [RESULT, ""]
 
 
@@ -121,10 +121,11 @@ RECORDED = "result: exit 0 OK (4 of 4 recordings written, 4 calls, $0.00)"
 STOPPED = "result: exit 4 BUDGET_EXCEEDED (2 of 4 recordings written, 2 calls, $0.00)"
 
 
-def test_record_in_a_terminal_has_the_live_panel_and_the_picture(stale: Path) -> None:
+def test_record_in_a_terminal_has_the_live_line_and_the_result(stale: Path) -> None:
     code, text = in_terminal(stale, 90, "record", COLORTERM="truecolor")
     assert code == 0
-    assert " CALL 1 OF 4 " in text
+    assert "  call 1 of 4  " in text
+    assert "✓ DONE  " in text
     assert "\x1b[0J" in text
     assert text.split("\r\n")[-2:] == [RECORDED, ""]
 
@@ -133,7 +134,7 @@ def test_a_stopped_record_in_a_terminal_shows_the_error_before_the_last_line(sta
     command = ("record", "--max-calls", "2")
     code, text = in_terminal(stale, 90, *command, COLORTERM="truecolor")
     assert code == 4
-    assert text.index(" ERROR ") < text.index("Run record again to continue.") < text.index(STOPPED)
+    assert text.index("error") < text.index("Run record again to continue.") < text.index(STOPPED)
     assert text.split("\r\n")[-2:] == [STOPPED, ""]
 
 

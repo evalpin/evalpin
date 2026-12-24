@@ -1,4 +1,4 @@
-"""The style that ``check`` and ``record`` share: which output gets it, labels, panels, the picture.
+"""The style that ``check`` and ``record`` share: which output gets it, the labels, the first line.
 
 A color never holds a fact: each result also has its word.
 
@@ -18,20 +18,19 @@ from rich.text import Text
 from evalpin import paint
 from evalpin.config import one_line
 from evalpin.errors import escape_commands, redact
-from evalpin.paint import PANEL, SOFT, TEXT, Tone, style
+from evalpin.paint import BOLD, NEUTRAL, NEXT, SOFT, Tone, style
 
 type Look = Literal["plain", "log"] | int
 
-MIN_WIDTH: Final = 72  # a picture in a smaller terminal has no room for the numbers
+MIN_WIDTH: Final = 72  # a smaller terminal has no room for the numbers
 MAX_WIDTH: Final = 100
-MARGIN: Final = 3
-SYMBOLS: Final = "▀█░┃✓✕◷→…"
-_PICTURE_HEIGHT: Final = 11
-NEUTRAL: Final = Tone(TEXT, "#2d2a5c", "#2d2a5c", "#2d2a5c", "#5a5687")
+MARGIN: Final = 2
+COLUMN: Final = 11  # where the text after a label starts
+SYMBOLS: Final = "━─█░┃·✓✕◷→…"
 
 
 def pick_look(stream: TextIO | None, environ: Mapping[str, str]) -> Look:
-    """Return ``plain``, ``log`` for GitHub Actions, or the width of the picture in a terminal.
+    """Return ``plain``, ``log`` for GitHub Actions, or the width of the output in a terminal.
 
     In doubt, it is ``plain``. A closed stream is ``None``.
     """
@@ -109,42 +108,38 @@ def wrap(text: str, width: int) -> list[str]:
     return lines
 
 
-def label(word: str, tone: Tone) -> tuple[str, Style]:
-    front = TEXT if tone is NEUTRAL else paint.ON_FILL
-    return f" {word.upper()} ", style(front, tone.fill, bold=True)
+def first_rows(width: int, mark: str, word: str, tone: Tone, title: str, text: str) -> list[Text]:
+    """Return the result and two sentences: one row if they fit."""
+    lead = f"{mark} {word}  "
+    room = width - len(lead)
+    if cell_len(title) + 1 + cell_len(text) <= room:
+        lines = [Text.assemble((title, BOLD), f" {text}" if text else "")]
+    else:
+        lines = [Text(line, BOLD) for line in wrap(title, room)]
+        lines += [Text(line) for line in wrap(text, room)] if text else []
+    first = Text.assemble((lead, style(tone.front, bold=True)))  # only this part has the color
+    return [(Text(" " * len(lead)) if i else first) + line for i, line in enumerate(lines)]
 
 
-def panel(lines: Sequence[Text], width: int) -> list[Text]:
-    """Return the lines on a panel, with an empty row above and below."""
+def tagged(word: str, tone: Tone, lines: Sequence[Text]) -> list[Text]:
+    """Return the lines with a word before the first one. The text starts in the same column."""
+    front = SOFT if tone is NEUTRAL else style(tone.front, bold=True)
     rows: list[Text] = []
-    for line in (Text(), *lines, Text()):
-        row = Text(" " * MARGIN) + line
-        row.append(" " * (width - row.cell_len))
-        row.stylize_before(style(TEXT, PANEL))
-        rows.append(row)
+    for i, line in enumerate(lines):
+        tag = Text(" " * MARGIN) + Text("" if i else word, front)
+        tag.append(" " * (COLUMN - tag.cell_len))
+        rows.append(tag + line)
     return rows
 
 
 def next_rows(step: str, width: int) -> list[Text]:
     """Return what to do next, with a label."""
-    tag = (" NEXT ", style(paint.ON_FILL, paint.ACCENT, bold=True))
-    first, *others = wrap(step, width - 2 * MARGIN - 8)
-    rows = [Text.assemble(" " * MARGIN, tag, "  ", first)]
-    return rows + [Text(" " * (MARGIN + 8) + line) for line in others]
+    return tagged("next", NEXT, [Text(line) for line in wrap(step, width - COLUMN)])
 
 
-def picture(width: int, tone: Tone, mark: str, word: str, title: str, text: str) -> list[Text]:
-    """Return the pin, the word, and two sentences. A long sentence makes the picture higher."""
-    left = MARGIN + 20
-    lines = [(line, True) for line in wrap(title, width - left - MARGIN)]
-    lines += [(line, False) for line in wrap(text, width - left - MARGIN)]
-    canvas = paint.Canvas(width, max(_PICTURE_HEIGHT, 8 + len(lines)))
-    canvas.fade(tone.back)
-    canvas.pin(MARGIN, 2, 17, tone, mark)
-    canvas.word(left, 3, word, tone.text)
-    for y, (line, bold) in enumerate(lines, start=7):
-        canvas.write(left, y, line, TEXT if bold else SOFT, bold=bold)
-    return canvas.rows()
+def join(parts: Sequence[Sequence[Text]]) -> list[Text]:
+    """Return the rows of all parts that are not empty, with one empty row between two parts."""
+    return [row for part in parts if part for row in (Text(), *part)][1:]
 
 
 def log_label(word: str, back: str) -> tuple[str, Style]:
