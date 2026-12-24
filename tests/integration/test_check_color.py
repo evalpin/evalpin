@@ -134,7 +134,11 @@ def test_a_stopped_record_in_a_terminal_shows_the_error_before_the_last_line(sta
     command = ("record", "--max-calls", "2")
     code, text = in_terminal(stale, 90, *command, COLORTERM="truecolor")
     assert code == 4
-    assert text.index("\x1b[1;31merror\x1b[0m") < text.index("Run record again to continue.") < text.index(STOPPED)
+    assert (
+        text.index("\x1b[1;31merror\x1b[0m")
+        < text.index("Run record again to continue.")
+        < text.index(STOPPED)
+    )
     assert text.split("\r\n")[-2:] == [STOPPED, ""]
 
 
