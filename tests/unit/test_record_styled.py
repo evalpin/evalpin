@@ -104,8 +104,8 @@ def plain(text: str) -> list[str]:
 
 
 def words(text: str) -> list[str]:
-    """Return the lines that have words: no line of the picture, no bar, and no empty line."""
-    lines = (re.sub(r"[\u2580]", "", line).strip() for line in plain(text))
+    """Return the lines that have words: no bar, and no empty line."""
+    lines = (re.sub(r"[━─]+ *", "", line).strip() for line in plain(text))
     return [re.sub(r" {3,}", "  ", line) for line in lines if line]
 
 
@@ -142,11 +142,10 @@ def test_a_complete_run_in_a_terminal(width: int) -> None:
             "evalpin record  3 calls",
             "highest possible cost $0.04, spend cap $0.05",
             "provider acme: host api.example.com, key from providers.acme.api_key_env",
-            "3 of 3 recordings are written.",
-            "The cost is $0.03 of $0.05.",
-            "DONE  qa  3 of 3 recordings  30 in, 6 out  $0.03",
-            "SCORE  qa/exact  0.7500",
-            "NEXT  Run `evalpin check`, then commit the files in .evalpin/.",
+            "✓ DONE  3 of 3 recordings are written. The cost is $0.03 of $0.05.",
+            "✓ qa  3 of 3 recordings  30 in, 6 out  $0.03",
+            "score  qa/exact  0.7500",
+            "next  Run `evalpin check`, then commit the files in .evalpin/.",
             "result: exit 0 OK (3 of 3 recordings written, 3 calls, $0.03)",
         ]
     )
@@ -157,17 +156,16 @@ def test_a_stopped_run_shows_each_suite_and_the_cost_of_the_failed_call() -> Non
     output = terminal(parts, live=False)
     run(output, STOPPED, 5, DOWN)
     assert words("".join(parts))[3:] == [
-        "1 of 5 recordings are written.",
-        "qa/c-2: the provider call failed.",
-        "STOP  qa  1 of 3 recordings  10 in, 2 out  $0.02",
-        "NOT RUN  triage  0 of 2 recordings  no usage  $0.00",
+        "✕ STOP  1 of 5 recordings are written.",  # the error comes after it
+        "✕ qa  1 of 3 recordings  10 in, 2 out  $0.02",
+        "· triage  0 of 2 recordings  no usage  $0.00",
         "qa/c-2 has no recording. The total has $0.01 for this call.",
         "result: exit 5 PROVIDER_ERROR (1 of 5 recordings written, 2 calls, $0.02)",
     ]
     assert words("\n".join(output.error_lines(DOWN))) == [
-        "ERROR  qa/c-2: the provider call failed.",
+        "error  qa/c-2: the provider call failed.",
         "HTTP 503 from api.example.com.",
-        "NEXT  Run record again to continue with the missing cases.",
+        "next  Run record again to continue with the missing cases.",
     ]
 
 
@@ -215,9 +213,8 @@ def test_the_two_sentences(
     events: list[RecordEvent], code: int, error: EvalpinError | None, title: str, text: str
 ) -> None:
     parts: list[str] = []
-    run(terminal(parts, live=False), events, code, error)
-    found = words("".join(parts))
-    assert found[found.index(title) + 1] == text
+    run(terminal(parts, 100, live=False, stderr=False), events, code, error)
+    assert any(line.endswith(f"  {title} {text}") for line in words("".join(parts)))
     lines: list[str] = []
     run(LogOutput(lines.append), events, code, error)
     log = words("\n".join(lines))
@@ -231,14 +228,14 @@ def test_a_run_with_no_call_has_no_plan_and_no_next_step() -> None:
     events: list[RecordEvent] = [plan(fresh=4), scores]
     run(terminal(parts), events, 0, None)
     assert words("".join(parts)) == [
-        "Each recording is fresh. No call was necessary.",
-        "SCORE  qa/exact  1.0000",
+        "✓ DONE  Each recording is fresh. No call was necessary.",
+        "score  qa/exact  1.0000",
         "result: exit 0 OK (0 of 0 recordings written, 0 calls, $0.00)",
     ]
 
 
 @pytest.mark.parametrize("width", WIDTHS)
-def test_each_row_has_the_width_of_the_picture(width: int) -> None:
+def test_no_row_is_wider_than_the_terminal(width: int) -> None:
     long = "a-very-long-name-of-a-suite-" * 5
     parts: list[str] = []
     events = [plan((long, 2), ("qa", 1)), *calls(long, 1, 1), Warned("w " * 90), scored(long)]
@@ -251,29 +248,56 @@ def test_each_row_has_the_width_of_the_picture(width: int) -> None:
     assert "1 of 2 recordings  10 in, 2 out" in text
 
 
-def test_the_live_panel_leaves_nothing_on_the_screen() -> None:
-    with_panel: list[str] = []
-    run(terminal(with_panel), COMPLETE, 0, None)
+def test_the_live_line_leaves_nothing_on_the_screen() -> None:
+    with_line: list[str] = []
+    run(terminal(with_line), COMPLETE, 0, None)
     without: list[str] = []
     run(terminal(without, live=False), COMPLETE, 0, None)
-    assert "".join(with_panel).count("\x1b[0J") == 4  # three calls, and the end
-    assert screen("".join(with_panel)) == screen("".join(without))
+    assert "".join(with_line).count("\x1b[0J") == 4  # three calls, and the end
+    assert screen("".join(with_line)) == screen("".join(without))
 
 
-def test_the_live_panel_shows_the_call_and_the_cost_until_now() -> None:
+def test_the_live_line_shows_the_call_and_the_cost_until_now() -> None:
     parts: list[str] = []
     output = terminal(parts)
     for event in [plan(("qa", 3)), *calls("qa", 1, 1), CallStarted("qa", "c-2")]:
         output.show(event)
-    assert words(screen_text(parts))[-2:] == ["CALL 2 OF 3  qa/c-2", "spent $0.01 of $0.05"]
+    assert screen_text(parts).split("\n")[-1] == (
+        f"  call 2 of 3  {'━' * 6}{'─' * 14}  spent $0.01 of $0.05  qa/c-2"
+    )
+
+
+@pytest.mark.parametrize("width", WIDTHS)
+@pytest.mark.parametrize("cost", ["0.01", "0.000000075", "12.000000075", "1234567.000000075"])
+def test_the_live_line_is_never_wider_than_the_terminal(width: int, cost: str) -> None:
+    """If it is wider, the terminal breaks it, and a part of each old line stays."""
+    parts: list[str] = []
+    output = terminal(parts, width)
+    output.show(plan(("a-long-name-of-a-suite", 2000), cap="100"))
+    for n in range(1, 4):
+        output.show(CallStarted("a-long-name-of-a-suite", f"c-{n}"))
+        output.show(CallDone("a-long-name-of-a-suite", f"c-{n}", None, D(cost), D(cost) * n))
+    lines = [line for part in parts for line in plain(part) if line.startswith("  call ")]
+    assert len(lines) == 3
+    assert max(cell_len(line) for line in lines) <= width
+
+
+def test_a_small_terminal_shows_the_name_in_place_of_the_bar() -> None:
+    parts: list[str] = []
+    output = terminal(parts, 72)
+    output.show(plan(("customer-triage", 32)))
+    output.show(CallStarted("customer-triage", "c-1"))
+    assert screen_text(parts).split("\n")[-1] == (
+        "  call 1 of 32  spent $0.00 of $0.05  customer-triage/c-1"
+    )
 
 
 def screen_text(parts: list[str]) -> str:
     return "\n".join(screen("".join(parts)))
 
 
-def test_a_text_of_ctrl_c_stays_and_the_panel_goes() -> None:
-    """The handler of Ctrl-C writes at once, when the panel is on the screen."""
+def test_a_text_of_ctrl_c_stays_and_the_live_line_goes() -> None:
+    """The handler of Ctrl-C writes at once, when the live line is on the screen."""
     parts: list[str] = []
     output = terminal(parts)
     output.show(plan(("qa", 3)))
@@ -283,21 +307,21 @@ def test_a_text_of_ctrl_c_stays_and_the_panel_goes() -> None:
     output.finish(130)
     text = screen_text(parts)
     assert "\n^Cinterrupted\n" in text
-    assert "CALL 1 OF 3" not in text
+    assert "call 1 of 3" not in text
     assert "spent" not in text
 
 
-def test_each_call_has_its_own_live_panel() -> None:
+def test_each_call_has_its_own_live_line() -> None:
     """A slow call after fast ones must not show the name of an old call."""
     parts: list[str] = []
     output = terminal(parts)
     for event in [plan(("qa", 5)), *calls("qa", 1, 5)]:
         output.show(event)
-    names = [line.split()[-1] for part in parts for line in words(part) if "CALL " in line]
+    names = [line.split()[-1] for part in parts for line in words(part) if "call " in line]
     assert names == ["qa/c-1", "qa/c-2", "qa/c-3", "qa/c-4", "qa/c-5"]
 
 
-def test_the_live_panel_ends_with_a_line_end() -> None:
+def test_the_live_line_ends_with_a_line_end() -> None:
     """The output keeps the end of a text with no line end if a key can start with it."""
     parts: list[str] = []
     output = terminal(parts)

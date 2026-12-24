@@ -7,17 +7,17 @@ Require evalpin
 
 Set Shell "bash"
 Set Width 1120
-Set Height 960
+Set Height 720
 Set Padding 24
 Set FontFamily "JetBrains Mono"
 Set FontSize 20
-Set LineHeight 1.0
+Set LineHeight 1.15
 Set Theme { "name": "evalpin", "background": "#0d1117", "foreground": "#e6edf3", "cursor": "#e6edf3", "selection": "#264f78", "black": "#484f58", "red": "#ff7b72", "green": "#3fb950", "yellow": "#d29922", "blue": "#58a6ff", "magenta": "#58a6ff", "cyan": "#39c5cf", "white": "#b1bac4", "brightBlack": "#6e7681", "brightRed": "#ffa198", "brightGreen": "#56d364", "brightYellow": "#e3b341", "brightBlue": "#79c0ff", "brightMagenta": "#d2a8ff", "brightCyan": "#56d4dd", "brightWhite": "#ffffff" }
 Set Framerate 15
 Set TypingSpeed 35ms
 Set WaitTimeout 20s
 
-# evalpin draws its picture only in a terminal with 24-bit color.
+# evalpin uses color only in a terminal with 24-bit color.
 Env COLORTERM "truecolor"
 
 Type "# 1. Check the example: 4 cases and a fake provider. No API key." Enter

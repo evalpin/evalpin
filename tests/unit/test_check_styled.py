@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import os
+import re
 from dataclasses import replace
 from fractions import Fraction
 from typing import TYPE_CHECKING, Final
@@ -155,7 +156,7 @@ def test_each_limit_the_base_and_the_wrong_replies_are_visible(form: object) -> 
 def test_a_max_drop_that_is_not_checked_is_visible_after_a_pass(form: object) -> None:
     assert callable(form)
     text = form(SKIPPED)
-    assert "NOT CHECKED" in text
+    assert "not checked" in text.lower()
     assert "grader changed" in text
     assert "max_drop is not checked for 1 score." in text
     assert text.index("a warning") < text.index("a notice") < text.index("result: exit 0")
@@ -165,7 +166,10 @@ def test_a_max_drop_that_is_not_checked_is_visible_after_a_pass(form: object) ->
 def test_a_hand_edit_has_its_own_word_and_is_first(form: object) -> None:
     assert callable(form)
     text = form(STALE)
-    edited, stale = text.index(" EDITED"), text.index("params.temperature")
+    edited, stale = (
+        text.lower().index(" edited  " if form is screen else " edited "),
+        text.index("params.temperature"),
+    )
     assert edited < stale
     assert "Somebody edited 1 recording by hand. Look at that first." in text
     assert "qa/c-3" in text
@@ -233,7 +237,7 @@ def test_text_of_a_pull_request_cannot_make_a_line_a_color_or_a_command(form: ob
     )
     lines = form(result)
     text = "\n".join(lines)
-    assert "\x1b[31m" not in text
+    assert "a\x1b[31m" not in text
     assert "\r" not in text
     assert "\u202e" not in text
     assert "##[" not in "\n".join(plain(lines))
@@ -289,8 +293,8 @@ def test_a_long_name_has_its_own_row_and_the_numbers_stay() -> None:
     )
     rows = screen(result, 100).split("\n")
     at = next(i for i, row in enumerate(rows) if name in row)
-    assert rows[at].strip() == f"PASS   {name}/{'b' * 40}"
-    assert rows[at + 1].split() == ["1.0000", "needs", "0.9000"]
+    assert rows[at].strip() == f"✓ {name}/{'b' * 40}"
+    assert rows[at + 1].split() == ["1.0000", "━" * 18 + "┃━", "needs", "0.9000"]
     below = next(row for row in rows if "qa/exact" in row)
     assert below.index("1.0000") == rows[at + 1].index("1.0000")
 
@@ -305,7 +309,7 @@ def test_a_long_headline_is_never_cut() -> None:
     single = replace(EMPTY, suites=(long,))
     assert headline(single)[0] == f"{name} fell from 1.0000 to 0.5000."
     assert "0.5000." in screen(single, 72).split("needs")[0]
-    top = screen(result, 72).split(" FAIL ")[0]
+    top = screen(result, 72).split("\n\n")[0]
     assert headline(result)[1].endswith("It needs 0.9000 or more.")
     assert " ".join(top.split()).count("or more.") == 1
 
@@ -330,7 +334,29 @@ def test_a_long_list_of_replies_has_a_count(form: object, shown: int) -> None:
     assert f"and {25 - shown} more" in text
 
 
-# ---------------------------------------------------------------- the words of the picture
+def test_a_pass_is_short_and_has_no_background() -> None:
+    result = replace(
+        PASS, base_ref=None, suites=(suite("qa", 10000, GateUnits(9000, None), wrong=0),)
+    )
+    lines = terminal_lines(result, 80)
+    assert plain(lines) == [
+        "✓ PASS  Every score is high enough.",
+        "",
+        f"  ✓ qa/exact  1.0000  {'━' * 18}┃━  needs 0.9000",
+        "",
+        "result: exit 0 OK",
+    ]
+    assert lines[0].startswith("\x1b[1;32m✓ PASS  \x1b[0m\x1b[1mEvery")  # no color in the sentence
+    assert not re.search(r"\x1b\[[\d;]*\b(4\d|48|38)\b[\d;]*m", "\n".join(lines))
+
+
+def test_a_metric_that_fails_has_its_limits_and_one_that_passes_has_one_row() -> None:
+    text = screen(replace(EMPTY, suites=(*FAIL.suites, *PASS.suites)))
+    assert text.count("max_drop") == 2  # the limits of the metric that fails, and the last line
+    assert "    min 0.9000, max_drop 0.0500, base 1.0000" in text.split("\n")
+
+
+# ---------------------------------------------------------------- the words of the first line
 
 
 @pytest.mark.parametrize(
@@ -359,7 +385,7 @@ def test_a_long_list_of_replies_has_a_count(form: object, shown: int) -> None:
             replace(PASS, base_ref=None),
             "PASS",
             "Every score is high enough.",
-            "There is no base branch to compare with.",
+            "",  # a notice says that there is no base branch
         ),
         (
             replace(EMPTY, suites=(suite("qa", 10000, wrong=0),)),
@@ -459,13 +485,13 @@ def _columns(monkeypatch: pytest.MonkeyPatch, columns: int) -> None:
 @pytest.mark.parametrize(
     ("columns", "tty", "environ", "encoding", "expected"),
     [
-        (80, True, TRUE_COLOR, "utf-8", "picture"),
-        (72, True, {"COLORTERM": "24bit"}, "utf-8", "picture"),
-        (80, True, {"WT_SESSION": "1"}, "utf-8", "picture"),
+        (80, True, TRUE_COLOR, "utf-8", "terminal"),
+        (72, True, {"COLORTERM": "24bit"}, "utf-8", "terminal"),
+        (80, True, {"WT_SESSION": "1"}, "utf-8", "terminal"),
         (71, True, TRUE_COLOR, "utf-8", "plain"),
         (80, True, {"TERM": "xterm-256color"}, "utf-8", "plain"),
         (80, True, TRUE_COLOR | {"NO_COLOR": "1"}, "utf-8", "plain"),
-        (80, True, TRUE_COLOR | {"NO_COLOR": ""}, "utf-8", "picture"),
+        (80, True, TRUE_COLOR | {"NO_COLOR": ""}, "utf-8", "terminal"),
         (80, True, TRUE_COLOR | {"TERM": "dumb"}, "utf-8", "plain"),
         (80, True, TRUE_COLOR, "ascii", "plain"),
         (80, True, TRUE_COLOR, "cp1252", "plain"),
@@ -486,7 +512,7 @@ def test_the_form_for_each_place(
     wanted = {
         "plain": plain_lines(PASS),
         "labels": log_lines(PASS),
-        "picture": terminal_lines(PASS, columns),
+        "terminal": terminal_lines(PASS, columns),
     }
     assert lines == wanted[expected]
 
@@ -515,6 +541,26 @@ def test_a_long_run_of_special_spaces_ends(space: str) -> None:
     """A file name of a pull request can have them. ``split`` and ``rstrip`` disagree on them."""
     assert "".join(wrap(space * 300 + "end", 70)).endswith("end")
     assert all(cell_len(line) <= 70 for line in wrap(space * 300 + "end", 70))
+
+
+@pytest.mark.parametrize("form", [screen, log])
+def test_a_change_of_only_the_indent_is_visible(form: object) -> None:
+    assert callable(form)
+    change = Change(
+        "messages[0].content", "Rules:\n  - be brief", "Rules:\n      - be brief", is_text=True
+    )
+    text = form(replace(STALE, stale=(StaleRecording("qa/c-1", REQUEST_CHANGED, (change,)),)))
+    lines = [line.strip() for line in text.split("\n") if "be brief" in line]
+    rows = [(line[0], line[1:].index("- be") - line[1:].index(" ")) for line in lines]
+    assert rows[0][0] == "-"
+    assert rows[1][0] == "+"
+    assert rows[1][1] - rows[0][1] == 4
+
+
+def test_a_long_text_keeps_its_indent_in_each_line() -> None:
+    assert wrap("  one two three", 9) == ["  one two", "  three"]
+    assert wrap(" " * 90 + "one two", 10) == ["     one", "     two"]
+    assert wrap("   ", 10) == ["   "]
 
 
 def test_a_wide_character_at_the_end_of_a_row_is_not_lost() -> None:

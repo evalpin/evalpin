@@ -1,4 +1,4 @@
-"""Tests for the colors and the picture. The expected values are written by hand."""
+"""Tests for the colors and the bar. The expected values are written by hand."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import pytest
 from rich.text import Text
 
 from evalpin import paint
-from evalpin.paint import BAD, GOOD, OLD, Tone
+from evalpin.paint import BAD, GOOD, NEUTRAL, NEXT, OLD, Tone
 
 
 def _light(color: str) -> float:
@@ -26,27 +26,9 @@ def test_the_contrast_function_agrees_with_wcag() -> None:
     assert contrast("#777777", "#ffffff") == pytest.approx(4.48, abs=0.01)
 
 
-@pytest.mark.parametrize("tone", [GOOD, BAD, OLD], ids=["good", "bad", "old"])
-def test_each_text_is_legible_on_its_background(tone: Tone) -> None:
-    pairs = [
-        (tone.text, paint.PANEL),
-        (tone.text, tone.back),
-        (paint.TEXT, tone.back),
-        (paint.SOFT, tone.back),
-        (paint.ON_FILL, tone.fill),
-        (paint.WHITE, tone.log),
-    ]
-    assert [pair for pair in pairs if contrast(*pair) < 4.5] == []
-
-
-def test_the_neutral_colors_are_legible() -> None:
-    pairs = [
-        (paint.TEXT, paint.PANEL),
-        (paint.SOFT, paint.PANEL),
-        (paint.ON_FILL, paint.ACCENT),
-        (paint.WHITE, paint.LOG_ACCENT),
-    ]
-    assert [pair for pair in pairs if contrast(*pair) < 4.5] == []
+@pytest.mark.parametrize("tone", [GOOD, BAD, OLD, NEXT, NEUTRAL])
+def test_a_label_in_the_log_is_legible(tone: Tone) -> None:
+    assert contrast(paint.WHITE, tone.log) >= 4.5
 
 
 @pytest.mark.parametrize(
@@ -74,27 +56,6 @@ def test_the_bar_never_disagrees_with_the_result() -> None:
             done, mark = paint.ruler(score, needs, 20)
             assert mark is not None
             assert (done > mark) == (score >= needs), (score, needs)
-
-
-@pytest.mark.parametrize("mark", ["check", "cross", "clock"])
-def test_the_canvas_keeps_its_size_and_the_text(mark: str) -> None:
-    canvas = paint.Canvas(72, 11)
-    canvas.fade(GOOD.back)
-    canvas.pin(3, 2, 17, GOOD, mark)
-    canvas.word(23, 3, "STALE", GOOD.text)
-    canvas.write(23, 7, "Every score is high enough.", paint.TEXT, bold=True)
-    rows = canvas.rows()
-    assert [row.cell_len for row in rows] == [72] * 11
-    assert rows[7].plain[23:50] == "Every score is high enough."
-
-
-def test_each_mark_is_a_different_picture() -> None:
-    pictures = set()
-    for mark in ("check", "cross", "clock"):
-        canvas = paint.Canvas(24, 11)
-        canvas.pin(3, 2, 17, GOOD, mark)
-        pictures.add("\n".join(paint.to_ansi(canvas.rows())))
-    assert len(pictures) == 3
 
 
 def test_to_ansi_has_24_bit_colors_and_no_markup() -> None:

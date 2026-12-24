@@ -1,4 +1,4 @@
-"""``record`` with color: a live panel and a picture for a terminal, labels for GitHub Actions.
+"""``record`` with color: a live line and a short result for a terminal, labels for GitHub Actions.
 
 Both forms have the facts of ``record_text``, and the same last line.
 """
@@ -14,7 +14,7 @@ from evalpin import paint
 from evalpin.check_text import count
 from evalpin.errors import INTERRUPTED_EXIT_CODE, EvalpinError, ExitCode, error_lines
 from evalpin.ledger import usd
-from evalpin.paint import BAD, GOOD, OLD, SOFT, TEXT, Tone, style
+from evalpin.paint import BAD, BOLD, GOOD, NEUTRAL, OLD, SOFT, Tone, style
 from evalpin.record_events import (
     CallDone,
     CallFailed,
@@ -33,23 +33,25 @@ from evalpin.record_text import (
 )
 from evalpin.scoring import format_units
 from evalpin.styled import (
+    COLUMN,
     MARGIN,
-    NEUTRAL,
     cut_start,
-    label,
+    first_rows,
+    join,
     log_label,
     next_rows,
-    panel,
     pick_look,
-    picture,
     safe,
+    tagged,
     wrap,
 )
 
 type Write = Callable[[str], None]
 
 ERASE: Final = "\x1b[0J"  # from the cursor to the end of the screen
-_LIVE_HEIGHT: Final = 6  # the panel, and the empty row above it
+_LIVE_HEIGHT: Final = 2  # the live line, and the empty row above it
+_BAR: Final = 20
+_NAME: Final = 24  # the live line has a bar only if a name of this length fits too
 
 
 def pick_output(
@@ -77,13 +79,12 @@ def _has_room(stream: TextIO) -> bool:
 class _State:
     word: str
     symbol: str
-    mark: str
     tone: Tone
 
 
-_DONE: Final = _State("DONE", "✓", "check", GOOD)
-_STOPPED: Final = _State("STOP", "◷", "clock", OLD)  # a new run continues the work
-_FAILED: Final = _State("STOP", "✕", "cross", BAD)
+_DONE: Final = _State("DONE", "✓", GOOD)
+_STOPPED: Final = _State("STOP", "◷", OLD)  # a new run continues the work
+_FAILED: Final = _State("STOP", "✕", BAD)
 
 
 def _state_of(code: int) -> _State:
@@ -127,10 +128,11 @@ def _money(output: RecordOutput) -> str:
     return spent if cap is None else f"{spent} of {usd(cap)}"
 
 
-def _suite_state(calls: SuiteCalls, stop: Tone) -> tuple[str, Tone]:
+def _suite_mark(calls: SuiteCalls, stop: _State) -> tuple[str, Tone]:
+    """Return a mark for the suite. A suite with no call has a point."""
     if calls.written == calls.planned:
-        return "DONE", GOOD
-    return ("STOP", stop) if calls.written or calls.failed else ("NOT RUN", NEUTRAL)
+        return _DONE.symbol, GOOD
+    return (stop.symbol, stop.tone) if calls.written or calls.failed else ("·", NEUTRAL)
 
 
 def _failed_text(event: CallFailed) -> str:
@@ -143,15 +145,15 @@ def _failed_text(event: CallFailed) -> str:
 # ---------------------------------------------------------------- terminal
 
 
-def _bar(done: int, planned: int, width: int, color: str) -> Text:
-    """Return a bar. It is full only when all is done, and it shows each start."""
-    cells = done * width // planned if planned else width
+def _bar(done: int, planned: int) -> Text:
+    """Return a thin bar. It is full only when all is done, and it shows each start."""
+    cells = done * _BAR // planned if planned else _BAR
     cells = max(cells, 1) if done else 0
-    return Text.assemble(("▀" * cells, style(color)), ("▀" * (width - cells), style(paint.LINE)))
+    return Text.assemble(("━" * cells, style(GOOD.front)), ("─" * (_BAR - cells), SOFT))
 
 
 class TerminalOutput(RecordOutput):
-    """A panel with the plan, a live panel during the calls, and then the picture."""
+    """The plan, a live line during the calls, and then the result."""
 
     def __init__(
         self,
@@ -163,22 +165,23 @@ class TerminalOutput(RecordOutput):
     ) -> None:
         super().__init__(write)
         self._width = width
-        self._room = width - 2 * MARGIN
         self._error_width = error_width
         self._live = live
         self._warnings: list[str] = []
         self._drawn = False
+        self._name_width = 0
 
     def lines(self, event: RecordEvent) -> list[str]:
-        """Return the plan, or draw the live panel again."""
+        """Return the plan, or draw the live line again."""
         match event:
             case Planned() if event.cases:
-                title = Text(f"evalpin record  {title_text(event)}", style(TEXT, bold=True))
-                facts = [
-                    line for fact in plan_facts(event) for line in wrap(safe(fact), self._room)
-                ]
-                rows = [title, *(Text(line, style(SOFT)) for line in facts)]
-                return [*paint.to_ansi(panel(rows, self._width)), ""]
+                longest = max(len(f"{suite}/{case_id}") for suite, case_id in event.cases)
+                self._name_width = min(longest, _NAME)
+                title = Text(f"evalpin record  {title_text(event)}", BOLD)
+                room = self._width - MARGIN
+                facts = [line for fact in plan_facts(event) for line in wrap(safe(fact), room)]
+                rows = [title, *(Text(" " * MARGIN + line, SOFT) for line in facts)]
+                return list(paint.to_ansi(rows))
             case CallStarted():
                 self._draw(event)
             case Warned():
@@ -188,108 +191,103 @@ class TerminalOutput(RecordOutput):
         return []
 
     def _draw(self, event: CallStarted) -> None:
-        """Draw the live panel again, one time for each call.
+        """Draw the live line again, one time for each call.
 
-        The cursor stays on the empty row above the panel. So a text of another program, or
-        ``interrupted``, does not move the panel, and the next text goes over it.
+        The cursor stays on the empty row above the line. So a text of another program, or
+        ``interrupted``, does not move the line, and the next text goes over it.
         """
         if not self._live:
             return
         total = self.progress.total
-        tag = f"CALL {total.written + 1} OF {total.planned}"
-        first = Text.assemble(label(tag, NEUTRAL), "  ")
-        name = cut_start(safe(f"{event.suite}/{event.case_id}"), self._room - first.cell_len)
-        first.append(name, style(TEXT, bold=True))
-        money = Text(f"spent {_money(self)}", style(SOFT))
-        bar = _bar(total.written, total.planned, self._room, paint.ACCENT)
-        rows = paint.to_ansi(panel([first, bar, money], self._width))
+        row = Text(f"{' ' * MARGIN}call {total.written + 1} of {total.planned}")
+        money = f"  spent {_money(self)}"
+        room = self._width - row.cell_len - len(money) - 2
+        if room - _BAR - 2 >= self._name_width:
+            row.append("  ").append(_bar(total.written, total.planned))
+            room -= _BAR + 2
+        name = safe(f"{event.suite}/{event.case_id}")
+        row.append(money, SOFT).append(f"  {cut_start(name, max(room, 1))}")
+        row.truncate(self._width)  # a second row would stay on the screen
+        rows = paint.to_ansi([row])
         self._drawn = True
         # The line end moves the cursor down one row. It also sends the text at once: the output
         # keeps an incomplete line that ends like the first part of a key.
         self._write("\n".join([ERASE, *rows]) + f"\x1b[{len(rows) + 1}A")
 
     def last_lines(self, code: int, error: EvalpinError | None) -> list[str]:
-        """Return the picture, the suites, the scores, and the next step."""
+        """Return the result, the suites, the scores, and the next step."""
         state = _state_of(code)
         title, text = _headline(self, code, error)
-        parts = [picture(self._width, state.tone, state.mark, state.word, title, text)]
-        blocks = [self._suite_rows(state.tone), self._score_rows(), self._warning_rows()]
-        parts += [panel(block, self._width) for block in blocks if block]
-        if (step := self.progress.next_step) is not None:
-            parts.append(next_rows(step, self._width))
-        first, *others = paint.to_ansi([row for part in parts for row in (*part, Text())])
+        if error is not None and self._error_width is not None:
+            text = ""  # the error comes next on the same screen
+        step = self.progress.next_step
+        parts = [
+            first_rows(self._width, state.symbol, state.word, state.tone, title, text),
+            self._suite_rows(state),
+            self._score_rows(),
+            [row for text in self._warnings for row in self._warning_rows(text)],
+            [] if step is None else next_rows(step, self._width),
+        ]
+        has_plan = self.progress.plan is not None and self.progress.plan.cases
+        space = [Text()] if has_plan else []
+        first, *others = paint.to_ansi([*space, *join(parts), Text()])
         return [f"{ERASE if self._drawn else ''}{first}", *others]
 
-    def _suite_rows(self, stop: Tone) -> list[Text]:
-        """Return the numbers and a bar for each suite."""
+    def _suite_rows(self, state: _State) -> list[Text]:
+        """Return the numbers of each suite in columns."""
+        suites = self.progress.suites
+        table = {name: (written_text(x), x.tokens, usd(x.cost_usd)) for name, x in suites.items()}
+        sizes = [max((len(row[i]) for row in table.values()), default=0) for i in range(3)]
+        first = MARGIN + 2
+        longest = self._width - first - sum(sizes) - 6
+        name_width = max((len(name) for name in table if len(name) <= longest), default=0)
         rows: list[Text] = []
-        states = {name: _suite_state(calls, stop) for name, calls in self.progress.suites.items()}
-        first = max((len(word) for word, _ in states.values()), default=0) + 4
-        space = self._room - first
-        for name, calls in self.progress.suites.items():
-            word, tone = states[name]
-            rows += [Text()] if rows else []
-            cost = usd(calls.cost_usd)
-            numbers = f"  {written_text(calls)}  {calls.tokens}"
-            row = Text.assemble(label(word, tone))
-            row.append(" " * (first - row.cell_len))
+        for name, calls in suites.items():
+            mark, tone = _suite_mark(calls, state)
+            row = Text.assemble(" " * MARGIN, (mark, style(tone.front, bold=True)), " ")
             # A long name gets a row of its own, so the numbers are never cut.
-            if len(name) > space - len(numbers) - len(cost) - 2:
-                row.append(cut_start(name, space), style(TEXT, bold=True))
-                rows.append(row)
-                row, numbers = Text(" " * first), numbers.lstrip()
+            if len(name) > longest:
+                rows.append(row.append(cut_start(name, self._width - first)))
+                row = Text(" " * (first + name_width))
             else:
-                row.append(name, style(TEXT, bold=True))
-            row.append(numbers, style(TEXT))
-            row.append(f"  {cost:>{max(self._room - row.cell_len - 2, 0)}}", style(TEXT, bold=True))
-            fill = SOFT if tone is NEUTRAL else tone.fill
-            rows += [row, Text(" " * first) + _bar(calls.written, calls.planned, space, fill)]
+                row.append(f"{name:<{name_width}}")
+            written, tokens, cost = table[name]
+            row.append(f"  {written:<{sizes[0]}}")
+            row.append(f"  {tokens:<{sizes[1]}}  {cost:>{sizes[2]}}", SOFT)
+            rows.append(row)
         if (failed := self.progress.failed) is not None:
-            rows.append(Text())
-            rows += [Text(x, style(SOFT)) for x in wrap(safe(_failed_text(failed)), self._room)]
+            room = self._width - first
+            rows += [Text(" " * first + x, SOFT) for x in wrap(safe(_failed_text(failed)), room)]
         return rows
 
     def _score_rows(self) -> list[Text]:
-        rows: list[Text] = []
         scored = self.progress.scored
-        for metric in () if scored is None else scored.metrics:
-            score = format_units(metric.score_e4)
-            tag = label("SCORE", NEUTRAL)
-            space = self._room - len(tag[0]) - len(score) - 4
-            name = cut_start(f"{metric.suite}/{metric.grader_id}", space)
-            row = Text.assemble(tag, "  ", (name, style(TEXT, bold=True)))
-            row.append(
-                f"  {score:>{max(self._room - row.cell_len - 2, 0)}}", style(TEXT, bold=True)
-            )
-            rows.append(row)
-        return rows
+        metrics = () if scored is None else scored.metrics
+        room = self._width - COLUMN - 8
+        names = [cut_start(f"{metric.suite}/{metric.grader_id}", room) for metric in metrics]
+        width = max(map(len, names), default=0)
+        lines = [
+            Text.assemble(f"{name:<{width}}  ", (format_units(metric.score_e4), BOLD))
+            for name, metric in zip(names, metrics, strict=True)
+        ]
+        return tagged("scores" if len(lines) > 1 else "score", NEUTRAL, lines)
 
-    def _warning_rows(self) -> list[Text]:
-        rows: list[Text] = []
-        for text in self._warnings:
-            for i, line in enumerate(wrap(safe(text), self._room - 11)):
-                tag = (" " * 11, style(None)) if i else label("warning", OLD)
-                rows.append(Text.assemble(tag, " " * (11 - len(tag[0])), line))
-        return rows
+    def _warning_rows(self, text: str) -> list[Text]:
+        lines = wrap(safe(text), self._width - COLUMN)
+        return tagged("warning", OLD, [Text(line) for line in lines])
 
     def error_lines(self, error: EvalpinError) -> Sequence[str]:
         """Return the error with a label, if stderr is a terminal too. If not, it is one line."""
         if self._error_width is None:
             return error_lines(error)
         width = self._error_width
-        indent = 9
-        rows: list[Text] = []
-        texts = ((error.what, TEXT, True), (error.why, SOFT, False))
-        for text, color, bold in texts:
+        lines: list[Text] = []
+        for text, front in ((error.what, BOLD), (error.why, SOFT)):
             if text:
-                for line in wrap(_sentence(safe(text)), self._room - indent):
-                    tag = (" " * indent, style(None)) if rows else label("error", BAD)
-                    space = " " * (indent - len(tag[0]))
-                    rows.append(Text.assemble(tag, space, (line, style(color, bold=bold))))
-        rows = [*panel(rows, width), Text()]
-        if error.fix:
-            rows += [*next_rows(safe(error.fix), width), Text()]
-        return paint.to_ansi(rows)
+                lines += [Text(x, front) for x in wrap(_sentence(safe(text)), width - COLUMN)]
+        parts = [tagged("error", BAD, lines)]
+        parts += [next_rows(safe(error.fix), width)] if error.fix else []
+        return paint.to_ansi([*join(parts), Text()])
 
 
 # ---------------------------------------------------------------- the log of GitHub Actions

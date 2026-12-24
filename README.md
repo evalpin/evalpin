@@ -32,7 +32,7 @@
 <p align="center">
   <i>The quickstart: a pass, a fail after a prompt change, and a pass after <code>evalpin record</code>.
   Read the <a href="https://github.com/evalpin/evalpin/blob/main/docs/demo/quickstart.txt">text copy</a>.
-  The GIF shows the <code>main</code> branch. Version 0.1.0 has a simpler output.</i>
+  The GIF shows the <code>main</code> branch. Version 0.1.0 has a different output.</i>
 </p>
 
 evalpin replays pinned recordings with zero provider calls. It fails a pull request when a recording
