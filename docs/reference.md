@@ -64,7 +64,7 @@ The output has these parts, in this order:
 A script can use the exit code and the line that starts with `result:`. The other lines are for people, and
 they can change in each version.
 
-The place of the output sets its form. Each form has the same facts and the same last line:
+The place of the output sets its form. Each form has the same result and the same last line:
 
 | Place | Form |
 |-------|------|

@@ -1,7 +1,7 @@
 """``check`` with color: a short form for a terminal, and labels for the log of GitHub Actions.
 
-Both forms have the facts of ``check_text``, and the same last line. A color never holds a fact: each
-result also has its word.
+Both forms have the same last line as ``check_text``. A color never holds a fact: each
+result also has its word or its mark.
 """
 
 from collections.abc import Callable, Mapping, Sequence
@@ -172,7 +172,7 @@ def _reason(group: StaleGroup) -> tuple[str, Tone, str]:
 
 
 def _limits(item: GatedMetric) -> str:
-    """Return the limits of the config and the base score. They are visible for each metric."""
+    """Return the limits of the config and the base score."""
     gate = item.metric.gate
     parts = ["no gate"] if gate is None else []
     if gate is not None and gate.min_e4 is not None:

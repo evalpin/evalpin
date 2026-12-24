@@ -88,7 +88,14 @@ def fill(text: str, width: int) -> str:
 
 
 def wrap(text: str, width: int) -> list[str]:
-    """Break the text into lines of at most ``width`` cells. A long word is broken too."""
+    """Break the text into lines of at most ``width`` cells. A long word is broken too.
+
+    Each line keeps the spaces at the start of the text: in a prompt, they can be the only change.
+    """
+    if text.startswith(" "):
+        words = text.lstrip(" ")
+        lead = " " * min(len(text) - len(words), width // 2)
+        return [lead + line for line in wrap(words, width - len(lead))]
     lines = [""]
     for word in text.split(" "):
         rest = word

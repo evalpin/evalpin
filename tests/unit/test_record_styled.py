@@ -267,6 +267,31 @@ def test_the_live_line_shows_the_call_and_the_cost_until_now() -> None:
     )
 
 
+@pytest.mark.parametrize("width", WIDTHS)
+@pytest.mark.parametrize("cost", ["0.01", "0.000000075", "12.000000075", "1234567.000000075"])
+def test_the_live_line_is_never_wider_than_the_terminal(width: int, cost: str) -> None:
+    """If it is wider, the terminal breaks it, and a part of each old line stays."""
+    parts: list[str] = []
+    output = terminal(parts, width)
+    output.show(plan(("a-long-name-of-a-suite", 2000), cap="100"))
+    for n in range(1, 4):
+        output.show(CallStarted("a-long-name-of-a-suite", f"c-{n}"))
+        output.show(CallDone("a-long-name-of-a-suite", f"c-{n}", None, D(cost), D(cost) * n))
+    lines = [line for part in parts for line in plain(part) if line.startswith("  call ")]
+    assert len(lines) == 3
+    assert max(cell_len(line) for line in lines) <= width
+
+
+def test_a_small_terminal_shows_the_name_in_place_of_the_bar() -> None:
+    parts: list[str] = []
+    output = terminal(parts, 72)
+    output.show(plan(("customer-triage", 32)))
+    output.show(CallStarted("customer-triage", "c-1"))
+    assert screen_text(parts).split("\n")[-1] == (
+        "  call 1 of 32  spent $0.00 of $0.05  customer-triage/c-1"
+    )
+
+
 def screen_text(parts: list[str]) -> str:
     return "\n".join(screen("".join(parts)))
 

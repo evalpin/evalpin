@@ -543,6 +543,26 @@ def test_a_long_run_of_special_spaces_ends(space: str) -> None:
     assert all(cell_len(line) <= 70 for line in wrap(space * 300 + "end", 70))
 
 
+@pytest.mark.parametrize("form", [screen, log])
+def test_a_change_of_only_the_indent_is_visible(form: object) -> None:
+    assert callable(form)
+    change = Change(
+        "messages[0].content", "Rules:\n  - be brief", "Rules:\n      - be brief", is_text=True
+    )
+    text = form(replace(STALE, stale=(StaleRecording("qa/c-1", REQUEST_CHANGED, (change,)),)))
+    lines = [line.strip() for line in text.split("\n") if "be brief" in line]
+    rows = [(line[0], line[1:].index("- be") - line[1:].index(" ")) for line in lines]
+    assert rows[0][0] == "-"
+    assert rows[1][0] == "+"
+    assert rows[1][1] - rows[0][1] == 4
+
+
+def test_a_long_text_keeps_its_indent_in_each_line() -> None:
+    assert wrap("  one two three", 9) == ["  one two", "  three"]
+    assert wrap(" " * 90 + "one two", 10) == ["     one", "     two"]
+    assert wrap("   ", 10) == ["   "]
+
+
 def test_a_wide_character_at_the_end_of_a_row_is_not_lost() -> None:
     assert wrap("a" + "\u6f22" * 4, 4) == ["a\u6f22", "\u6f22\u6f22", "\u6f22"]
 

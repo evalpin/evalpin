@@ -51,6 +51,7 @@ type Write = Callable[[str], None]
 ERASE: Final = "\x1b[0J"  # from the cursor to the end of the screen
 _LIVE_HEIGHT: Final = 2  # the live line, and the empty row above it
 _BAR: Final = 20
+_NAME: Final = 24  # the live line has a bar only if a name of this length fits too
 
 
 def pick_output(
@@ -168,11 +169,14 @@ class TerminalOutput(RecordOutput):
         self._live = live
         self._warnings: list[str] = []
         self._drawn = False
+        self._name_width = 0
 
     def lines(self, event: RecordEvent) -> list[str]:
         """Return the plan, or draw the live line again."""
         match event:
             case Planned() if event.cases:
+                longest = max(len(f"{suite}/{case_id}") for suite, case_id in event.cases)
+                self._name_width = min(longest, _NAME)
                 title = Text(f"evalpin record  {title_text(event)}", BOLD)
                 room = self._width - MARGIN
                 facts = [line for fact in plan_facts(event) for line in wrap(safe(fact), room)]
@@ -195,12 +199,15 @@ class TerminalOutput(RecordOutput):
         if not self._live:
             return
         total = self.progress.total
-        row = Text(f"{' ' * MARGIN}call {total.written + 1} of {total.planned}  ")
-        row.append(_bar(total.written, total.planned))
+        row = Text(f"{' ' * MARGIN}call {total.written + 1} of {total.planned}")
         money = f"  spent {_money(self)}"
+        room = self._width - row.cell_len - len(money) - 2
+        if room - _BAR - 2 >= self._name_width:
+            row.append("  ").append(_bar(total.written, total.planned))
+            room -= _BAR + 2
         name = safe(f"{event.suite}/{event.case_id}")
-        room = max(self._width - row.cell_len - len(money) - 2, 1)
-        row.append(money, SOFT).append(f"  {cut_start(name, room)}")
+        row.append(money, SOFT).append(f"  {cut_start(name, max(room, 1))}")
+        row.truncate(self._width)  # a second row would stay on the screen
         rows = paint.to_ansi([row])
         self._drawn = True
         # The line end moves the cursor down one row. It also sends the text at once: the output
