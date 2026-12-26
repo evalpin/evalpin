@@ -352,7 +352,7 @@ def test_a_cap_adds_a_line_with_the_possible_cost(tmp_path: Path) -> None:
     go(config, lines, max_cost=Decimal("0.05"))
     assert lines[:3] == [
         "evalpin record  2 calls",
-        "highest possible cost $0.00, spend cap $0.05",
+        "highest possible cost $0.00 with no retry, spend cap $0.05",
         "",
     ]
 

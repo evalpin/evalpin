@@ -12,6 +12,7 @@ from evalpin.messages import Usage
 from evalpin.record_events import (
     CallDone,
     CallFailed,
+    CallRetried,
     Planned,
     RecordEvent,
     Scored,
@@ -29,10 +30,16 @@ class SuiteCalls:
     planned: int = 0
     written: int = 0
     failed: int = 0
+    retried: int = 0
     tokens_in: int = 0
     tokens_out: int = 0
     has_usage: bool = False
     cost_usd: Decimal = Decimal(0)
+
+    @property
+    def calls(self) -> int:
+        """Return the number of attempts, as the call cap counts them."""
+        return self.written + self.failed + self.retried
 
     @property
     def tokens(self) -> str:
@@ -49,6 +56,7 @@ class Progress:
     suites: dict[str, SuiteCalls] = field(default_factory=dict)
     spent_usd: Decimal = Decimal(0)
     failed: CallFailed | None = None
+    case_usd: Decimal = Decimal(0)  # the failed attempts of the current case
     scored: Scored | None = None
 
     def add(self, event: RecordEvent) -> None:
@@ -62,15 +70,23 @@ class Progress:
                 calls = self.suites[event.suite]
                 calls.written += 1
                 calls.cost_usd += event.cost_usd
+                self.case_usd = Decimal(0)
                 if event.usage is not None:
                     calls.has_usage = True
                     calls.tokens_in += event.usage.input_tokens
                     calls.tokens_out += event.usage.output_tokens
                 self.spent_usd = event.spent_usd
+            case CallRetried():
+                calls = self.suites[event.suite]
+                calls.retried += 1
+                calls.cost_usd += event.cost_usd
+                self.case_usd += event.cost_usd
+                self.spent_usd = event.spent_usd
             case CallFailed():
                 calls = self.suites[event.suite]
                 calls.failed += 1
                 calls.cost_usd += event.cost_usd
+                self.case_usd += event.cost_usd
                 self.failed = event
                 self.spent_usd = event.spent_usd
             case Scored():
@@ -86,6 +102,7 @@ class Progress:
             total.planned += calls.planned
             total.written += calls.written
             total.failed += calls.failed
+            total.retried += calls.retried
             total.tokens_in += calls.tokens_in
             total.tokens_out += calls.tokens_out
             total.has_usage = total.has_usage or calls.has_usage
@@ -103,6 +120,11 @@ def tokens_text(usage: Usage | None) -> str:
     if usage is None:
         return "no usage"
     return f"{usage.input_tokens} in, {usage.output_tokens} out"
+
+
+def retry_text(event: CallRetried) -> str:
+    """Return ``HTTP 429, retry 1 of 3 in 2 s``."""
+    return f"HTTP {event.status}, retry {event.retry} of {event.retries} in {event.wait_s} s"
 
 
 def title_text(plan: Planned) -> str:
@@ -124,9 +146,9 @@ def result_text(progress: Progress, code: int) -> str:
     plan = progress.plan
     if plan is not None and plan.dry_run:
         most = usd(plan.worst_case_usd)
-        return f"exit {code} {name} (dry run, {count(len(plan.cases), 'call')}, at most {most})"
+        return f"exit {code} {name} (dry run, {count(len(plan.cases), 'call')}, at most {most} with no retry)"
     total = progress.total
-    calls = count(total.written + total.failed, "call")
+    calls = count(total.calls, "call")
     return f"exit {code} {name} ({written_text(total)} written, {calls}, {usd(total.cost_usd)})"
 
 
@@ -160,6 +182,9 @@ class RecordOutput:
             case CallDone():
                 name = self._name(event.suite, event.case_id)
                 return [f"DONE   {name}  {tokens_text(event.usage)}  {usd(event.cost_usd)}"]
+            case CallRetried():
+                name = self._name(event.suite, event.case_id)
+                return [f"RETRY  {name}  {retry_text(event)}  {usd(event.cost_usd)}"]
             case CallFailed():
                 name = self._name(event.suite, event.case_id)
                 return [f"STOP   {name}  no recording  {usd(event.cost_usd)}"]
@@ -187,7 +212,7 @@ class RecordOutput:
         del code, error  # the plain text has them in the lines that come after this
         total = self.progress.total
         lines: list[str] = []
-        if total.written or total.failed:
+        if total.calls:
             lines += [f"total  {written_text(total)}  {total.tokens}  {usd(total.cost_usd)}", ""]
         if self.progress.scored is not None:
             metrics = self.progress.scored.metrics
@@ -214,7 +239,7 @@ def plan_facts(plan: Planned) -> list[str]:
     lines: list[str] = []
     if plan.cases and (plan.dry_run or plan.cap_usd is not None):
         cap = "no spend cap" if plan.cap_usd is None else f"spend cap {usd(plan.cap_usd)}"
-        lines.append(f"highest possible cost {usd(plan.worst_case_usd)}, {cap}")
+        lines.append(f"highest possible cost {usd(plan.worst_case_usd)} with no retry, {cap}")
     return lines + [
         f"provider {provider.name}: host {provider.host}, key from {provider.key_field}"
         for provider in plan.providers
