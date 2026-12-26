@@ -784,6 +784,7 @@ Causes of exit 2:
 - The base ref is not found or is ambiguous, a file of the base commit is not in the clone, or `git`
   fails.
 - The score file of the project or of the base branch is not valid, or has another `format_version`.
+- A symbolic link in the path of `--config` leaves the git checkout. See [Config file](#config-file).
 - A path under `.evalpin/` is a symbolic link.
 - `check` cannot write the file of `--report-md`, or its path has a [symbolic link](#report).
 - A live run does not have all [necessary items](#live).

@@ -262,11 +262,11 @@ def leaves_checkout(path: Path) -> bool:
             step = current.parent if part == ".." else current / part
             if step.is_symlink():
                 target = step.resolve()
-                for folder in (current, *current.parents):
-                    if _is_pull_request_folder(folder, ()):
-                        if not target.is_relative_to(folder):
-                            return True
-                        break
+                if any(
+                    _is_pull_request_folder(folder, ()) and not target.is_relative_to(folder)
+                    for folder in (current, *current.parents)
+                ):
+                    return True
                 step = target
             current = step
     except (OSError, RuntimeError):  # for example a loop: the read of the file gives the error
