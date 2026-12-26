@@ -17,13 +17,13 @@ foundation.
 | Change | How we decide |
 |--------|---------------|
 | A small change, for example a bug fix or a correction of the docs | A pull request |
-| A new option, or a different behavior that a user can see | An issue first, then a pull request |
+| A large change | An issue first, then a pull request |
 | A file format, an exit code, or the request key | An issue first. The [changelog](CHANGELOG.md) shows a breaking change. |
 | The architecture | A pull request with a record in [docs/adr](docs/adr/index.md) |
 
 If people do not agree, the maintainer decides and writes the reason in the issue or in the pull request.
 
-Security reports are private until there is a fix. [SECURITY.md](SECURITY.md) has the procedure.
+A security report is private at first. [SECURITY.md](SECURITY.md) says when it becomes public.
 
 ## Merges and releases
 

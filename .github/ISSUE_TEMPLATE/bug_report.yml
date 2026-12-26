@@ -67,6 +67,6 @@ body:
     id: reproduce
     attributes:
       label: Files that show the bug
-      description: The smallest `evalpin.yaml`, prompt, and case that show the bug. Use the `fake` provider if you can.
+      description: The smallest `evalpin.yaml`, prompt, and case that show the bug. Use the `fake` provider if you can. If the bug needs no files, write `none`.
     validations:
       required: true

@@ -20,7 +20,7 @@ The [Code of Conduct](CODE_OF_CONDUCT.md) applies to all project spaces.
 |----------|-----|
 | A question | [Discussions, category Q&A](https://github.com/evalpin/evalpin/discussions/categories/q-a) |
 | A bug | The form [Bug report](https://github.com/evalpin/evalpin/issues/new?template=bug_report.yml) |
-| An error in the docs | [A blank issue](https://github.com/evalpin/evalpin/issues/new) |
+| An error in the docs | A blank issue, at the end of the page [New issue](https://github.com/evalpin/evalpin/issues/new/choose) |
 | An idea for a feature | The form [Feature request](https://github.com/evalpin/evalpin/issues/new?template=feature_request.yml). Write the problem first, then the idea. |
 | A security problem | The private report in [SECURITY.md](SECURITY.md). Do not open a public issue. |
 
