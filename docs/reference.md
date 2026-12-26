@@ -181,10 +181,14 @@ evalpin does not delete these files. Delete them yourself, for example with `git
 | `--suite NAME` | All suites | Record only this suite. Repeat the flag for more suites. An unknown name is exit 2. |
 | `--max-cost USD` | `live.max_cost_usd` | The spend cap of this run, for example `1.50`. More than 0. |
 | `--max-calls N` | `live.max_calls`, or 1000 | The call cap of this run. 1 or more. |
+| `--all` | Off | Replace every recording of the selected suites, also the fresh ones. |
 | `--help` | None | Print the help and stop. |
 
-- `record` does not call the provider for a fresh recording. To get a new reply for the same request, delete
-  the recording first.
+- `record` does not call the provider for a fresh recording. To get new replies for the same requests, use
+  `--all`. It makes a call for each case, so it can cost more than a usual run.
+- A run with `--all` replaces the recordings one after the other. If it stops, the other recordings are the old
+  ones, and each file is complete. A new run with `--all` starts from the first case. So if the call cap is
+  below the number of cases, `record --all` makes no call (exit 4).
 - A pull request can add a symbolic link. So the folders in the path of `--config` must not be links after the
   path enters a git checkout. If one is, `record` makes no call and writes nothing (exit 2). A link before
   the checkout is permitted.
@@ -763,7 +767,7 @@ All numbers in this file are integers. The keys are sorted, and the indent is 2 
 | 1 | `GATE_FAILED` | `check` | A score is below `min`, or it dropped by more than `max_drop`. |
 | 2 | `USAGE_ERROR` | `check`, `record` | You can correct the problem. See the list below. |
 | 3 | `STALE` | `check` | A recording is stale or missing, or the score file does not match the recordings. Run `evalpin record` and commit the result. |
-| 4 | `BUDGET_EXCEEDED` | `record` | The worst-case cost is above the spend cap, or the run reached the spend cap or the call cap. |
+| 4 | `BUDGET_EXCEEDED` | `record` | The worst-case cost is above the spend cap, or the run reached the spend cap or the call cap. With `--all`: the call cap is below the number of cases. |
 | 5 | `PROVIDER_ERROR` | `record` | A call failed, or evalpin cannot store the reply. evalpin does not retry a call. |
 | 70 | `INTERNAL_ERROR` | `check`, `record` | evalpin has a bug. The message shows where to report it. |
 | 130 | None | `check`, `record` | You stopped the run with Ctrl-C. |
@@ -787,7 +791,9 @@ Causes of exit 2:
 - `record` cannot write a file, or a folder in the path of `--config` is a [symbolic link](#evalpin-record).
 
 After exit 4, exit 5, or Ctrl-C, the complete recordings stay, and the score file does not change. Run
-`evalpin record` again to continue. It makes calls only for the other cases.
+`evalpin record` again to continue. It makes calls only for the other cases. After a stop with `--all`, the
+other recordings are the old ones. If they are fresh, `evalpin record` makes no call for them and writes the
+scores.
 
 The provider can give no reply text for a case at each run, for example because of a refusal. Then `record`
 stops at this case each time (exit 5), and the provider can bill each call. Move the case to the end of the

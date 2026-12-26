@@ -112,6 +112,9 @@ def _headline(output: RecordOutput, code: int, error: EvalpinError | None) -> tu
     if error is not None:
         return title, _sentence(safe(error.what))
     if code == INTERRUPTED_EXIT_CODE:
+        plan = output.progress.plan
+        if plan is not None and plan.replace_all:
+            return title, "You stopped the run. The other recordings did not change."
         return title, "You stopped the run. Record again to continue."
     if code != ExitCode.OK:
         return title, "An error in evalpin stopped the run."

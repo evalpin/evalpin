@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from decimal import Decimal
 from typing import TYPE_CHECKING, Final
 
@@ -199,6 +200,13 @@ def test_the_error_is_one_plain_line_if_stderr_is_not_a_terminal() -> None:
             None,
             "1 of 5 recordings are written.",
             "You stopped the run. Record again to continue.",
+        ),
+        (
+            [replace(plan(("qa", 2)), replace_all=True), *calls("qa", 1, 1), CallsEnded()],
+            130,
+            None,
+            "1 of 2 recordings are written.",
+            "You stopped the run. The other recordings did not change.",
         ),
         (
             STOPPED,

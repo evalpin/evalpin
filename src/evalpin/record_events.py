@@ -19,13 +19,17 @@ class LiveProvider:
 
 @dataclass(frozen=True, slots=True)
 class Planned:
-    """The calls of the run, before the first one. ``cases`` has the suite and the id of each."""
+    """The calls of the run, before the first one. ``cases`` has the suite and the id of each.
+
+    ``replace_all``: a new run starts from the first case and does not continue.
+    """
 
     cases: Sequence[tuple[str, str]]
     fresh: int
     providers: Sequence[LiveProvider]
     worst_case_usd: Decimal
     cap_usd: Decimal | None
+    replace_all: bool = False
 
 
 @dataclass(frozen=True, slots=True)
