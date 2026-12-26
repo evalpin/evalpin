@@ -4,7 +4,7 @@ This is the only module that imports httpx. The safety rules:
 
 - The API key goes only in the ``Authorization`` header, and only to an allowed host.
 - The client never follows a redirect and ignores proxy and certificate variables.
-- One attempt for each call. No retry in v0.1.0.
+- One attempt for each call. ``run_record`` makes the retries, so each one passes the caps.
 - No error message holds the API key, the request body, or a header.
 """
 
