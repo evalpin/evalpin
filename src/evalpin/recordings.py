@@ -27,11 +27,16 @@ from pydantic_core import PydanticCustomError
 
 import evalpin
 from evalpin import paths
+from evalpin.config import MIB
 from evalpin.errors import KeyMaterialError
 from evalpin.keys import KEY_VERSION, request_key
 from evalpin.messages import ProviderResponse
 
 FORMAT_VERSION: Final = 1
+# `record` must never write a larger file: the user pays for a reply that `check` cannot read. In
+# JSON text, one byte of a message has at most 6 bytes, and the reply is not longer than the body
+# that the provider sent. So 6 x render.MAX_MESSAGES_BYTES and the limit of the body fit in this.
+MAX_BYTES: Final = 16 * MIB
 EDITED_BY_HAND: Final = "file edited by hand"
 REQUEST_CHANGED: Final = "request changed"
 KEY_VERSION_CHANGED: Final = "key_version changed; all recordings are stale; see CHANGELOG"
@@ -166,7 +171,7 @@ class RecordingReadError(Exception):
 
 def _read_bytes(path: Path) -> bytes:
     """The one place that reads a recording file."""
-    return paths.read_bytes_nofollow(path)
+    return paths.read_bytes_nofollow(path, MAX_BYTES + 1)
 
 
 def _no_duplicates(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -229,6 +234,8 @@ def read_recording(path: Path) -> Recording:
 
 def parse_recording(raw: bytes) -> Recording:
     """Validate the bytes of a recording. Raise ``RecordingReadError`` if they are not valid."""
+    if len(raw) > MAX_BYTES:
+        raise _unreadable(f"the file is larger than {MAX_BYTES // MIB} MiB")
     try:
         text = raw.decode("utf-8-sig")
         loaded = json.loads(

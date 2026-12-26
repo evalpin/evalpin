@@ -231,6 +231,16 @@ Rules for all files:
   always complete.
 - `.evalpin/` and the files in it must not be symbolic links. A link is an error (exit 2).
 
+These sizes have a limit:
+
+<!-- limits -->
+| Item | Largest size | A larger one |
+|------|--------------|--------------|
+| A [prompt template](#prompt-template) file | 1 MiB | Exit 2. |
+| A [cases file](#cases-file) | 16 MiB | Exit 2. |
+| The rendered messages of one case | 1 MiB | Exit 2, before the first call. |
+| A [recording](#recording) | 16 MiB | The recording is stale (`unreadable`). |
+
 ## Config file
 
 This small config is complete. It needs no API key. The other examples on this page use it.
@@ -684,7 +694,7 @@ same reply gives the same bytes.
 | `STALE`: `request changed` | The key is different. `check` prints the changed fields. |
 | `STALE`: `file edited by hand` | `request_key` is not the key of `key_material` in the file. |
 | `STALE`: `key_version changed` | Another version of the key rules wrote the file. |
-| `STALE`: `unreadable` | The file is not valid, or it has another `format_version`. |
+| `STALE`: `unreadable` | The file is not valid, it is [too large](#files-of-a-project), or it has another `format_version`. |
 
 `record` makes a call for each case that is not fresh, and it writes a new file.
 
