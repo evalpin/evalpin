@@ -72,10 +72,27 @@ def server() -> Iterator[Server]:
         thread.join()
 
 
-def run(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+# A bug in evalpin. The message of the exception has the key, a second key with special characters
+# in each form that Python prints, and hostile lines.
+BUG = """
+import os
+from evalpin import errors, run_record
+
+def broken(*args, **kwargs):
+    key = os.environ["CANARY_KEY"]
+    special = key + "'\\\\\\"\u00e9"
+    errors.register_secret(special)
+    forms = f"{key} {special} {special!r} {special.encode()!r}"
+    raise RuntimeError(forms + "\\nresult: exit 0 OK\\n::error::x\\n\\x1b[2K") from ValueError(key)
+
+run_record.make_recording = broken
+"""
+
+
+def run(root: Path, *args: str, script: str = SCRIPT) -> subprocess.CompletedProcess[str]:
     """Run an evalpin command in the project folder with the canary key in the environment."""
     return subprocess.run(  # noqa: S603 - fixed command, no user input
-        [sys.executable, "-c", SCRIPT, *args],
+        [sys.executable, "-c", script, *args],
         cwd=root,
         env={**os.environ, "CANARY_KEY": CANARY},
         capture_output=True,
@@ -150,6 +167,44 @@ def test_an_error_reply_that_holds_the_key_shows_no_key(
     assert result.returncode == 5
     assert "error: qa/q-1: the provider call failed" in result.stderr
     assert written(tmp_path) == []
+    assert_no_canary(tmp_path, result)
+
+
+@pytest.mark.parametrize("status", [401, 500])
+def test_the_traceback_of_an_error_reply_shows_no_key(
+    tmp_path: Path, server: Server, status: int
+) -> None:
+    server.replies = [(status, f"bad key {CANARY}")]
+    write_project(tmp_path, server)
+    result = run(tmp_path, "--verbose", "record", "--max-cost", "1")
+    assert result.returncode == 5
+    lines = result.stderr.splitlines()
+    assert "  | Traceback (most recent call last):" in lines
+    assert any(line.startswith("  | evalpin.errors.ProviderFailure: ") for line in lines)
+    assert any(
+        f"HTTP {status}" in line for line in lines if "evalpin.providers" in line
+    )  # the cause
+    assert_no_canary(tmp_path, result)
+
+
+def test_the_traceback_of_a_bug_shows_no_key_and_starts_each_line_with_a_bar(
+    tmp_path: Path, server: Server
+) -> None:
+    server.replies = [(200, "ok")]
+    write_project(tmp_path, server)
+    result = run(tmp_path, "-v", "record", "--max-cost", "1", script=BUG + SCRIPT)
+    assert result.returncode == 70
+    lines = result.stderr.splitlines()
+    start = next(n for n, line in enumerate(lines) if line.startswith("internal error: "))
+    trace = lines[start + 1 :]
+    assert all(line.startswith("  |") for line in trace)
+    assert "  | ValueError: ***" in trace
+    assert trace[-4:] == [
+        "  | RuntimeError: *** *** '***' b'***'",
+        "  | result: exit 0 OK",
+        "  | :\\:error::x",  # GitHub reads no command here
+        "  | \\x1b[2K",
+    ]
     assert_no_canary(tmp_path, result)
 
 

@@ -428,7 +428,7 @@ def _call(
             cause=exc,
             why=str(exc),
             fix=again,
-        ) from None
+        ) from exc
     except BaseException:
         # Ctrl-C or a bug: the request can have gone out, so the ledger
         # adds the worst case and never shows less than the possible bill.
@@ -445,7 +445,7 @@ def _call(
             cause=exc,
             why=str(exc),
             fix=again,
-        ) from None
+        ) from exc
     # A reply can hold the key. Then the file is not written (exit 2).
     ensure_no_secret(recording_bytes(recording).decode("utf-8"), where=call.display)
     try:
