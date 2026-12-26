@@ -71,6 +71,7 @@ from evalpin.scoring import (
     apply_gate,
     gate_units,
     score_metric,
+    score_replies,
 )
 from evalpin.stale import Change, change_lines, find_changes
 
@@ -265,6 +266,10 @@ def gate_metrics(metrics: Sequence[MetricScore], base: Base) -> tuple[GatedMetri
     return tuple(gated)
 
 
+# A case, its reply on the base, and its reply now.
+type _ChangedReply = tuple[PreparedCase, str, str]
+
+
 def _reply_changes(
     project: Project, evaluation: Evaluation, base: Base
 ) -> tuple[tuple[ReplyChange, ...], list[Note]]:
@@ -287,7 +292,7 @@ def _reply_changes(
         contents = baseref.read_base_files(root, base.commit, cases)
     except BaseRefError as exc:
         return (), [_notice(f"the replies on the base are not known: {exc.what}")]
-    changes: list[ReplyChange] = []
+    changed: list[_ChangedReply] = []
     unknown: list[str] = []
     for file, (prepared, after) in cases.items():
         try:
@@ -296,25 +301,37 @@ def _reply_changes(
             unknown.append(prepared.label)
             continue
         if before != after:
-            changes.append(_reply_change(prepared, before, after))
+            changed.append((prepared, before, after))
+    changes = _score_changes(changed)
     order = list(Move)
     changes.sort(key=lambda change: order.index(change.move))
     notes = [_notice(f"the replies on the base are not known {path_list(unknown)}")]
     return tuple(changes), notes if unknown else []
 
 
-def _reply_change(prepared: PreparedCase, before: str, after: str) -> ReplyChange:
-    lost: list[str] = []
-    better = False
-    for config in prepared.suite.graders:
-        grader = build_grader(config)
-        old = grader.score(prepared.case, before).score
-        new = grader.score(prepared.case, after).score
-        better = better or new > old
-        if new < old:
-            lost.append(config.id)
-    move = Move.WORSE if lost else Move.BETTER if better else Move.OTHER
-    return ReplyChange(prepared.label, move, before, after, tuple(lost))
+def _score_changes(changed: Sequence[_ChangedReply]) -> list[ReplyChange]:
+    """Score each reply before and after the change. A grader gets all replies of its suite once."""
+    suites: dict[str, list[_ChangedReply]] = {}
+    for item in changed:
+        suites.setdefault(item[0].suite.name, []).append(item)
+    result: list[ReplyChange] = []
+    for name, items in suites.items():
+        lost: list[list[str]] = [[] for _ in items]
+        better = [False] * len(items)
+        replies = [(prepared.case, before) for prepared, before, _ in items]
+        replies += [(prepared.case, after) for prepared, _, after in items]
+        for config in items[0][0].suite.graders:
+            scores = score_replies(name, build_grader(config), replies)
+            for i, (old, new) in enumerate(
+                zip(scores[: len(items)], scores[len(items) :], strict=True)
+            ):
+                better[i] = better[i] or new > old
+                if new < old:
+                    lost[i].append(config.id)
+        for (prepared, before, after), worse, up in zip(items, lost, better, strict=True):
+            move = Move.WORSE if worse else Move.BETTER if up else Move.OTHER
+            result.append(ReplyChange(prepared.label, move, before, after, tuple(worse)))
+    return result
 
 
 def _stale_recording(prepared: PreparedCase, status: Stale) -> StaleRecording:

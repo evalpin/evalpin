@@ -12,6 +12,7 @@ from typing import Final
 
 from evalpin import keys
 from evalpin.config import Case, Gate
+from evalpin.errors import UsageError
 from evalpin.graders import DeterministicGrader
 
 UNITS_PER_ONE: Final = 10000
@@ -102,6 +103,17 @@ def gate_units(gate: Gate | None) -> GateUnits | None:
     )
 
 
+def score_replies(
+    suite: str, grader: DeterministicGrader, replies: Sequence[tuple[Case, str]]
+) -> list[Fraction]:
+    """Score all replies with one grader. An error names the suite and the grader."""
+    try:
+        return [result.score for result in grader.scores(replies)]
+    except UsageError as exc:
+        where = f"{suite}/{grader.grader_id}"
+        raise UsageError(exc.what, where=where, why=exc.why, fix=exc.fix) from exc
+
+
 def score_metric(
     suite: str,
     grader: DeterministicGrader,
@@ -110,7 +122,8 @@ def score_metric(
     gate: Gate | None = None,
 ) -> MetricScore:
     """Score every case and return the metric. ``outputs`` maps case id to output text."""
-    case_scores = tuple((case.id, grader.score(case, outputs[case.id]).score) for case in cases)
+    scores = score_replies(suite, grader, [(case, outputs[case.id]) for case in cases])
+    case_scores = tuple((case.id, score) for case, score in zip(cases, scores, strict=True))
     return MetricScore(
         suite=suite,
         grader_id=grader.grader_id,

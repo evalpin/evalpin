@@ -1,0 +1,304 @@
+"""The ``regex`` grader (#93): its scores, and a limit for each pattern that is slow or large."""
+
+from __future__ import annotations
+
+import os
+import signal
+import subprocess
+import sys
+import time
+from fractions import Fraction
+from typing import TYPE_CHECKING, Any
+
+import pytest
+
+from evalpin import regex_process
+from evalpin.config import Case, RegexGraderConfig, RegexOptions, load_config
+from evalpin.errors import ConfigError, UsageError
+from evalpin.graders import build_grader
+from evalpin.scoring import score_metric
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+    from pathlib import Path
+
+CONFIG = """\
+version: 1
+providers: {d: {type: fake}}
+suites:
+  - {name: qa, provider: d, model: m, prompt: p.yaml, cases: c.jsonl, graders: [GRADERS]}
+"""
+SLOW = [
+    (r"(a+)+$", "a" * 40 + "b"),
+    (r"(a|ab|a)*c", "a" * 40 + "b"),
+    (r"a*a*a*a*a*a*b", "a" * 3000),
+    (r".*.*.*=", "x" * 20_000),
+    ("a?" * 30 + "a" * 30, "a" * 30),
+    (r"(a*)\1*\1*b", "a" * 3000),
+    (r"(?=(a+)+b)", "a" * 40),
+    (r"(a+?)+?$", "a" * 40 + "b"),
+    # The engine looks for signals so rarely here that a limit in the process is much too late.
+    (r"(?:a|b)*c", "a" * 2**20),
+    ("[" + "".join(chr(0x10000 + 3 * i) for i in range(190)) + "]*c", chr(0x10237) * 2**17),
+]
+
+
+def grader(pattern: str, **options: Any) -> Any:
+    chosen = RegexOptions(pattern=pattern, **options)
+    return build_grader(RegexGraderConfig(id="g", type="regex", options=chosen))
+
+
+def case(number: int = 1) -> Case:
+    return Case(id=f"q-{number}", vars={})
+
+
+def score(pattern: str, reply: str, **options: Any) -> int:
+    value = grader(pattern, **options).score(case(), reply).score
+    assert value in (Fraction(0), Fraction(1))
+    return int(value)
+
+
+def write_config(tmp_path: Path, graders: str) -> Path:
+    path = tmp_path / "evalpin.yaml"
+    path.write_text(CONFIG.replace("GRADERS", graders), encoding="utf-8")
+    for name in ("p.yaml", "c.jsonl"):
+        (tmp_path / name).touch()
+    return path
+
+
+def config_lines(tmp_path: Path, graders: str) -> list[str]:
+    path = write_config(tmp_path, graders)
+    with pytest.raises(ConfigError) as info:
+        load_config(path)
+    assert info.value.exit_code == 2
+    return [line.removeprefix(f"error: {path}: ") for line in info.value.lines()]
+
+
+@pytest.fixture
+def short_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(regex_process, "EACH_S", 0.3)
+
+
+# --- scores ---
+
+
+@pytest.mark.parametrize(
+    ("pattern", "reply", "options", "expected"),
+    [
+        ("Paris", "The capital is Paris.", {}, 1),
+        ("Paris", "The capital is Paris.", {"mode": "fullmatch"}, 0),
+        ("Paris", "Paris", {"mode": "fullmatch"}, 1),
+        ("Paris", "Paris\n", {"mode": "fullmatch"}, 0),
+        ("paris", "Paris", {}, 0),
+        ("paris", "Paris", {"flags": ["ignorecase"]}, 1),
+        ("^b$", "a\nb", {}, 0),
+        ("^b$", "a\nb", {"flags": ["multiline"]}, 1),
+        ("a.b", "a\nb", {}, 0),
+        ("a.b", "a\nb", {"flags": ["dotall"]}, 1),
+        ("^A.B$", "x\na\nb", {"flags": ["ignorecase", "multiline", "dotall"]}, 1),
+        ("^$", "", {}, 1),
+        ("\u00e9\U0001f600", "caf\u00e9\U0001f600", {}, 1),
+        ("a\x00b", "a\x00b", {}, 1),
+    ],
+)
+def test_scores(pattern: str, reply: str, options: dict[str, Any], expected: int) -> None:
+    assert score(pattern, reply, **options) == expected
+
+
+def test_a_metric_starts_one_process_for_all_replies(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = []
+    real = subprocess.run
+
+    def run(*args: Any, **kwargs: Any) -> Any:
+        calls.append(kwargs["env"])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    cases = [case(n) for n in range(200)]
+    outputs = {item.id: "yes" if n % 4 else "no" for n, item in enumerate(cases)}
+    metric = score_metric("qa", grader("yes"), cases, outputs)
+    assert (metric.score_e4, metric.case_count) == (7500, 200)
+    assert calls == [{}]
+
+
+def test_the_fingerprint_has_all_options_and_ignores_the_order_of_the_flags() -> None:
+    first = grader("a", flags=["multiline", "dotall", "dotall"]).fingerprint_data()
+    assert first == {"flags": ["dotall", "multiline"], "mode": "search", "pattern": "a"}
+    assert first == grader("a", flags=["dotall", "multiline"]).fingerprint_data()
+
+
+# --- the config ---
+
+
+@pytest.mark.parametrize(
+    ("pattern", "problem"),
+    [
+        (
+            "(",
+            "the pattern is not valid: missing ), unterminated subpattern at position 0. Correct the pattern.",
+        ),
+        (
+            "a{99999999999999999999}",
+            "the pattern is not valid: the repetition number is too large. Correct the pattern.",
+        ),
+        ("", "the pattern is empty, so it is in every reply. Write the pattern to find."),
+        ("a" * 201, "the pattern has more than 200 characters. Use a shorter pattern."),
+    ],
+)
+def test_a_bad_pattern_is_exit_2_and_names_the_grader(
+    tmp_path: Path, pattern: str, problem: str
+) -> None:
+    good = "{id: good, type: regex, options: {pattern: 'a'}}"
+    bad = f"{{id: bad, type: regex, options: {{pattern: '{pattern}'}}}}"
+    assert config_lines(tmp_path, f"{good}, {bad}") == [
+        f'suites[0].graders[1].options.pattern: grader "bad": {problem}'
+    ]
+
+
+def test_the_pattern_is_required(tmp_path: Path) -> None:
+    (line,) = config_lines(tmp_path, "{id: g, type: regex}")
+    assert line == "suites[0].graders[0].options: Field required"
+
+
+def test_a_pattern_of_200_characters_is_permitted(tmp_path: Path) -> None:
+    graders = f"{{id: g, type: regex, options: {{pattern: '{'a' * 200}'}}}}"
+    path = write_config(tmp_path, graders)
+    assert load_config(path).config.suites[0].graders[0].type == "regex"
+
+
+def test_a_system_with_no_timer_is_exit_2(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delattr(signal, "setitimer")
+    assert config_lines(tmp_path, "{id: g, type: regex, options: {pattern: 'a'}}") == [
+        'suites[0].graders[0].options.pattern: grader "g": evalpin cannot limit the time of a '
+        "pattern on this system. Use Linux or macOS."
+    ]
+
+
+def test_a_config_with_no_regex_grader_starts_no_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def run(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("no process is necessary")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    load_config(write_config(tmp_path, "{id: g, type: exact}"))
+
+
+# --- limits ---
+
+
+@pytest.mark.usefixtures("short_limit")
+@pytest.mark.parametrize(("pattern", "reply"), SLOW, ids=range(len(SLOW)))
+def test_a_slow_pattern_stops_at_the_limit_and_names_the_case(pattern: str, reply: str) -> None:
+    replies = {"q-1": "c", "q-2": reply, "q-3": "c"}
+    start = time.monotonic()
+    with pytest.raises(UsageError) as info:
+        score_metric("qa", grader(pattern), [case(n) for n in (1, 2, 3)], replies)
+    assert time.monotonic() - start < 10  # a limit in the process needs 14 s and more
+    assert info.value.lines() == [
+        "error: qa/g: the pattern needs more than 0.3 s of CPU time "
+        'at case "q-2". Use a simpler pattern.'
+    ]
+
+
+def test_the_limit_works_if_the_parent_ignores_the_signal(short_limit: None) -> None:
+    del short_limit
+    old = signal.signal(signal.SIGPROF, signal.SIG_IGN)
+    try:
+        with pytest.raises(UsageError, match=r"more than 0\.3 s"):
+            score(*SLOW[0])
+    finally:
+        signal.signal(signal.SIGPROF, old)
+
+
+def test_all_replies_together_have_a_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(regex_process, "TOTAL_S", 1)
+    # Each match needs much less than 2 s.
+    replies = [(case(n), "a" * 6000) for n in range(2000)]
+    with pytest.raises(UsageError, match="more than 1 s of CPU time for all replies"):
+        grader(r"a*a*b").scores(replies)
+
+
+def test_a_pattern_that_needs_too_much_memory_is_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(regex_process, "MEMORY_BYTES", 256 * 1024**2)
+    with pytest.raises(UsageError, match='GiB of memory at case "q-1"'):
+        score(r"(a)*c", "a" * 2**22)
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        r"((a{1000}){1000}){1000}",
+        r"(((){60000}){60000}){60000}",
+        "((a{1000}b|c){1000}|d){1000}" * 7,
+    ],
+)
+def test_nested_counts_compile_fast(pattern: str) -> None:
+    start = time.monotonic()
+    assert regex_process.pattern_errors([pattern]) == [None]
+    assert time.monotonic() - start < 2
+
+
+# --- a process that breaks ---
+
+STOPPED = "the process of the pattern "
+
+
+@pytest.mark.parametrize(
+    ("code", "problem"),
+    [
+        ("sys.exit(3)", STOPPED + "stopped with exit code 3"),
+        (
+            "print('null\\ntrue', flush=True); os.kill(os.getpid(), 11)",
+            STOPPED + "stopped with signal 11",
+        ),
+        ("print('null\\nxx')", STOPPED + "gave a bad answer"),
+        ("print('null\\n1')", STOPPED + "gave a bad answer"),
+        ("print('null\\n\"true\"')", STOPPED + "gave a bad answer"),
+        ("print('\"x\"\\ntrue')", STOPPED + "gave a bad answer"),
+        ("print('null')", STOPPED + "gave a wrong number of answers"),
+        ("print('null\\ntrue\\ntrue')", STOPPED + "gave a wrong number of answers"),
+        ("print('null\\ntrue', end='')", STOPPED + "gave a wrong number of answers"),
+        ("pass", STOPPED + "gave a wrong number of answers"),
+        ("time.sleep(60)", STOPPED + "did not end in 1 s"),
+    ],
+)
+def test_a_process_that_breaks_never_gives_a_score(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: str, problem: str
+) -> None:
+    child = tmp_path / "child.py"
+    child.write_text(f"import os, sys, time\nsys.stdin.read()\n{code}\n", encoding="utf-8")
+    monkeypatch.setattr(regex_process, "_CHILD", child)
+    monkeypatch.setattr(regex_process, "CLOCK_S", 1 if "sleep" in code else 60)
+    with pytest.raises(UsageError) as info:
+        score("a", "a")
+    assert info.value.what.removesuffix(' at case "q-1"') == problem
+
+
+def test_a_process_that_cannot_start_is_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "executable", "/no/such/python")
+    with pytest.raises(UsageError, match=r"cannot start \(No such file or directory\)"):
+        score("a", "a")
+
+
+def test_the_process_does_not_see_the_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen = tmp_path / "seen"
+    child = tmp_path / "child.py"
+    child.write_text(
+        "import os, sys\nsys.stdin.read()\n"
+        f"open({str(seen)!r}, 'w').write(' '.join(os.environ))\nprint('null\\ntrue')\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(regex_process, "_CHILD", child)
+    monkeypatch.setenv("OPENAI_API_KEY", "a-made-up-value")
+    assert score("a", "a") == 1
+    assert set(seen.read_text("utf-8").split()) <= {"LC_CTYPE"}  # Python itself can set this one
+
+
+@pytest.fixture(autouse=True)
+def _no_process_stays() -> Iterator[None]:
+    yield
+    with pytest.raises(ChildProcessError):  # there is no child, also no dead one
+        os.waitpid(-1, os.WNOHANG)

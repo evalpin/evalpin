@@ -322,6 +322,15 @@ suites:
         gate:
           min: 0.9
           max_drop: 0.05
+      - id: is-number
+        type: regex
+        options:
+          pattern: '[0-9]+'
+          mode: fullmatch
+          flags: [ignorecase]
+        gate:
+          min: 0.9
+          max_drop: 0.05
 ```
 
 ### YAML rules
@@ -478,17 +487,17 @@ it does for the [request key](#canonical-json).
 A grader gives each case a score from 0 to 1. The score of a grader in a suite is the mean of these
 scores, rounded to 4 decimal places. A half is rounded up. So one wrong case in 20,000 gives 1.0000.
 
-The key `type` selects the grader: `exact` or `contains`. The two types have the same keys.
+The key `type` selects the grader: `exact`, `contains`, or `regex`. All types have the same keys.
 
-<!-- fields: ExactGraderConfig ContainsGraderConfig -->
+<!-- fields: ExactGraderConfig ContainsGraderConfig RegexGraderConfig -->
 | Key | Required | Rule |
 |-----|----------|------|
 | `id` | Yes | The [id](#names) of the grader. |
-| `type` | Yes | `exact` or `contains` |
-| `options` | No | The options of the grader. |
+| `type` | Yes | `exact`, `contains`, or `regex` |
+| `options` | Only for `regex` | The options of the grader. |
 | `gate` | No | The [gate](#gate). With no gate, `check` prints the score and it cannot fail. |
 
-The two graders compare the reply with `expected` of the case. They do not change Unicode forms.
+`exact` and `contains` compare the reply with `expected` of the case. No grader changes Unicode forms.
 
 **`exact`** gives 1 when the reply and `expected` are equal, and 0 when they are not equal. It
 applies the options to both texts, in the order of this table.
@@ -507,6 +516,28 @@ counts in both texts.
 | Option | Default | Effect |
 |--------|---------|--------|
 | `casefold` | `false` | Ignores upper case and lower case. |
+
+**`regex`** gives 1 when the pattern matches the reply, and 0 when it does not. It does not use `expected`.
+
+<!-- fields: RegexOptions -->
+| Option | Default | Effect |
+|--------|---------|--------|
+| `pattern` | None. You must write it. | A regular expression with the [syntax of Python](https://docs.python.org/3/library/re.html). It has 1 to 200 characters. In YAML, put it in single quotes. |
+| `mode` | `search` | `search` finds the pattern in each part of the reply. With `fullmatch`, the pattern must match the complete reply. |
+| `flags` | `[]` | A list of `ignorecase`, `multiline`, and `dotall`. |
+
+Some patterns are very slow, for example `(a+)+$`. So evalpin runs each `regex` grader in a separate process
+with these limits:
+
+- 2 seconds of CPU time for each reply
+- 60 seconds of CPU time for all replies of the grader
+- 180 seconds of clock time
+- 1 GiB of memory. macOS can ignore this limit.
+
+A pattern that is not valid or goes above a limit is exit 2. It never gives a score. A pattern that is near a
+limit can pass on one computer and fail on a different one, so use a simple pattern.
+
+evalpin cannot stop a slow pattern on Windows. There, a config with a `regex` grader is exit 2.
 
 ### Gate
 

@@ -20,7 +20,7 @@ from evalpin.config import (
 )
 from evalpin.errors import ConfigError
 from evalpin.graders import GRADERS, CaseResult, build_grader
-from evalpin.graders.deterministic import ContainsGrader, ExactGrader
+from evalpin.graders.deterministic import ContainsGrader, ExactGrader, RegexGrader
 from evalpin.keys import grader_fingerprint
 
 if TYPE_CHECKING:
@@ -179,8 +179,12 @@ def test_case_result_is_frozen() -> None:
         result.score = Fraction(0)  # type: ignore[misc]
 
 
-def test_graders_registry_has_exact_and_contains() -> None:
-    assert dict(GRADERS) == {"contains": ContainsGrader, "exact": ExactGrader}
+def test_graders_registry_has_each_type() -> None:
+    assert dict(GRADERS) == {
+        "contains": ContainsGrader,
+        "exact": ExactGrader,
+        "regex": RegexGrader,
+    }
 
 
 # --- contains ---

@@ -4,7 +4,7 @@ Graders never import a provider or a network module. ``check`` uses only graders
 ``deterministic``.
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any, ClassVar, Final, Literal, Protocol
@@ -12,7 +12,7 @@ from typing import Any, ClassVar, Final, Literal, Protocol
 from pydantic import JsonValue
 
 from evalpin.config import Case, GraderConfig
-from evalpin.graders.deterministic import ContainsGrader, ExactGrader
+from evalpin.graders.deterministic import ContainsGrader, ExactGrader, RegexGrader
 
 __all__ = [
     "GRADERS",
@@ -20,6 +20,7 @@ __all__ = [
     "ContainsGrader",
     "DeterministicGrader",
     "ExactGrader",
+    "RegexGrader",
     "build_grader",
 ]
 
@@ -43,6 +44,10 @@ class DeterministicGrader(Protocol):
         """Score one output."""
         ...
 
+    def scores(self, replies: Sequence[tuple[Case, str]]) -> list[CaseResult]:
+        """Score all replies, in order. Raise ``UsageError`` if this is not possible."""
+        ...
+
     def fingerprint_data(self) -> dict[str, JsonValue]:
         """Return the options only, every option with its value."""
         ...
@@ -52,6 +57,7 @@ class DeterministicGrader(Protocol):
 GRADERS: Final[Mapping[str, Callable[[str, Any], DeterministicGrader]]] = {
     "contains": ContainsGrader,
     "exact": ExactGrader,
+    "regex": RegexGrader,
 }
 
 

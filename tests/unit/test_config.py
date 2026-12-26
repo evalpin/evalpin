@@ -595,12 +595,12 @@ def test_negative_price_is_rejected(tmp_path: Path) -> None:
     assert issue.path == "providers.demo.prices.gpt.input_per_mtok"
 
 
-@pytest.mark.parametrize("grader_type", ["llm-rubric", "regex", "Exact", "1", "[exact]"])
+@pytest.mark.parametrize("grader_type", ["llm-rubric", "Regex", "Exact", "1", "[exact]"])
 def test_unknown_grader_type(tmp_path: Path, grader_type: str) -> None:
     text = mutated("type: exact", f"type: {grader_type}")
     issue = single_issue(load_error(write_project(tmp_path, text)))
     assert issue.path == "suites[0].graders[0].type"
-    assert issue.problem == "Input should be 'exact' or 'contains'"
+    assert issue.problem == "Input should be 'exact', 'contains' or 'regex'"
 
 
 def test_grader_that_is_not_a_mapping(tmp_path: Path) -> None:
