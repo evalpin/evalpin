@@ -35,6 +35,11 @@ def _link_error(part: Path) -> ConfigError:
     return ConfigError([ConfigIssue(part.as_posix(), "", _LINK_PROBLEM)])
 
 
+def _is_link(path: Path) -> bool:
+    """Return True for a symbolic link, and for a junction of Windows, which is a link to a folder."""
+    return path.is_symlink() or path.is_junction()
+
+
 def refuse_symlinks(path: Path) -> None:
     """Raise ``ConfigError`` if ``.evalpin`` or a part below it is a symbolic link.
 
@@ -51,7 +56,7 @@ def refuse_symlinks(path: Path) -> None:
             info = os.lstat(part)
         except FileNotFoundError:
             return
-        if stat.S_ISLNK(info.st_mode):
+        if stat.S_ISLNK(info.st_mode) or part.is_junction():
             raise _link_error(part)
 
 
@@ -107,7 +112,7 @@ def with_links(root: Path, relative: str) -> list[str]:
     while parts and len(found) <= _MAX_LINKS:
         part = parts.pop()
         step = current.parent if part == ".." else current / part
-        if step.is_symlink():
+        if _is_link(step):
             found.append(step)
             parts.extend(reversed(step.readlink().parts))
         else:
@@ -151,15 +156,31 @@ def atomic_write_bytes(path: Path, data: bytes) -> None:
         raise
 
 
-class OutputLinkError(OSError):
+class RefusedOutputError(OSError):
+    """evalpin does not write to an output file, because it can be the wrong file."""
+
+    fix = "Use an absolute path to a folder that is not in the project."
+
+
+class OutputLinkError(RefusedOutputError):
     """The path of an output file has a symbolic link that a pull request can add."""
+
+    fix = "Delete the link, or use a path with no link."
 
 
 _FOLDER_FLAGS: Final = (
     # O_PATH (Linux) needs no permission to list the folder.
     getattr(os, "O_PATH", os.O_RDONLY) | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_CLOEXEC", 0)
 )
-_OUTPUT_FLAGS: Final = os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_CLOEXEC", 0)
+_OUTPUT_FLAGS: Final = (
+    os.O_WRONLY
+    | os.O_CREAT
+    | os.O_APPEND
+    | getattr(os, "O_CLOEXEC", 0)
+    | getattr(os, "O_BINARY", 0)  # Windows
+)
+# Windows cannot open a file in a folder that is open.
+_HAS_DIR_FD: Final = os.open in os.supports_dir_fd
 _NO_FOLLOW: Final = getattr(os, "O_NOFOLLOW", 0)
 _PROC: Final = Path("/proc")
 
@@ -201,7 +222,7 @@ def _enter_pull_request(path: Path, folders: Iterable[Path]) -> tuple[Path, list
                 return current, parts[::-1]
             part = parts.pop()
             step = current.parent if part == ".." else current / part
-            if not step.is_symlink():
+            if not _is_link(step):
                 current = step
                 continue
             links += 1
@@ -238,7 +259,7 @@ def link_in_checkout(folder: Path) -> Path | None:
                 if not current.is_relative_to(checkout):
                     path = current.joinpath(*parts[index + 1 :])
                     break
-                if current.is_symlink():
+                if _is_link(current):
                     return current
             else:
                 return None
@@ -263,7 +284,7 @@ def leaves_checkout(path: Path) -> bool:
     try:
         for part in path.parts[1:]:
             step = current.parent if part == ".." else current / part
-            if step.is_symlink():
+            if _is_link(step):
                 target = step.resolve()
                 if any(
                     _is_pull_request_folder(folder, ()) and not target.is_relative_to(folder)
@@ -275,6 +296,12 @@ def leaves_checkout(path: Path) -> bool:
     except (OSError, RuntimeError):  # for example a loop: the read of the file gives the error
         return False
     return False
+
+
+def _output_link_error(link: Path) -> OutputLinkError:
+    return OutputLinkError(
+        errno.ELOOP, f"{link} is a symbolic link, and a pull request can add such a link"
+    )
 
 
 def _open_part(folder_fd: int, name: str, flags: int, shown: Path) -> int:
@@ -289,9 +316,48 @@ def _open_part(folder_fd: int, name: str, flags: int, shown: Path) -> int:
             is_link = stat.S_ISLNK(info.st_mode)
         if not is_link:
             raise
-        raise OutputLinkError(
-            errno.ELOOP, f"{shown} is a symbolic link, and a pull request can add such a link"
-        ) from None
+        raise _output_link_error(shown) from None
+
+
+def _refuse_output_link(folder: Path, parts: Iterable[str]) -> None:
+    for part in parts:
+        folder /= part
+        if _is_link(folder):
+            raise _output_link_error(folder)
+
+
+def _refuse_other_file(fd: int, path: Path) -> None:
+    """Raise ``RefusedOutputError`` if the open file is not the file at the path."""
+    opened, at_path = os.fstat(fd), None
+    with contextlib.suppress(OSError):  # there is no file at the path now
+        at_path = path.lstat()
+    if at_path is not None and stat.S_ISCHR(opened.st_mode) and stat.S_ISCHR(at_path.st_mode):
+        return  # a device such as NUL, which has the file number 0
+    if not opened.st_ino:  # then two different files look equal
+        raise RefusedOutputError(
+            errno.ENOTSUP, "The file system gives no file number, so evalpin cannot compare"
+        )
+    if at_path is None or not os.path.samestat(opened, at_path):
+        raise RefusedOutputError(errno.EBUSY, "The path changed while evalpin opened the file")
+
+
+def _open_and_compare(folder: Path, parts: list[str]) -> int:
+    """Open the output file on Windows. Refuse it if a part of the path is a link.
+
+    The open call can follow a link that came after the first look. So the function looks again,
+    and the open file must be the file at the path. Windows does not rename a folder while a file
+    in it is open. The open call does not remove the text of a file, so a wrong file keeps it.
+    """
+    path = folder.joinpath(*parts)
+    _refuse_output_link(folder, parts)
+    fd = os.open(path, _OUTPUT_FLAGS, 0o666)
+    try:
+        _refuse_output_link(folder, parts)
+        _refuse_other_file(fd, path)
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
 
 
 def open_output(path: Path, project: Path) -> int:
@@ -303,7 +369,8 @@ def open_output(path: Path, project: Path) -> int:
     A link raises ``OutputLinkError``.
 
     Each folder is open before the next part is opened in it, and no open call follows a link.
-    So a change of the path at the same time has no effect.
+    So a change of the path at the same time has no effect. Windows cannot do this: see
+    ``_open_and_compare``.
     """
     folder, parts = Path(), list(path.parts) or ["."]
     if path.is_absolute():
@@ -311,6 +378,8 @@ def open_output(path: Path, project: Path) -> int:
         if entered is None:
             return os.open(path, _OUTPUT_FLAGS, 0o666)
         folder, parts = entered
+    if not _HAS_DIR_FD:
+        return _open_and_compare(folder, parts)
     fd = os.open(folder, _FOLDER_FLAGS)
     try:
         for part in parts[:-1]:

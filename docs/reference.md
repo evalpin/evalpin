@@ -111,6 +111,8 @@ the wrong and the changed replies, the stale, missing, and changed recordings, a
   path must have no link. An absolute path must have no link after it enters a git checkout, the config
   directory, or the current folder. In a copy with no `.git`, only the config directory and the current
   folder are protected. A link in the path of `--report-md` is exit 2.
+  On Windows, another program can put a link into the path at the moment when `check` opens the file. Then
+  `check` writes no text through the link, but an empty new file can stay at its target.
 - If the environment variable `GITHUB_STEP_SUMMARY` is set, `check` also appends the report to that file.
   GitHub Actions sets the variable. If `check` cannot write this file, it prints a warning.
 - If the two files are the same, `check` appends the report one time.
