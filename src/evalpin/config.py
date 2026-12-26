@@ -30,6 +30,7 @@ from pydantic import (
 from pydantic_core import ErrorDetails, PydanticCustomError
 
 from evalpin.errors import CliUsageError, ConfigError, ConfigIssue
+from evalpin.paths import leaves_checkout
 from evalpin.urls import base_url_problem, is_loopback_host, scheme_and_host
 
 CONFIG_VERSION: Final = 1
@@ -633,6 +634,12 @@ def _schema_issue(display: str, err: ErrorDetails) -> ConfigIssue:
 def _load_checked(path: Path) -> tuple[LoadedConfig, list[ConfigIssue], list[_SuiteCheck]]:
     """Parse the config and run every rule. YAML and schema errors raise at once."""
     display = one_line(str(path))
+    if leaves_checkout(path):
+        # Before the read: an error for a wrong file can show a part of it.
+        message = (
+            "the path has a symbolic link that leaves the git checkout. Use a file in the checkout."
+        )
+        raise ConfigError([_issue(display, "", message)])
     data = load_yaml(read_text(path, display), display)
     if not isinstance(data, dict):
         message = 'the config must be a YAML mapping with the key "version".'

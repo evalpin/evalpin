@@ -233,6 +233,10 @@ Rules for all files:
 
 ## Config file
 
+In a git checkout, a symbolic link in the path of the config file must not leave the checkout. Such a link is
+an error (exit 2), because a pull request can add it. This is the rule for the file and for the folders above
+it. `record` has a [stricter rule](#evalpin-record) for the folders.
+
 This small config is complete. It needs no API key. The other examples on this page use it.
 
 <!-- example: config small -->

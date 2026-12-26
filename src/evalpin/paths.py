@@ -249,6 +249,31 @@ def link_in_checkout(folder: Path) -> Path | None:
     )
 
 
+def leaves_checkout(path: Path) -> bool:
+    """Return True if a link in a git checkout leads the path to a place outside this checkout.
+
+    A pull request can add such a link, to the file or to a folder above it. A link that is not in
+    a checkout belongs to the user. The nearest checkout counts: a home folder can be one too.
+    """
+    path = path.absolute()
+    current = Path(path.anchor)
+    try:
+        for part in path.parts[1:]:
+            step = current.parent if part == ".." else current / part
+            if step.is_symlink():
+                target = step.resolve()
+                for folder in (current, *current.parents):
+                    if _is_pull_request_folder(folder, ()):
+                        if not target.is_relative_to(folder):
+                            return True
+                        break
+                step = target
+            current = step
+    except (OSError, RuntimeError):  # for example a loop: the read of the file gives the error
+        return False
+    return False
+
+
 def _open_part(folder_fd: int, name: str, flags: int, shown: Path) -> int:
     """Open one part of a path in an open folder. Never follow a symbolic link."""
     try:
