@@ -65,7 +65,7 @@ jobs:
             code=0; GITHUB_STEP_SUMMARY= "$evalpin" check --report-md "$path" > /dev/null || code=$?
             echo "FACT $path: exit $code"
           done
-          echo "FACT line ends with CR in report.md: $(grep -c $'\r' report.md || true)"
+          echo "FACT number of CR bytes in report.md: $(tr -cd '\r' < report.md | wc -c)"
           echo "FACT files: $(ls | tr '\n' ' ')"
           "$evalpin" check > /dev/null; echo "FACT summary: $(head -1 "$GITHUB_STEP_SUMMARY")"
       - run: uv run pytest tests/integration/test_report_links.py
