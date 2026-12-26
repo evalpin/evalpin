@@ -888,6 +888,7 @@ Causes of exit 2:
 - A symbolic link in the path of `--config` leaves the git checkout. See [Config file](#config-file).
 - A path under `.evalpin/` is a symbolic link.
 - `check` cannot write the file of `--report-md` or `--report-json`, or its path has a [symbolic link](#report).
+- The file of `--report-md` or `--report-json` is the config or a file in `.evalpin/`. The file does not change.
 - A live run does not have all [necessary items](#live).
 - A request or a reply contains the API key.
 - `check` or `record` cannot write to the standard output, for example because the disk is full.

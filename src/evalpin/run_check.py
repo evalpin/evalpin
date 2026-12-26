@@ -10,6 +10,7 @@ import os
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NoReturn
 
 from evalpin import baseref, json_report, paths, report, scorefile
 from evalpin.check_result import (
@@ -529,9 +530,17 @@ def run_check(
     """
     env = os.environ if environ is None else environ
     summary = env.get(report.SUMMARY_VARIABLE, "")
+    # A path of the project gets no report, not even the one with this error.
+    wrong = ""
+    if report_md is not None and _is_project_file(report_md, config):
+        wrong, report_md = "--report-md", None
+    if report_json is not None and _is_project_file(report_json, config):
+        wrong, report_json = "--report-json", None
     if report_json is not None:
         _prepare_json(report_json, (report_md, summary), config.parent)
     try:
+        if wrong:
+            _refuse_project_file(wrong)
         ref = baseref.resolve_base_ref(base_ref, env)
         return _check(config, suites, ref, report_md, report_json, summary, emit, form)
     except Exception as exc:
@@ -542,6 +551,26 @@ def run_check(
             with contextlib.suppress(Exception):  # the first error can come from emit
                 emit(warning)
         raise
+
+
+def _is_project_file(path: Path, config: Path) -> bool:
+    """Return whether a report at ``path`` would replace the config or a file in ``.evalpin/``."""
+    real = Path(os.path.realpath(path))
+    if real == Path(os.path.realpath(config)):  # also if there is no config yet
+        return True
+    data = config.parent / paths.DATA_DIR
+    for part, own in ((real, config), *((folder, data) for folder in real.parents)):
+        with contextlib.suppress(OSError, ValueError):  # one of them does not exist
+            if part.samefile(own):  # also true for a hard link, and for a name in upper case
+                return True
+    return False
+
+
+def _refuse_project_file(flag: str) -> NoReturn:
+    raise CliUsageError(
+        f"the file of {flag} is the config or a file in {paths.DATA_DIR}/",
+        fix="Use a different path for the report.",
+    )
 
 
 def _prepare_json(path: Path, others: Iterable[Path | str | None], project: Path) -> None:

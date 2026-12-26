@@ -414,6 +414,55 @@ def test_one_file_for_both_reports_is_exit_2_and_stays(
     assert out.read_text(encoding="utf-8") == "earlier command\n"
 
 
+@pytest.mark.parametrize("flag", ["--report-md", "--report-json"])
+@pytest.mark.parametrize(
+    "path",
+    [
+        "evalpin.yaml",
+        "ABSOLUTE",
+        ".evalpin/../evalpin.yaml",
+        "hard-link",
+        "link",
+        ".evalpin/scores.json",
+        ".evalpin/recordings/qa/q-1.json",
+        ".evalpin/new.json",
+    ],
+)
+def test_a_report_never_replaces_the_config_or_a_file_of_evalpin(
+    repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    flag: str,
+    path: str,
+) -> None:
+    monkeypatch.chdir(repo)
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    (repo / "hard-link").hardlink_to(repo / "evalpin.yaml")
+    (repo / "link").symlink_to("evalpin.yaml")
+    before = {p: p.read_bytes() for p in repo.rglob("*") if p.is_file()}
+    path = str(repo / "evalpin.yaml") if path == "ABSOLUTE" else path
+    other = "--report-json" if flag == "--report-md" else "--report-md"
+    assert cli.main(["check", flag, path, other, str(tmp_path / "other")]) == 2
+    error = (
+        f"the file of {flag} is the config or a file in .evalpin/. "
+        "Use a different path for the report."
+    )
+    assert capsys.readouterr().err == f"error: {error}\n"
+    assert {p: p.read_bytes() for p in repo.rglob("*") if p.is_file()} == before
+    assert "is the config or a file in" in (tmp_path / "other").read_text("utf-8")
+
+
+@pytest.mark.parametrize("flag", ["--report-md", "--report-json"])
+def test_a_report_does_not_make_a_config_that_is_not_there(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flag: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    assert cli.main(["check", flag, "evalpin.yaml"]) == 2
+    assert not (tmp_path / "evalpin.yaml").exists()
+
+
 @pytest.mark.parametrize("error", [TypeError("boom"), KeyboardInterrupt()])
 def test_a_run_with_no_json_report_does_not_keep_the_old_one(
     repo: Path, tmp_path: Path, error: BaseException, monkeypatch: pytest.MonkeyPatch
