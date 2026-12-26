@@ -42,6 +42,8 @@ evalpin = "evalpin.__main__:main"
 
 [project.urls]
 Homepage = "https://github.com/evalpin/evalpin"
+Documentation = "https://github.com/evalpin/evalpin#documentation"
+Changelog = "https://github.com/evalpin/evalpin/blob/main/CHANGELOG.md"
 Source = "https://github.com/evalpin/evalpin"
 Issues = "https://github.com/evalpin/evalpin/issues"
 Security = "https://github.com/evalpin/evalpin/security/policy"
