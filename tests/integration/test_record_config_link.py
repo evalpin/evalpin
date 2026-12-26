@@ -1,4 +1,8 @@
-"""``record`` never writes into a folder behind a link in ``--config`` that a pull request can add."""
+"""The links in ``--config`` that a pull request can add.
+
+``record`` never writes into a folder behind one. ``check`` and ``record`` never read a config
+outside the checkout through one.
+"""
 
 from __future__ import annotations
 
@@ -161,13 +165,44 @@ def test_a_path_that_leaves_the_checkout_many_times(repo: Path, tmp_path: Path) 
     assert not recorded(tmp_path / "other/evals")
 
 
-def test_check_and_a_config_file_that_is_a_link_do_not_change(repo: Path, tmp_path: Path) -> None:
+def test_links_that_stay_in_the_checkout_work(repo: Path) -> None:
     """``check`` writes nothing there. A link of the file does not move the folder of the config."""
     (repo / "evals" / CONFIG_FILE).rename(repo / "shared.yaml")
     (repo / "evals" / CONFIG_FILE).symlink_to("../shared.yaml")
     config = f"evals/{CONFIG_FILE}"
     assert evalpin(repo, "record", "--config", config).returncode == 0
     assert recorded(repo / "evals")
+    (repo / "alias").symlink_to("evals")
+    assert evalpin(repo, "check", "--config", f"alias/{CONFIG_FILE}").returncode == 0
+
+
+def test_check_refuses_a_config_folder_that_is_a_link_out_of_the_checkout(
+    repo: Path, tmp_path: Path
+) -> None:
+    """The project there is valid and has its recordings, so only the link stops the run."""
     assert evalpin(tmp_path / "other/evals", "record").returncode == 0
     (repo / "theirs").symlink_to("../other/evals")
-    assert evalpin(repo, "check", "--config", f"theirs/{CONFIG_FILE}").returncode == 0
+    config = f"theirs/{CONFIG_FILE}"
+    result = evalpin(repo, "check", "--config", config)
+    assert (result.returncode, result.stdout) == (2, "")
+    assert result.stderr == (
+        f"error: {config}: the path has a symbolic link that leaves the git checkout. "
+        "Use a file in the checkout.\n"
+    )
+
+
+@pytest.mark.parametrize("command", ["check", "record"])
+def test_a_config_file_that_is_a_link_out_of_the_checkout_is_refused(
+    repo: Path, tmp_path: Path, command: str
+) -> None:
+    """The file is valid, so only the rule for the link stops the run. More: test_config_link.py."""
+    file = repo / "evals" / CONFIG_FILE
+    file.rename(tmp_path / "outside.yaml")
+    file.symlink_to("../../outside.yaml")
+    result = evalpin(repo, command, "--config", f"evals/{CONFIG_FILE}")
+    assert (result.returncode, result.stdout) == (2, "")
+    assert result.stderr == (
+        f"error: evals/{CONFIG_FILE}: the path has a symbolic link that leaves the git checkout. "
+        "Use a file in the checkout.\n"
+    )
+    assert not recorded(repo / "evals")

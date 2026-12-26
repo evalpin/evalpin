@@ -5,8 +5,10 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+from pathlib import Path
 from typing import TYPE_CHECKING, NoReturn
 
 import pytest
@@ -16,7 +18,6 @@ from evalpin import cli, report
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
 CONFIG = """\
 version: 1
@@ -65,9 +66,10 @@ def evalpin(cwd: Path, *argv: str, **env: str) -> subprocess.CompletedProcess[st
     return result
 
 
-@pytest.fixture
-def repo(tmp_path: Path) -> Path:
-    root = tmp_path / "repo"
+@pytest.fixture(scope="module")
+def recorded(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A git repository with fresh recordings. Each test gets a copy, because this is slow."""
+    root = tmp_path_factory.mktemp("recorded") / "repo"
     root.mkdir()
     (root / "evalpin.yaml").write_text(CONFIG, encoding="utf-8")
     (root / "prompt.yaml").write_text(
@@ -81,6 +83,11 @@ def repo(tmp_path: Path) -> Path:
     git(root, "update-ref", "refs/remotes/origin/main", "HEAD")
     git(root, "commit", "-q", "--allow-empty", "-m", "pull request")
     return root
+
+
+@pytest.fixture
+def repo(recorded: Path, tmp_path: Path) -> Path:
+    return Path(shutil.copytree(recorded, tmp_path / "repo"))
 
 
 def types(markdown: str) -> list[str]:

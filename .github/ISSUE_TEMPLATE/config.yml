@@ -1,2 +1,9 @@
-# Blank issues stay possible: CONTRIBUTING.md tells people to open one for a bug or an idea.
+# Blank issues stay possible, for example for an error in the docs.
 blank_issues_enabled: true
+contact_links:
+  - name: Question
+    url: https://github.com/evalpin/evalpin/discussions/categories/q-a
+    about: Ask in Discussions, category Q&A.
+  - name: Security problem
+    url: https://github.com/evalpin/evalpin/security/advisories/new
+    about: Send a private report. Do not open a public issue.
