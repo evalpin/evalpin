@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -56,15 +57,10 @@ def evalpin(
     return result
 
 
-@pytest.fixture
-def repo(tmp_path: Path) -> Path:
-    """A project with fresh recordings. ``tmp_path/notes.txt`` is a file of the user.
-
-    ``tmp_path/elsewhere`` is a current folder that has no connection with the project.
-    """
-    (tmp_path / "elsewhere").mkdir()
-    root = tmp_path / "repo"
-    root.mkdir()
+@pytest.fixture(scope="module")
+def recorded(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A project with fresh recordings. Each test gets a copy, because ``record`` is slow."""
+    root = tmp_path_factory.mktemp("recorded")
     (root / "evalpin.yaml").write_text(CONFIG, encoding="utf-8")
     (root / "prompt.yaml").write_text(
         "messages:\n  - {role: user, content: hello}\n", encoding="utf-8"
@@ -74,8 +70,18 @@ def repo(tmp_path: Path) -> Path:
     )
     (root / ".git").mkdir()  # only the name is important here
     assert evalpin(root, "record").returncode == 0
-    (tmp_path / "notes.txt").write_bytes(NOTES)
     return root
+
+
+@pytest.fixture
+def repo(recorded: Path, tmp_path: Path) -> Path:
+    """A copy of ``recorded``. ``tmp_path/notes.txt`` is a file of the user.
+
+    ``tmp_path/elsewhere`` is a current folder that has no connection with the project.
+    """
+    (tmp_path / "elsewhere").mkdir()
+    (tmp_path / "notes.txt").write_bytes(NOTES)
+    return Path(shutil.copytree(recorded, tmp_path / "repo"))
 
 
 def refused(result: subprocess.CompletedProcess[str], path: str, link: str) -> None:
