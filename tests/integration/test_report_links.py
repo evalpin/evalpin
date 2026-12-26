@@ -264,7 +264,7 @@ def _project_is_in_a_submodule(project: Path) -> None:
     [
         (_config_folder_is_gone, False),
         (_config_folder_is_a_link_to_nothing, False),
-        (_config_folder_is_a_link_to_a_project_outside, True),
+        (_config_folder_is_a_link_to_a_project_outside, False),
         (_project_is_in_a_submodule, True),
     ],
 )

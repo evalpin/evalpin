@@ -19,13 +19,14 @@ The [Code of Conduct](CODE_OF_CONDUCT.md) applies to all project spaces.
 | You have | Use |
 |----------|-----|
 | A question | [Discussions, category Q&A](https://github.com/evalpin/evalpin/discussions/categories/q-a) |
-| A bug, or an error in the docs | [A new issue](https://github.com/evalpin/evalpin/issues/new) |
-| An idea for a feature | [A new issue](https://github.com/evalpin/evalpin/issues/new). Write the problem first, then the idea. |
+| A bug | The form [Bug report](https://github.com/evalpin/evalpin/issues/new?template=bug_report.yml) |
+| An error in the docs | A blank issue, at the end of the page [New issue](https://github.com/evalpin/evalpin/issues/new/choose) |
+| An idea for a feature | The form [Feature request](https://github.com/evalpin/evalpin/issues/new?template=feature_request.yml). Write the problem first, then the idea. |
 | A security problem | The private report in [SECURITY.md](SECURITY.md). Do not open a public issue. |
 
 ### Report a bug
 
-Search the [open issues](https://github.com/evalpin/evalpin/issues) first. Then give this information:
+Search the [open issues](https://github.com/evalpin/evalpin/issues) first. The form asks for this information:
 
 - The output of `evalpin --version`, your Python version, and your operating system.
 - The full command, and the exit code. In a shell, `echo $?` after the command shows it.
@@ -175,7 +176,8 @@ The types are `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `build`, `ci`, 
 ## The review
 
 evalpin has one maintainer. The target for the first reply is 7 days. This is a target, not a guarantee. The
-maintainer can refuse a pull request, also if all checks are green.
+maintainer can refuse a pull request, also if all checks are green. [GOVERNANCE.md](GOVERNANCE.md) tells you
+who decides, and how.
 
 CI runs the code of your pull request. So the maintainer reads changes in `.github/`, `scripts/`, and `src/`
 very carefully. A green check is not sufficient for them. The checks start after the maintainer approves the

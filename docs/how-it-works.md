@@ -264,8 +264,8 @@ With 7 cases, 1/7 is 0.142857. Round it up, and set `max_drop: 0.1429`.
 - The graders are deterministic. The same recording always gives the same score.
 - The model is not deterministic. A new recording of the same request can give a different reply, also with
   `temperature: 0`. This noise enters the score when you run `record`.
-- To measure the noise, delete the recordings of the suite and run `evalpin record` again. Do this two or
-  three times, and compare the scores. This costs money. If k cases change, a `max_drop` below k/n can fail
+- To measure the noise, run `evalpin record --all --suite NAME`. It makes each call of the suite again. Do this
+  two or three times, and compare the scores. This costs money. If k cases change, a `max_drop` below k/n can fail
   with no real cause.
 - Do not raise `max_drop` only to make a check pass. Read the replies that changed first.
 

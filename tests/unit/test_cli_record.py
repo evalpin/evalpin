@@ -269,6 +269,7 @@ def test_bad_spend_cap_exits_2_before_any_work(
             ["--suite", "b", "--suite", "a", "--max-cost", "1.50", "--max-calls", "3"],
             {"suites": ["b", "a"], "max_cost": Decimal("1.50"), "max_calls": 3},
         ),
+        (["--all"], {"suites": [], "max_cost": None, "max_calls": None, "replace_all": True}),
     ],
 )
 def test_arguments_reach_the_pipeline(
@@ -285,7 +286,7 @@ def test_arguments_reach_the_pipeline(
     assert cli.main(["record", "--config", str(config), *args]) == 0
     assert seen.pop("environ") is os.environ
     assert callable(seen.pop("emit"))
-    assert seen == {"config": config, **expected}
+    assert seen == {"config": config, "replace_all": False, **expected}
 
 
 def test_bad_config_exits_2(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
