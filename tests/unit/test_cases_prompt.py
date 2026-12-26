@@ -294,6 +294,14 @@ def test_unknown_key(tmp_path: Path) -> None:
     assert line == "error: cases/c.jsonl: line 1: extra: Extra inputs are not permitted"
 
 
+def test_unknown_key_near_a_valid_key_has_a_hint(tmp_path: Path) -> None:
+    line = one_line(tmp_path, '{"id": "q-001", "vars": {}, "expect": "4"}\n')
+    assert line == (
+        "error: cases/c.jsonl: line 1: expect: "
+        "Extra inputs are not permitted; did you mean `expected`?"
+    )
+
+
 @pytest.mark.parametrize("bad_id", ["Q-001", "-q", "_q", "", "q 1", "a" * 81])
 def test_bad_id(tmp_path: Path, bad_id: str) -> None:
     line = one_line(tmp_path, f'{{"id": "{bad_id}", "vars": {{}}}}\n')
@@ -482,6 +490,14 @@ def test_prompt_unknown_key(tmp_path: Path) -> None:
     text = "messages:\n  - role: user\n    content: hi\n    name: x\n"
     assert prompt_lines(tmp_path, text) == [
         "error: prompts/p.yaml: messages[0].name: Extra inputs are not permitted"
+    ]
+
+
+def test_prompt_unknown_key_near_a_valid_key_has_a_hint(tmp_path: Path) -> None:
+    text = "messages:\n  - role: user\n    content: hi\n    contents: x\n"
+    assert prompt_lines(tmp_path, text) == [
+        "error: prompts/p.yaml: messages[0].contents: "
+        "Extra inputs are not permitted; did you mean `content`?"
     ]
 
 
