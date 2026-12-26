@@ -22,12 +22,9 @@ from evalpin.errors import (
     EvalpinError,
     ExitCode,
     Findings,
-    InternalError,
     KeyMaterialError,
     LiveRulesError,
-    PathSafetyError,
     ProviderFailure,
-    TemplateError,
     UsageError,
     error_lines,
     exit_code,
@@ -159,10 +156,8 @@ def test_exit_code_all_128_combinations() -> None:
 USAGE_SUBCLASSES: list[type[EvalpinError]] = [
     CliUsageError,
     ConfigError,
-    TemplateError,
     BaseRefError,
     LiveRulesError,
-    PathSafetyError,
     KeyMaterialError,
 ]
 
@@ -176,8 +171,6 @@ def test_hierarchy_relations() -> None:
     assert not issubclass(BudgetExceeded, UsageError)
     assert issubclass(ProviderFailure, EvalpinError)
     assert not issubclass(ProviderFailure, UsageError)
-    assert issubclass(InternalError, Exception)
-    assert not issubclass(InternalError, EvalpinError)
 
 
 EXIT_CODES_BY_CLASS: list[tuple[type[Exception], ExitCode]] = [
@@ -185,14 +178,11 @@ EXIT_CODES_BY_CLASS: list[tuple[type[Exception], ExitCode]] = [
     (UsageError, ExitCode.USAGE_ERROR),
     (CliUsageError, ExitCode.USAGE_ERROR),
     (ConfigError, ExitCode.USAGE_ERROR),
-    (TemplateError, ExitCode.USAGE_ERROR),
     (BaseRefError, ExitCode.USAGE_ERROR),
     (LiveRulesError, ExitCode.USAGE_ERROR),
-    (PathSafetyError, ExitCode.USAGE_ERROR),
     (KeyMaterialError, ExitCode.USAGE_ERROR),
     (BudgetExceeded, ExitCode.BUDGET_EXCEEDED),
     (ProviderFailure, ExitCode.PROVIDER_ERROR),
-    (InternalError, ExitCode.INTERNAL_ERROR),
 ]
 
 
@@ -203,12 +193,6 @@ def test_class_exit_code(cls: type[Exception], expected: ExitCode) -> None:
 
 def test_no_hook_error() -> None:
     assert not hasattr(errors, "HookError")
-
-
-def test_internal_error_is_plain_exception() -> None:
-    exc = InternalError("boom")
-    assert str(exc) == "boom"
-    assert exc.exit_code is ExitCode.INTERNAL_ERROR
 
 
 def test_provider_failure_keeps_cause() -> None:
@@ -223,9 +207,7 @@ def test_provider_failure_keeps_cause() -> None:
 
 
 def test_attributes_are_kept() -> None:
-    exc = TemplateError(
-        "undefined variable", where='case "qa/q-003"', why="No such key", fix="Add it"
-    )
+    exc = UsageError("undefined variable", where='case "qa/q-003"', why="No such key", fix="Add it")
     assert (exc.what, exc.where, exc.why, exc.fix) == (
         "undefined variable",
         'case "qa/q-003"',
