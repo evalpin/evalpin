@@ -91,9 +91,9 @@ def test_record_then_check_passes_and_writes_nothing_more(project: Path) -> None
     assert first.returncode == 3
     assert "\nMISSING  all 2 cases of qa: no recording\n" in first.stdout
 
-    recorded = evalpin(project, "record")
-    assert recorded.returncode == 0
-    assert "(2 of 2 recordings written, 2 calls, $0.00)\n" in recorded.stdout
+    result_of_record = evalpin(project, "record")
+    assert result_of_record.returncode == 0
+    assert "(2 of 2 recordings written, 2 calls, $0.00)\n" in result_of_record.stdout
     files = tree(project)
     assert {name for name in files if name.startswith(".evalpin/")} == {
         ".evalpin/recordings/qa/q-001.json",
@@ -123,10 +123,10 @@ def test_contains_grader_next_to_an_exact_grader(project: Path) -> None:
         "gate: {min: 0.5}}\n      - {id: has-answer, type: contains, gate: {min: 1}}\n",
     )
     (project / "evalpin.yaml").write_text(config, encoding="utf-8")
-    recorded = evalpin(project, "record")
-    assert recorded.returncode == 0
+    result_of_record = evalpin(project, "record")
+    assert result_of_record.returncode == 0
     scores = "score  qa/exact-answer  0.5000\nscore  qa/has-answer    1.0000\n"
-    assert scores in recorded.stdout
+    assert scores in result_of_record.stdout
     result = evalpin(project, "check")
     assert result.returncode == 0
     assert "PASS   qa/has-answer    1.0000  1.0000  1.0000  -\n" in result.stdout
