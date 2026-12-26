@@ -56,6 +56,7 @@ def test_readme_links_are_absolute_and_resolve() -> None:
     assert [t for t in targets if not t.startswith(("https://", "#"))] == []
     local = [t.removeprefix(BLOB) for t in targets if t.startswith(BLOB)]
     pages = {f"docs/{page.name}" for page in (ROOT / "docs").glob("*.md")}
+    pages.remove("docs/index.md")  # the home page of the docs site, a list of the other pages
     assert pages <= {target.partition("#")[0] for target in local}
     for target in [*local, *(f"README.md{t}" for t in targets if t.startswith("#"))]:
         name, _, anchor = target.partition("#")
