@@ -22,6 +22,7 @@ from evalpin.record_events import (
     Planned,
     RecordEvent,
     Warned,
+    again_text,
 )
 from evalpin.record_text import (
     RecordOutput,
@@ -113,7 +114,9 @@ def _headline(output: RecordOutput, code: int, error: EvalpinError | None) -> tu
     if error is not None:
         return title, _sentence(safe(error.what))
     if code == INTERRUPTED_EXIT_CODE:
-        return title, "You stopped the run. Record again to continue."
+        plan = output.progress.plan
+        again = again_text(plan is not None and plan.replace_all)
+        return title, f"You stopped the run. {again}"
     if code != ExitCode.OK:
         return title, "An error in evalpin stopped the run."
     if plan is not None and plan.dry_run:
