@@ -566,7 +566,7 @@ def run_record(
         replace_all=replace_all,
         dry_run=dry_run,
     )
-    if replace_all and len(planned) > ledger.max_calls:
+    if replace_all and not dry_run and len(planned) > ledger.max_calls:
         # Each new run starts from the first case, so it can never replace all recordings.
         emit(event)
         raise BudgetExceeded(

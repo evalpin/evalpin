@@ -198,9 +198,8 @@ evalpin does not delete these files. Delete them yourself, for example with `git
 - The two caps are in [Live](#live). A run that reaches a cap stops with exit 4. See
   [how to continue](#exit-codes).
 - `--dry-run` needs no API key and no spend cap. If there is a spend cap and the highest possible cost is above
-  it, the exit code is 4. A dry run looks at the call cap only with `--all`: exit 4 if the cap is below the
-  number of cases. It does not test the key, the [permitted hosts](#providers), or the permission to write. So a
-  usual run can still stop before its first call.
+  it, the exit code is 4. A dry run does not test the key, the [permitted hosts](#providers), the call cap, or
+  the permission to write. So a usual run can still stop before its first call.
 - `record` does not apply the gate. Run `evalpin check` after it.
 
 The output has these parts:
@@ -427,7 +426,8 @@ These limits apply to `record` only.
 | `timeout_s` | No | The maximum time of one call in seconds. More than 0, and not more than 2147483 (24 days). Default: 60. |
 
 A run that calls an `openai-compatible` provider needs all these items. If one is missing, `record`
-makes no call (exit 2). With `--dry-run`, the first and the last item are not necessary.
+makes no call (exit 2). With `--dry-run`, the spend cap, the API key, and a permitted
+host are not necessary.
 
 - A spend cap.
 - `max_tokens` or `max_completion_tokens` in `params`, 1 or more. If both are set, the cost
@@ -812,7 +812,7 @@ Causes of exit 2:
 - `record` cannot write a file, or a folder in the path of `--config` is a [symbolic link](#evalpin-record).
 
 After exit 4, exit 5, or Ctrl-C, the complete recordings stay, and the score file does not change. Run
-`evalpin record` again to continue. It makes calls only for the other cases. 
+`evalpin record` again to continue. It makes calls only for the other cases.
 After a stop with `--all`, the recordings that the run did not reach are the old ones. Then there are two ways:
 
 - Run `evalpin record` to continue with the stale and missing cases. It keeps the old recordings that are fresh.

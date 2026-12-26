@@ -171,23 +171,16 @@ def test_the_plan_says_if_a_new_run_starts_from_the_first_case(
     assert events[0].replace_all is replace_all
 
 
-@pytest.mark.parametrize(
-    ("cap", "code", "text"),
-    [
-        ("6", 0, "result: exit 0 OK (dry run, 6 calls, at most $0.00 with no retry)"),
-        ("5", 4, "result: exit 4 BUDGET_EXCEEDED (dry run, 6 calls, at most $0.00 with no retry)"),
-    ],
-)
+@pytest.mark.parametrize(("cap", "code"), [("6", 0), ("5", 4)])
 def test_a_dry_run_counts_all_cases_and_changes_no_file(
     tmp_path: Path,
     config: str,
     cap: str,
     code: int,
-    text: str,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """All recordings are fresh. The exit code is the one that the usual run has for the cap."""
+    """All recordings are fresh. The dry run ignores the call cap, and the usual run does not."""
 
     def state() -> dict[Path, tuple[bytes, int]]:
         found = (path for path in tmp_path.rglob("*") if path.is_file())
@@ -198,8 +191,8 @@ def test_a_dry_run_counts_all_cases_and_changes_no_file(
     monkeypatch.setattr(evalpin.providers, "build_provider", lambda *_a, **_k: model)
     capsys.readouterr()
     args = ["record", "--all", "--max-calls", cap, "--config", config]
-    assert cli.main([*args, "--dry-run"]) == code
-    assert text in capsys.readouterr().out
+    assert cli.main([*args, "--dry-run"]) == 0
+    assert "result: exit 0 OK (dry run, 6 calls, at most $0.00 with no retry)" in capsys.readouterr().out
     assert model.calls == 0
     assert state() == before
     assert cli.main(args) == code
