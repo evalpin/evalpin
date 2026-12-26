@@ -433,7 +433,9 @@ def changed_recordings(
     """
     # A pathspec is relative to the top level, so it does not depend on config_dir.
     folder = f":(top,literal){base.prefix}{_RECORDINGS_PATH}"
-    return _changes(config_dir, base, [f"{folder}{suite}/" for suite in suites] or [folder])
+    changes = _changes(config_dir, base, [f"{folder}{suite}/" for suite in suites] or [folder])
+    # A write that stopped can leave a temporary file. No recording has such a name.
+    return tuple(change for change in changes if not change.path.rpartition("/")[2].startswith("."))
 
 
 def _changes(
