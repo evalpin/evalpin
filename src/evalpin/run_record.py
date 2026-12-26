@@ -52,6 +52,7 @@ from evalpin.record_events import (
     RecordEvent,
     Scored,
     Warned,
+    again_text,
 )
 from evalpin.recordings import (
     Fresh,
@@ -101,6 +102,12 @@ class _PlannedCall:
 class _Plan:
     project: Project  # only the selected suites
     calls: list[_PlannedCall]
+    replace_all: bool
+
+    @property
+    def again(self) -> str:
+        """Return what to do after a run that stopped."""
+        return again_text(self.replace_all)
 
 
 def _failed_attempt_cost(exc: Exception, worst: Decimal, price: ModelPrice) -> Decimal:
@@ -197,15 +204,22 @@ def _probe_write(path: Path, what: str) -> None:
 
 
 def _live_rules(
-    planned: Sequence[_PlannedCall], cap: Decimal | None, environ: Mapping[str, str]
+    planned: Sequence[_PlannedCall],
+    cap: Decimal | None,
+    environ: Mapping[str, str],
+    *,
+    dry_run: bool,
 ) -> None:
-    """Check the live rules for every planned live call. The first problem raises."""
+    """Check the live rules for every planned live call. The first problem raises.
+
+    A dry run sends nothing, so it needs no cap and no key.
+    """
     for call in planned:
         config = call.provider_config
         if not isinstance(config, OpenAICompatibleProviderConfig):
             continue
         where = f'suite "{call.suite}"'
-        if cap is None:
+        if cap is None and not dry_run:
             raise LiveRulesError(
                 "a live run needs a spend cap",
                 where=where,
@@ -224,7 +238,7 @@ def _live_rules(
                 where=where,
                 fix=f'Add the model to prices of the provider "{call.provider_id}".',
             )
-        problem = _key_problem(call.provider_id, config, environ)
+        problem = None if dry_run else _key_problem(call.provider_id, config, environ)
         if problem is not None:
             raise LiveRulesError(
                 f'the API key of the provider "{call.provider_id}" cannot be used',
@@ -270,7 +284,9 @@ def _refuse_link_to_config(config: Path) -> None:
         )
 
 
-def _plan(config: Path, suites: Sequence[str], environ: Mapping[str, str]) -> _Plan:
+def _plan(
+    config: Path, suites: Sequence[str], environ: Mapping[str, str], *, replace_all: bool
+) -> _Plan:
     project = load_project(config, suites=suites)
     config_data = project.loaded.config
     # Before any prompt is rendered, because an error can show the text of a prompt.
@@ -293,7 +309,9 @@ def _plan(config: Path, suites: Sequence[str], environ: Mapping[str, str]) -> _P
                     why=exc.why or exc.what,
                 ) from None
             path = recording_path(project.loaded.root, suite.name, case.id)
-            if isinstance(classify(path, key), Fresh):
+            # Also with --all: this read refuses a symbolic link before the first call.
+            status = classify(path, key)
+            if isinstance(status, Fresh) and not replace_all:
                 continue
             # Send the values that the key hashes (the messages are normalized already). So two
             # configs with the same key send the same text.
@@ -317,7 +335,7 @@ def _plan(config: Path, suites: Sequence[str], environ: Mapping[str, str]) -> _P
                     display,
                 )
             )
-    return _Plan(project=project, calls=planned)
+    return _Plan(project=project, calls=planned, replace_all=replace_all)
 
 
 def _read_old_scores(plan: _Plan) -> scorefile.ScoreFile | None:
@@ -371,14 +389,14 @@ def _finish(plan: _Plan, old: scorefile.ScoreFile | None, emit: _Emit) -> None:
     emit(Scored(metrics, changed))
 
 
-def _stop_error(ledger: Ledger, worst: Decimal) -> BudgetExceeded | None:
+def _stop_error(ledger: Ledger, worst: Decimal, again: str) -> BudgetExceeded | None:
     """Return the error if a cap does not permit the next call."""
     stop = ledger.stop_reason(worst)
     if stop is StopReason.CALL_CAP:
         return BudgetExceeded(
             "the call cap is reached",
             why=f"the run made {ledger.attempts} of {ledger.max_calls} calls",
-            fix="Run record again to continue. Use --max-calls to raise the cap.",
+            fix=f"{again} Use --max-calls to raise the cap.",
         )
     if stop is StopReason.SPEND_CAP:
         cap = ledger.max_cost_usd
@@ -388,13 +406,13 @@ def _stop_error(ledger: Ledger, worst: Decimal) -> BudgetExceeded | None:
                 f"spent {usd(ledger.spent_usd)} of {'no cap' if cap is None else usd(cap)}; "
                 f"the next call can cost up to {usd(worst)}"
             ),
-            fix="Run record again with a higher --max-cost to continue.",
+            fix=f"{again} Use --max-cost to raise the cap.",
         )
     return None
 
 
 def _call(
-    call: _PlannedCall, worst: Decimal, provider: "Provider", ledger: Ledger
+    call: _PlannedCall, worst: Decimal, provider: "Provider", ledger: Ledger, again: str
 ) -> tuple[Usage | None, Decimal]:
     """Make one call and write its recording. The ledger gets the cost, also after an error."""
     import evalpin.providers as providers  # lazy import
@@ -409,7 +427,7 @@ def _call(
             f"{where}: the provider call failed",
             cause=exc,
             why=str(exc),
-            fix="Run record again to continue with the missing cases.",
+            fix=again,
         ) from None
     except BaseException:
         # Ctrl-C or a bug: the request can have gone out, so the ledger
@@ -426,7 +444,7 @@ def _call(
             f"{where}: the provider response cannot be stored",
             cause=exc,
             why=str(exc),
-            fix="Run record again to continue with the missing cases.",
+            fix=again,
         ) from None
     # A reply can hold the key. Then the file is not written (exit 2).
     ensure_no_secret(recording_bytes(recording).decode("utf-8"), where=call.display)
@@ -445,8 +463,14 @@ def run_record(
     max_calls: int | None,
     environ: Mapping[str, str],
     emit: _Emit,
+    replace_all: bool = False,
+    dry_run: bool = False,
 ) -> RecordResult:
     """Record each case whose recording is stale or missing, then write the score file.
+
+    ``replace_all`` also records the cases with a fresh recording.
+
+    ``dry_run`` stops after the estimate: no call, no file, and no folder.
 
     A run that stops (exit 4 or 5) does not write the score file. It keeps its recordings, and
     ``emit`` gets ``CallsEnded`` for each run that starts to call.
@@ -456,11 +480,11 @@ def run_record(
     if max_calls is not None and max_calls < 1:
         raise CliUsageError("--max-calls must be at least 1", fix="Use a number of 1 or more.")
     _refuse_link_to_config(config)
-    plan = _plan(config, suites, environ)
+    plan = _plan(config, suites, environ, replace_all=replace_all)
     planned = plan.calls
     live = plan.project.loaded.config.live
     cap = max_cost if max_cost is not None else live.max_cost_usd
-    _live_rules(planned, cap, environ)
+    _live_rules(planned, cap, environ, dry_run=dry_run)
     _refuse_keys_in_requests(planned)
     old_scores = _read_old_scores(plan)
     ledger = Ledger(
@@ -474,7 +498,17 @@ def run_record(
         providers=_live_providers(planned),
         worst_case_usd=estimate,
         cap_usd=cap,
+        replace_all=replace_all,
+        dry_run=dry_run,
     )
+    if replace_all and not dry_run and len(planned) > ledger.max_calls:
+        # Each new run starts from the first case, so it can never replace all recordings.
+        emit(event)
+        raise BudgetExceeded(
+            "the call cap is too low for --all",
+            why=f"the run needs {len(planned)} calls, and the cap is {ledger.max_calls}",
+            fix="Raise --max-calls, or use --suite to record fewer suites.",
+        )
     if cap is not None and estimate > cap:
         emit(event)
         raise BudgetExceeded(
@@ -482,12 +516,15 @@ def run_record(
             why=f"the planned calls can cost up to {usd(estimate)}; the cap is {usd(cap)}",
             fix="Raise --max-cost or record fewer suites.",
         )
+    if dry_run:
+        emit(event)
+        return RecordResult(calls=0, cost_usd=Decimal(0), recordings_written=0)
     if planned:
         for call in planned:
             _probe_write(call.path, f"recording {call.display}")
         _probe_write(score_file_path(plan.project.loaded.root), _score_file_name(plan))
     emit(event)
-    written = _call_all(planned, worst_cases, ledger, environ, emit) if planned else 0
+    written = _call_all(plan, worst_cases, ledger, environ, emit) if planned else 0
     _finish(plan, old_scores, emit)
     return RecordResult(
         calls=ledger.attempts, cost_usd=ledger.spent_usd, recordings_written=written
@@ -495,7 +532,7 @@ def run_record(
 
 
 def _call_all(
-    planned: Sequence[_PlannedCall],
+    plan: _Plan,
     worst_cases: Sequence[Decimal],
     ledger: Ledger,
     environ: Mapping[str, str],
@@ -508,20 +545,20 @@ def _call_all(
     written = 0
     try:
         try:
-            for call in planned:
+            for call in plan.calls:
                 if call.provider_id not in built:
                     built[call.provider_id] = providers.build_provider(
                         call.provider_config, environ=environ
                     )
-            for call, worst in zip(planned, worst_cases, strict=True):
-                stop = _stop_error(ledger, worst)
+            for call, worst in zip(plan.calls, worst_cases, strict=True):
+                stop = _stop_error(ledger, worst, plan.again)
                 if stop is not None:
                     raise stop
                 emit(CallStarted(call.suite, call.case_id))
                 ledger.count_attempt()
                 before = ledger.spent_usd
                 try:
-                    usage, cost = _call(call, worst, built[call.provider_id], ledger)
+                    usage, cost = _call(call, worst, built[call.provider_id], ledger, plan.again)
                 except BaseException:
                     spent = ledger.spent_usd
                     emit(CallFailed(call.suite, call.case_id, spent - before, spent))
