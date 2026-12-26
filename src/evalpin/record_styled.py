@@ -6,6 +6,7 @@ Both forms have the facts of ``record_text``, and the same last line.
 import os
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Final, TextIO
 
 from rich.text import Text
@@ -143,11 +144,12 @@ def _suite_mark(calls: SuiteCalls, stop: _State) -> tuple[str, Tone]:
     return (stop.symbol, stop.tone) if calls.calls else ("·", NEUTRAL)
 
 
-def _failed_text(event: CallFailed) -> str:
+def _failed_text(event: CallFailed, case_usd: Decimal) -> str:
+    """Return the cost of all attempts of the case, not only of the last one."""
     name = f"{event.suite}/{event.case_id}"
-    if not event.cost_usd:
-        return f"{name} has no recording. The provider bills nothing for this call."
-    return f"{name} has no recording. The total has {usd(event.cost_usd)} for this call."
+    if not case_usd:
+        return f"{name} has no recording. The provider bills nothing for this case."
+    return f"{name} has no recording. The total has {usd(case_usd)} for this case."
 
 
 # ---------------------------------------------------------------- terminal
@@ -268,7 +270,8 @@ class TerminalOutput(RecordOutput):
             rows.append(row)
         if (failed := self.progress.failed) is not None:
             room = self._width - first
-            rows += [Text(" " * first + x, SOFT) for x in wrap(safe(_failed_text(failed)), room)]
+            text = safe(_failed_text(failed, self.progress.case_usd))
+            rows += [Text(" " * first + x, SOFT) for x in wrap(text, room)]
         return rows
 
     def _score_rows(self) -> list[Text]:

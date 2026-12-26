@@ -56,6 +56,7 @@ class Progress:
     suites: dict[str, SuiteCalls] = field(default_factory=dict)
     spent_usd: Decimal = Decimal(0)
     failed: CallFailed | None = None
+    case_usd: Decimal = Decimal(0)  # the failed attempts of the current case
     scored: Scored | None = None
 
     def add(self, event: RecordEvent) -> None:
@@ -69,6 +70,7 @@ class Progress:
                 calls = self.suites[event.suite]
                 calls.written += 1
                 calls.cost_usd += event.cost_usd
+                self.case_usd = Decimal(0)
                 if event.usage is not None:
                     calls.has_usage = True
                     calls.tokens_in += event.usage.input_tokens
@@ -78,11 +80,13 @@ class Progress:
                 calls = self.suites[event.suite]
                 calls.retried += 1
                 calls.cost_usd += event.cost_usd
+                self.case_usd += event.cost_usd
                 self.spent_usd = event.spent_usd
             case CallFailed():
                 calls = self.suites[event.suite]
                 calls.failed += 1
                 calls.cost_usd += event.cost_usd
+                self.case_usd += event.cost_usd
                 self.failed = event
                 self.spent_usd = event.spent_usd
             case Scored():

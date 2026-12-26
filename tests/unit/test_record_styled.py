@@ -161,7 +161,7 @@ def test_a_stopped_run_shows_each_suite_and_the_cost_of_the_failed_call() -> Non
         "✕ STOP  1 of 5 recordings are written.",  # the error comes after it
         "✕ qa  1 of 3 recordings  10 in, 2 out  $0.02",
         "· triage  0 of 2 recordings  no usage  $0.00",
-        "qa/c-2 has no recording. The total has $0.01 for this call.",
+        "qa/c-2 has no recording. The total has $0.01 for this case.",
         "result: exit 5 PROVIDER_ERROR (1 of 5 recordings written, 2 calls, $0.02)",
     ]
     assert words("\n".join(output.error_lines(DOWN))) == [
@@ -312,6 +312,56 @@ def test_the_live_line_shows_the_wait_before_a_retry(width: int) -> None:
     assert line == f"  call 2 of 3  spent $0.02 of $0.05  HTTP 503, retry 1 of 3 in 2 s  {name}"
     output.show(CallStarted("qa", "c-2"))
     assert "retry" not in screen_text(parts).split("\n")[-1]
+
+
+@pytest.mark.parametrize(
+    ("costs", "money", "text"),
+    [
+        ([CENT, CENT, D(0)], "$0.04", "The total has $0.02 for this case."),
+        ([CENT, CENT], "$0.04", "The total has $0.02 for this case."),
+        ([D(0), D(0)], "$0.02", "The provider bills nothing for this case."),
+    ],
+    ids=["5xx-5xx-429", "5xx-5xx", "429-429"],
+)
+def test_the_money_of_a_failed_case_has_all_its_attempts(
+    costs: list[Decimal], money: str, text: str
+) -> None:
+    """Case c-1 has a retry with a cost too. The row has this cost, but the text for c-2 has not."""
+    events: list[RecordEvent] = [
+        plan(("qa", 3)),
+        CallStarted("qa", "c-1"),
+        CallRetried("qa", "c-1", 503, 1, 3, 2, CENT, CENT),
+        CallStarted("qa", "c-1"),
+        CallDone("qa", "c-1", Usage(10, 2), CENT, CENT * 2),
+    ]
+    spent = CENT * 2
+    for n, cost in enumerate(costs, start=1):
+        spent += cost
+        events.append(CallStarted("qa", "c-2"))
+        if n < len(costs):
+            events.append(CallRetried("qa", "c-2", 503, n, 3, 2, cost, spent))
+        else:
+            events.append(CallFailed("qa", "c-2", cost, spent))
+    parts: list[str] = []
+    run(terminal(parts, live=False), [*events, CallsEnded()], 5, DOWN)
+    shown = words("".join(parts))
+    row = next(line for line in shown if "of 3 recordings" in line and "qa " in line)
+    assert row.endswith(money), shown
+    assert f"qa/c-2 has no recording. {text}" in shown
+
+
+def test_a_stop_in_the_first_wait_marks_the_suite() -> None:
+    """The suite has a call, so its mark is the one of the stop, and not the point of no call."""
+    parts: list[str] = []
+    events: list[RecordEvent] = [
+        plan(("qa", 2), ("triage", 1)),
+        CallStarted("qa", "c-2"),
+        RETRIED,
+        CallsEnded(),
+    ]
+    run(terminal(parts, live=False), events, 130, None)
+    rows = [line.split()[:2] for line in words("".join(parts))]
+    assert [row for row in rows if row[-1] in ("qa", "triage")] == [["◷", "qa"], ["·", "triage"]]
 
 
 def test_a_retry_counts_as_a_call_and_has_a_line_in_a_log() -> None:
