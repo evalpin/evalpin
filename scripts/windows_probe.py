@@ -153,6 +153,29 @@ def main() -> None:
     fact("5 results", counts)
     fact("5 the file outside was changed", bad)
 
+    project, outside = fresh("nul")
+    os.chdir(project)
+    for text in ("NUL", "nul", "out/NUL", str(project / "NUL"), r"\\.\NUL"):
+        path = Path(text)
+        try:
+            fd = os.open(path, FLAGS, 0o666)
+        except OSError as exc:
+            fact(f"7 open {text}", f"{type(exc).__name__} {exc.strerror}")
+            continue
+        info = os.fstat(fd)
+        fact(f"7 fstat {text}", (oct(info.st_mode), info.st_dev, info.st_ino))
+        try:
+            other = os.lstat(path)
+            fact(f"7 lstat {text}", (oct(other.st_mode), other.st_dev, other.st_ino))
+        except OSError as exc:
+            fact(f"7 lstat {text}", f"{type(exc).__name__} {exc.strerror}")
+        try:
+            fact(f"7 write {text}", os.write(fd, b"new"))
+        except OSError as exc:
+            fact(f"7 write {text}", f"{type(exc).__name__} {exc.strerror}")
+        os.close(fd)
+    fact("7 the files after it", sorted(str(p.relative_to(project)) for p in project.rglob("*")))
+
     for name in ("CON", "NUL", "out/r.md:stream"):
         project, outside = fresh("name")
         try:
