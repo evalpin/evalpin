@@ -39,6 +39,7 @@ SUITE_NAME_PATTERN: Final = r"^[a-z][a-z0-9-]{0,39}$"
 GRADER_ID_PATTERN: Final = r"^[a-z][a-z0-9-]{0,39}$"
 DEFAULT_FAKE_REPLY: Final = "fake reply"
 DEFAULT_MAX_CALLS: Final = 1000
+DEFAULT_RETRIES: Final = 3
 DEFAULT_TIMEOUT_S: Final = 60
 # A socket counts its timeout in milliseconds in 32 bits. A larger value is an OverflowError.
 MAX_TIMEOUT_S: Final = 2_147_483
@@ -110,6 +111,7 @@ class LiveConfig(_Model):
 
     max_cost_usd: Money | None = Field(default=None, gt=0, allow_inf_nan=False)
     max_calls: int = Field(default=DEFAULT_MAX_CALLS, ge=1)
+    retries: int = Field(default=DEFAULT_RETRIES, ge=0, le=10)
     timeout_s: float = Field(default=DEFAULT_TIMEOUT_S, gt=0, le=MAX_TIMEOUT_S, allow_inf_nan=False)
 
 

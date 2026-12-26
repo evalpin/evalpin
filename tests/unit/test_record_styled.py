@@ -15,6 +15,7 @@ from evalpin.messages import Usage
 from evalpin.record_events import (
     CallDone,
     CallFailed,
+    CallRetried,
     CallsEnded,
     CallStarted,
     LiveProvider,
@@ -140,7 +141,7 @@ def test_a_complete_run_in_a_terminal(width: int) -> None:
     assert " ".join(words("".join(parts))) == " ".join(
         [
             "evalpin record  3 calls",
-            "highest possible cost $0.04, spend cap $0.05",
+            "highest possible cost $0.04 with no retry, spend cap $0.05",
             "provider acme: host api.example.com, key from providers.acme.api_key_env",
             "✓ DONE  3 of 3 recordings are written. The cost is $0.03 of $0.05.",
             "✓ qa  3 of 3 recordings  30 in, 6 out  $0.03",
@@ -267,6 +268,30 @@ def test_the_live_line_shows_the_call_and_the_cost_until_now() -> None:
     )
 
 
+RETRIED: Final = CallRetried("qa", "c-2", 503, 1, 3, 2, CENT, CENT * 2)
+
+
+@pytest.mark.parametrize("width", WIDTHS)
+def test_the_live_line_shows_the_wait_before_a_retry(width: int) -> None:
+    parts: list[str] = []
+    output = terminal(parts, width)
+    for event in [plan(("qa", 3)), *calls("qa", 1, 1), CallStarted("qa", "c-2"), RETRIED]:
+        output.show(event)
+    line = re.sub("[━─]+ *", "", screen_text(parts).split("\n")[-1])
+    name = "…c-2" if width == 72 else "qa/c-2"
+    assert line == f"  call 2 of 3  spent $0.02 of $0.05  HTTP 503, retry 1 of 3 in 2 s  {name}"
+    output.show(CallStarted("qa", "c-2"))
+    assert "retry" not in screen_text(parts).split("\n")[-1]
+
+
+def test_a_retry_counts_as_a_call_and_has_a_line_in_a_log() -> None:
+    events = [plan(("qa", 1)), CallStarted("qa", "c-2"), RETRIED, *calls("qa", 1, 1), CallsEnded()]
+    lines: list[str] = []
+    run(LogOutput(lines.append), events, 0, None)
+    assert "RETRY  qa/c-2  HTTP 503, retry 1 of 3 in 2 s  $0.01" in words("\n".join(lines))
+    assert plain(lines[-1])[-1].endswith("(1 of 1 recording written, 2 calls, $0.01)")
+
+
 @pytest.mark.parametrize("width", WIDTHS)
 @pytest.mark.parametrize("cost", ["0.01", "0.000000075", "12.000000075", "1234567.000000075"])
 def test_the_live_line_is_never_wider_than_the_terminal(width: int, cost: str) -> None:
@@ -345,7 +370,7 @@ def test_the_log_has_one_line_for_each_call() -> None:
     run(LogOutput(lines.append), [*STOPPED[:-1], Warned("provider acme"), CallsEnded()], 5, DOWN)
     assert plain("\n".join(lines)) == [
         "evalpin record  5 calls",
-        "highest possible cost $0.04, spend cap $0.05",
+        "highest possible cost $0.04 with no retry, spend cap $0.05",
         "provider acme: host api.example.com, key from providers.acme.api_key_env",
         "",
         " \u2713  qa/c-1      10 in, 2 out  $0.01",

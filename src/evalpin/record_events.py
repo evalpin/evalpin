@@ -48,6 +48,20 @@ class CallDone:
 
 
 @dataclass(frozen=True, slots=True)
+class CallRetried:
+    """One attempt failed, and the next one comes after a wait. ``retry`` is its number."""
+
+    suite: str
+    case_id: str
+    status: int
+    retry: int
+    retries: int
+    wait_s: int
+    cost_usd: Decimal
+    spent_usd: Decimal
+
+
+@dataclass(frozen=True, slots=True)
 class CallFailed:
     """One call gave no recording. ``cost_usd`` is what the provider can have charged for it."""
 
@@ -77,4 +91,6 @@ class Scored:
     changed: bool
 
 
-type RecordEvent = Planned | CallStarted | CallDone | CallFailed | Warned | CallsEnded | Scored
+type RecordEvent = (
+    Planned | CallStarted | CallDone | CallRetried | CallFailed | Warned | CallsEnded | Scored
+)
