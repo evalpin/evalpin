@@ -790,6 +790,10 @@ Causes of exit 2:
 After exit 4, exit 5, or Ctrl-C, the complete recordings stay, and the score file does not change. Run
 `evalpin record` again to continue. It makes calls only for the other cases.
 
+If the system stops the process in the middle of a write, a temporary file can stay, for example
+`.evalpin/recordings/math/.q-1.json.0123456789abcdef.tmp`. evalpin does not read it, and each recording is still
+complete. Delete this file, so that you do not commit it.
+
 The provider can give no reply text for a case at each run, for example because of a refusal. Then `record`
 stops at this case each time (exit 5), and the provider can bill each call. Move the case to the end of the
 cases file, or remove it.
