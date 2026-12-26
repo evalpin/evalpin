@@ -15,10 +15,9 @@ import tempfile
 import time
 from pathlib import Path
 
-CASES = 1000
+CASES = 1000  # for more cases, record needs a higher call cap: --max-calls
 RUNS = 5
-TARGET_S = 5.0
-LIMIT_S = 10.0  # 2 times the target, because the time on a shared runner changes
+LIMIT_S = 5.0  # about 3 times the median on a busy computer in December 2026
 
 CONFIG = """\
 version: 1
@@ -79,8 +78,7 @@ def main() -> int:
     median = statistics.median(times)
     text = (
         f"`evalpin check` with {CASES} cases: median {median:.2f} s of {RUNS} runs "
-        f"({min(times):.2f} s to {max(times):.2f} s). Target: {TARGET_S:.0f} s. "
-        f"The job fails above {LIMIT_S:.0f} s.\n"
+        f"({min(times):.2f} s to {max(times):.2f} s). The job fails above {LIMIT_S:.0f} s.\n"
     )
     sys.stdout.write(text)
     if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
