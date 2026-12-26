@@ -186,17 +186,16 @@ evalpin does not delete these files. Delete them yourself, for example with `git
 
 - `record` does not call the provider for a fresh recording. To get new replies for the same requests, use
   `--all`. It makes a call for each case, so it can cost more than a usual run.
-- A run with `--all` replaces the recordings one after the other. If it stops, the other recordings are the old
-  ones, and each file is complete. A new run with `--all` starts from the first case. So if the call cap is
-  below the number of cases, `record --all` makes no call (exit 4).
+- A run with `--all` replaces the recordings one after the other. A new run with `--all` starts from the first
+  case. So if the call cap is below the number of cases, `record --all` makes no call (exit 4).
 - A pull request can add a symbolic link. So the folders in the path of `--config` must not be links after the
   path enters a git checkout. If one is, `record` makes no call and writes nothing (exit 2). A link before
   the checkout is permitted.
 - This rule and the rule for the [report](#report) do not protect you if you go with `cd` into a folder that a
   pull request replaced by a link. evalpin then works in the target of the link, so look at the links of a pull
   request first.
-- The two caps are in [Live](#live). A run that reaches a cap stops with exit 4. Run `record` again to
-  continue.
+- The two caps are in [Live](#live). A run that reaches a cap stops with exit 4. See
+  [how to continue](#exit-codes).
 - `record` does not apply the gate. Run `evalpin check` after it.
 
 The output has these parts:
@@ -792,9 +791,11 @@ Causes of exit 2:
 - `record` cannot write a file, or a folder in the path of `--config` is a [symbolic link](#evalpin-record).
 
 After exit 4, exit 5, or Ctrl-C, the complete recordings stay, and the score file does not change. Run
-`evalpin record` again to continue. It makes calls only for the other cases. After a stop with `--all`, the
-other recordings are the old ones. If they are fresh, `evalpin record` makes no call for them and writes the
-scores.
+`evalpin record` again to continue. It makes calls only for the other cases. 
+After a stop with `--all`, the recordings that the run did not reach are the old ones. Then there are two ways:
+
+- Run `evalpin record` to continue with the stale and missing cases. It keeps the old recordings that are fresh.
+- Run `evalpin record --all` to start again. It makes each call again, also for the recordings that are new.
 
 The provider can give no reply text for a case at each run, for example because of a refusal. Then `record`
 stops at this case each time (exit 5), and the provider can bill each call. Move the case to the end of the

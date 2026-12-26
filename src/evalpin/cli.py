@@ -209,7 +209,7 @@ def record(
         typer.Option("--all", help="Replace every recording, also the fresh ones."),
     ] = False,
 ) -> int:
-    """Call providers for stale or missing recordings. Write recordings and scores."""
+    """Call providers for stale or missing recordings, or for all. Write recordings and scores."""
     cost = None if max_cost is None else _parse_max_cost(max_cost)
     # Import here, so that --version, --help and check do not load the record pipeline.
     from evalpin.record_styled import pick_output

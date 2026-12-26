@@ -8,6 +8,20 @@ from evalpin.messages import Usage
 from evalpin.scoring import MetricScore
 
 
+def again_text(replace_all: bool) -> str:
+    """Return what to do after a run that stopped.
+
+    With ``--all`` a new run cannot know which fresh recordings are new. So both ways are there: the
+    first one is cheaper, and it is sufficient if all recordings were stale.
+    """
+    if replace_all:
+        return (
+            "Run record to continue with the stale and missing cases, "
+            "or record --all to start again."
+        )
+    return "Run record again to continue."
+
+
 @dataclass(frozen=True, slots=True)
 class LiveProvider:
     """A provider that gets a key. ``key_field`` is the field of the config, never its value."""

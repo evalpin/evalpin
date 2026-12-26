@@ -52,6 +52,7 @@ from evalpin.record_events import (
     RecordEvent,
     Scored,
     Warned,
+    again_text,
 )
 from evalpin.recordings import (
     Fresh,
@@ -106,9 +107,7 @@ class _Plan:
     @property
     def again(self) -> str:
         """Return what to do after a run that stopped."""
-        if self.replace_all:  # a new run cannot continue: it does not know which files are new
-            return "The other recordings did not change. Run record --all again to replace all of them."
-        return "Run record again to continue."
+        return again_text(self.replace_all)
 
 
 def _failed_attempt_cost(exc: Exception, worst: Decimal, price: ModelPrice) -> Decimal:

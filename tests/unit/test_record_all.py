@@ -183,8 +183,22 @@ def test_a_failed_call_keeps_the_old_recordings_and_says_how_to_start_again(
     assert list(replies(tmp_path).values()) == ["new", "new", "old", "old", "old", "old"]
     assert capsys.readouterr().err == (
         "error: s1/c3: the provider call failed. HTTP 500. "
-        "The other recordings did not change. Run record --all again to replace all of them.\n"
+        "Run record to continue with the stale and missing cases, or record --all to start again.\n"
     )
+
+
+def test_a_plain_run_continues_a_stopped_run_if_all_recordings_were_stale(
+    tmp_path: Path, config: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The prompt changed, and the last of 6 calls failed. One more call is sufficient."""
+    prompt = tmp_path / "prompt.yaml"
+    prompt.write_text(prompt.read_text().replace("Say", "Write"))
+    models = [Model("new", fail_at=6), Model("new")]
+    for model, more, code in zip(models, (["--all"], []), (5, 0), strict=True):
+        monkeypatch.setattr(evalpin.providers, "build_provider", lambda *_a, _m=model, **_k: _m)
+        assert cli.main(["record", *more, "--config", config]) == code
+    assert [model.calls for model in models] == [6, 1]
+    assert set(replies(tmp_path).values()) == {"new"}
 
 
 @pytest.mark.skipif(not hasattr(signal, "SIGKILL"), reason="needs SIGKILL")
