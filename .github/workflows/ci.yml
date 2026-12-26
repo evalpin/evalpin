@@ -138,7 +138,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false # a public repository needs none to fetch the base branch
-      - uses: ./
+      - uses: $/ # the action.yml of this commit
         with:
           config: examples/quickstart/evalpin.yaml
 

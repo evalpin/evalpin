@@ -23,7 +23,6 @@ runs:
 
     # uv does not run in the checkout, so no file of the pull request changes the installation.
     - name: Install evalpin
-      id: install
       shell: bash
       working-directory: ${{ runner.temp }}
       env:
@@ -37,8 +36,8 @@ runs:
           echo "error: the input version must be an exact version, such as 0.2.0"
           exit 2
         fi
+        export UV_TOOL_DIR="$RUNNER_TEMP/evalpin/tool" UV_TOOL_BIN_DIR="$RUNNER_TEMP/evalpin/bin"
         uv tool install --no-config --force --python 3.13 "$package"
-        echo "bin=$(uv tool dir --bin)" >> "$GITHUB_OUTPUT"
 
     # In a full clone, --depth would remove the history. If the base branch is missing after this step,
     # check exits with 2 and shows the command.
@@ -57,6 +56,5 @@ runs:
     - name: Run evalpin check
       shell: bash
       env:
-        BIN: ${{ steps.install.outputs.bin }}
         CONFIG: ${{ inputs.config }}
-      run: '"$BIN/evalpin" check --config "$CONFIG"'
+      run: '"$RUNNER_TEMP/evalpin/bin/evalpin" check --config "$CONFIG"'

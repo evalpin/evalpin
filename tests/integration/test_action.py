@@ -76,8 +76,12 @@ def clone(origin: Path, *options: str) -> Path:
 def check(
     folder: Path, config: str = "evalpin.yaml", **env: str
 ) -> subprocess.CompletedProcess[str]:
-    env = {"GITHUB_BASE_REF": "main", **env}
-    return step("Run evalpin check", folder, BIN=str(BIN), CONFIG=config, **env)
+    temp = folder.parent / "temp"
+    if not temp.exists():
+        (temp / "evalpin").mkdir(parents=True)
+        (temp / "evalpin" / "bin").symlink_to(BIN)
+    env = {"GITHUB_BASE_REF": "main", "RUNNER_TEMP": str(temp), **env}
+    return step("Run evalpin check", folder, CONFIG=config, **env)
 
 
 # --- the rules of the file ---
@@ -93,8 +97,8 @@ def test_each_action_has_a_sha_and_no_input_goes_into_a_script() -> None:
 
 
 def test_the_action_runs_only_check() -> None:
-    commands = [line for s in STEPS for line in s.get("run", "").splitlines() if "/evalpin" in line]
-    assert commands == ['"$BIN/evalpin" check --config "$CONFIG"']
+    commands = [line for s in STEPS for line in s.get("run", "").splitlines() if "bin/evalpin" in line]
+    assert commands == ['"$RUNNER_TEMP/evalpin/bin/evalpin" check --config "$CONFIG"']
 
 
 def test_the_action_passes_zizmor() -> None:
@@ -113,12 +117,14 @@ def test_the_action_passes_zizmor() -> None:
 
 @pytest.fixture
 def false_uv(tmp_path: Path) -> dict[str, str]:
-    """A ``uv`` that writes its arguments to a file."""
+    """A ``uv`` that writes its arguments to a file, and installs an ``evalpin`` that does the same."""
     tools = tmp_path / "tools"
     tools.mkdir()
     uv = tools / "uv"
     uv.write_text(
-        '#!/bin/sh\nif [ "$2" = dir ]; then echo /tools/bin; else echo "$@" >> "$HOME/calls"; fi\n',
+        '#!/bin/sh\necho "$@" >> "$HOME/calls"\n'
+        '[ "$1" = check ] && exit\n'
+        'mkdir -p "$UV_TOOL_DIR" "$UV_TOOL_BIN_DIR" && cp "$0" "$UV_TOOL_BIN_DIR/evalpin"\n',
         encoding="utf-8",
     )
     uv.chmod(0o755)
@@ -126,7 +132,7 @@ def false_uv(tmp_path: Path) -> dict[str, str]:
     return {
         "PATH": f"{tools}:{os.environ['PATH']}",
         "GITHUB_ACTION_PATH": "/actions/evalpin",
-        "GITHUB_OUTPUT": str(tmp_path / "output"),
+        "RUNNER_TEMP": str(tmp_path / "temp"),
     }
 
 
@@ -136,9 +142,14 @@ def false_uv(tmp_path: Path) -> dict[str, str]:
 def test_install(false_uv: dict[str, str], tmp_path: Path, version: str, package: str) -> None:
     result = step("Install evalpin", tmp_path / "temp", VERSION=version, **false_uv)
     assert result.returncode == 0, result.stderr
-    calls = (tmp_path / "calls").read_text(encoding="utf-8")
-    assert calls == f"tool install --no-config --force --python 3.13 {package}\n"
-    assert (tmp_path / "output").read_text(encoding="utf-8") == "bin=/tools/bin\n"
+    calls = tmp_path / "calls"
+    install = f"tool install --no-config --force --python 3.13 {package}\n"
+    assert calls.read_text(encoding="utf-8") == install
+    assert not (tmp_path / ".local").exists()
+    # The last step runs the program that this step installed.
+    result = step("Run evalpin check", tmp_path / "temp", CONFIG="a b.yaml", **false_uv)
+    assert result.returncode == 0, result.stderr
+    assert calls.read_text(encoding="utf-8") == f"{install}check --config a b.yaml\n"
 
 
 @pytest.mark.parametrize(
