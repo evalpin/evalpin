@@ -97,7 +97,9 @@ def test_each_action_has_a_sha_and_no_input_goes_into_a_script() -> None:
 
 
 def test_the_action_runs_only_check() -> None:
-    commands = [line for s in STEPS for line in s.get("run", "").splitlines() if "bin/evalpin" in line]
+    commands = [
+        line for s in STEPS for line in s.get("run", "").splitlines() if "bin/evalpin" in line
+    ]
     assert commands == ['"$RUNNER_TEMP/evalpin/bin/evalpin" check --config "$CONFIG"']
 
 
