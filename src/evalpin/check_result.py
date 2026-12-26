@@ -11,6 +11,7 @@ from enum import StrEnum
 
 from evalpin.baseref import ChangedRecording
 from evalpin.errors import Findings
+from evalpin.scorefile import ScoreFile
 from evalpin.scoring import GatedMetric, UnscoredMetric
 from evalpin.stale import Change
 
@@ -115,6 +116,7 @@ class CheckResult:
     ``fix`` is the next step, or ``None`` if ``record`` does not help. ``reply_changes`` has the
     replies that are wrong now first. ``orphans`` is ``None`` if a folder cannot be read.
     ``not_checked`` has the suites that ``--suite`` leaves out.
+    ``new_scores`` is the score file that ``--write-scores`` must write.
     """
 
     suites: tuple[SuiteResult, ...]
@@ -128,6 +130,7 @@ class CheckResult:
     reply_changes: tuple[ReplyChange, ...] = ()
     orphans: tuple[str, ...] | None = ()
     not_checked: tuple[str, ...] = ()
+    new_scores: ScoreFile | None = None
 
     @property
     def now_wrong(self) -> int:

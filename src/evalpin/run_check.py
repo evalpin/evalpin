@@ -68,6 +68,7 @@ from evalpin.scoring import (
 from evalpin.stale import Change, find_changes
 
 RECORD_HINT = "Run `evalpin record`, then commit the files in .evalpin/."
+WRITE_HINT = "Run `evalpin check --write-scores`, then commit .evalpin/scores.json."
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,6 +179,9 @@ def evaluate(project: Project) -> Evaluation:
             for grader in files.suite.graders
         )
     return Evaluation(cases=evaluated, metrics=tuple(metrics))
+
+
+_Scores = scorefile.ScoreFile | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -524,6 +528,7 @@ def run_check(
     base_ref: str | None,
     report_md: Path | None,
     report_json: Path | None = None,
+    write_scores: bool = False,
     emit: Callable[[str], None],
     environ: Mapping[str, str] | None = None,
     form: Callable[[CheckResult], Iterable[str]] = plain_lines,
@@ -535,7 +540,8 @@ def run_check(
     config, the files, the score file, or the base ref.
 
     The Markdown report goes to ``report_md`` and to the file that ``GITHUB_STEP_SUMMARY`` names.
-    The JSON report goes to ``report_json``.
+    The JSON report goes to ``report_json``. With ``write_scores``, the new scores replace the score
+    file. This is the last write, so a run with exit code 2 does not change the file.
     A run that stops with an error writes a report with the error. A report file that cannot be
     written is exit code 2. A bug in the report code is only a warning.
     """
@@ -546,7 +552,9 @@ def run_check(
         try:
             files.refuse_own_files()
             ref = baseref.resolve_base_ref(base_ref, env)
-            return _check(files, suites, ref, emit, form)
+            if write_scores:
+                paths.refuse_link_to_config(config, "write scores")
+            return _check(files, suites, ref, emit, form, new_scores=write_scores)
         except Exception as exc:
             for warning in files.write_error(exc):
                 with contextlib.suppress(Exception):  # the first error can come from emit
@@ -554,13 +562,73 @@ def run_check(
             raise
 
 
-def collect(project: Project, suites: Sequence[str], ref: str | None) -> CheckResult:
-    """Compare and score the project, and return all facts. This function prints nothing."""
+def score_file_name(root: Path) -> str:
+    """Return the name of the score file for an error."""
+    return f"score file {paths.score_file_path(root).relative_to(root).as_posix()}"
+
+
+def write_scores(root: Path, new: scorefile.ScoreFile) -> bool:
+    """Write the score file if a compared field changed. Return whether it changed."""
+    try:
+        return scorefile.write_if_changed(paths.score_file_path(root), new)
+    except OSError as exc:
+        raise paths.cannot_write(score_file_name(root), exc) from None
+
+
+def _read_scores(project: Project, evaluation: Evaluation, *, replace: bool) -> _Scores:
+    """Read the score file. With ``replace``, a damaged file is the same as no file.
+
+    ``replace`` needs new scores for all suites of the config. If not, the entries that only the
+    damaged file has would go.
+    """
+    try:
+        return scorefile.read_score_file(paths.score_file_path(project.loaded.root))
+    except scorefile.ScoreFileError:
+        if replace and len(evaluation.scored_suites) == len(project.loaded.config.suites):
+            return None
+        raise
+
+
+def _new_scores(
+    project: Project, evaluation: Evaluation, committed: _Scores
+) -> tuple[_Scores, list[Note]]:
+    """Return the file that ``--write-scores`` must write, if it changes, and the notices."""
+    if committed is None and not evaluation.metrics:
+        return None, []
+    new = scorefile.updated(
+        committed,
+        scorefile.from_metrics(evaluation.metrics),
+        config_suites=[suite.name for suite in project.loaded.config.suites],
+    )
+    notes: list[Note] = []
+    scored = set(evaluation.scored_suites)
+    kept = [f.suite.name for f in project.suites if f.suite.name in new.suites.keys() - scored]
+    if kept:
+        reason = "a recording is stale or missing"
+        notes.append(
+            _notice(f"the score file keeps the old scores, because {reason} {path_list(kept)}")
+        )
+    if committed is not None and scorefile.compared_fields(committed) == scorefile.compared_fields(
+        new
+    ):
+        return None, notes
+    notes.append(_notice("the new scores go to .evalpin/scores.json. Commit this file."))
+    return new, notes
+
+
+def collect(
+    project: Project, suites: Sequence[str], ref: str | None, *, new_scores: bool = False
+) -> CheckResult:
+    """Compare and score the project, and return all facts. This function prints and writes nothing.
+
+    With ``new_scores``, the result has the score file to write, and no differences from the old one.
+    """
     evaluation = evaluate(project)
-    committed = scorefile.read_score_file(paths.score_file_path(project.loaded.root))
+    committed = _read_scores(project, evaluation, replace=new_scores)
+    new, write_notes = _new_scores(project, evaluation, committed) if new_scores else (None, [])
     compared = _compared_suites(project, evaluation, committed, all_suites=not suites)
     differences: tuple[str, ...] = ()
-    if compared:
+    if compared and not new_scores:
         differences = scorefile.differences(
             committed, scorefile.from_metrics(evaluation.metrics), suites=compared
         )
@@ -586,11 +654,13 @@ def collect(project: Project, suites: Sequence[str], ref: str | None) -> CheckRe
             *_not_checked_notes(project, not_checked),
             *_finish_reason_notes(evaluation),
             *orphan_notes,
+            *write_notes,
         ),
-        fix=RECORD_HINT if stale or missing or differences else None,
+        fix=RECORD_HINT if stale or missing else WRITE_HINT if differences else None,
         reply_changes=reply_changes,
         orphans=orphans,
         not_checked=not_checked,
+        new_scores=new,
     )
 
 
@@ -600,9 +670,11 @@ def _check(
     ref: str | None,
     emit: Callable[[str], None],
     form: Callable[[CheckResult], Iterable[str]],
+    *,
+    new_scores: bool,
 ) -> Findings:
     project = load_project(files.config, suites=suites, on_config=files.accept)
-    result = collect(project, suites, ref)
+    result = collect(project, suites, ref, new_scores=new_scores)
     for line in form(result):
         emit(line)
     # After the console lines, so that a problem with a report does not hide the result.
@@ -625,4 +697,6 @@ def _check(
         warnings.append(report.bug_warning(exc))
     for warning in warnings:
         emit(one_line(warning))
+    if result.new_scores is not None:
+        write_scores(root, result.new_scores)
     return result.findings

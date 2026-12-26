@@ -195,8 +195,8 @@ gate:
   max_drop: 0.1   # fail if the score is more than 0.1 below the score on the base branch
 ```
 
-The score file also holds the gate. So run `evalpin record` after you change the gate, and commit
-the score file. This makes no call to the provider.
+The score file also holds the gate. So run `evalpin check --write-scores` after you change the gate, and
+commit the score file. This makes no call to the provider.
 
 `max_drop` needs a base branch. In a pull request on GitHub, evalpin reads its name from
 `GITHUB_BASE_REF`. On your computer, use `evalpin check --base-ref origin/main`. evalpin reads the

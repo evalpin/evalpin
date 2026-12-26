@@ -156,6 +156,26 @@ def atomic_write_bytes(path: Path, data: bytes) -> None:
         raise
 
 
+def cannot_write(what: str, exc: OSError) -> UsageError:
+    """Return the error for a file that cannot be written."""
+    return UsageError(
+        f"cannot write the {what}",
+        why=exc.strerror or type(exc).__name__,
+        fix="Check the permissions and the free space of the folder.",
+    )
+
+
+def refuse_link_to_config(config: Path, action: str) -> None:
+    """Raise if a pull request can decide in which folder evalpin writes."""
+    link = link_in_checkout(config.parent)
+    if link is not None:
+        raise UsageError(
+            f"cannot {action} with the config {config}",
+            why=f"{link} is a symbolic link, and a pull request can add such a link",
+            fix="Use a path with no link.",
+        )
+
+
 class RefusedOutputError(OSError):
     """evalpin does not write to an output file, because it can be the wrong file."""
 
