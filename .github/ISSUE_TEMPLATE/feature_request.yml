@@ -1,0 +1,27 @@
+name: Feature request
+description: You have a problem that evalpin does not solve.
+labels: ["type:feature", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        An issue is public. Remove private data and API keys from your text.
+
+        The maintainer reads each request, but can refuse it. Wait for a reply before you write a large change.
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What do you want to do, and what stops you? An example helps.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea
+      description: How can evalpin solve the problem? You can leave this empty.
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What you do now
+      description: Your workaround, or a different tool that solves the problem.
