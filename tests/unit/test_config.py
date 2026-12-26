@@ -413,8 +413,8 @@ def test_version_wrong_type_is_a_schema_error(tmp_path: Path, value: str) -> Non
         ),
         (
             "        type: exact\n",
-            "        type: exact\n        options: {trim: true}\n",
-            "suites[0].graders[0].options.trim",
+            "        type: exact\n        options: {lower: true}\n",
+            "suites[0].graders[0].options.lower",
         ),
     ],
 )
@@ -422,6 +422,84 @@ def test_unknown_keys(tmp_path: Path, old: str, new: str, expected_path: str) ->
     issue = single_issue(load_error(write_project(tmp_path, mutated(old, new))))
     assert issue.path == expected_path
     assert issue.problem == EXTRA_PROBLEM
+
+
+def test_unknown_key_grader_has_the_hint_graders(tmp_path: Path) -> None:
+    config_path = write_project(tmp_path, mutated("    graders:\n", "    grader:\n"))
+    assert load_error(config_path).lines() == [
+        f"error: {config_path}: suites[0].graders: Field required",
+        f"error: {config_path}: suites[0].grader: "
+        "Extra inputs are not permitted; did you mean `graders`?",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "expected_path", "hint"),
+    [
+        ("version: 1\n", "version: 1\nlives: {}\n", "lives", "live"),
+        (
+            "    type: fake\n",
+            "    type: fake\n    default_replies: x\n",
+            "providers.demo.default_replies",
+            "default_reply",
+        ),
+        (
+            "    type: fake\n",
+            "    type: fake\n    rules: [{match: a, reply: b, matches: c}]\n",
+            "providers.demo.rules[0].matches",
+            "match",
+        ),
+        ("providers:\n", "live:\n  maxCalls: 2\nproviders:\n", "live.maxCalls", "max_calls"),
+        ("    model: m1\n", "    model: m1\n    PARAMS: {}\n", "suites[0].PARAMS", "params"),
+        (
+            "        type: exact\n",
+            "        type: exact\n        gates: {min: 0.5}\n",
+            "suites[0].graders[0].gates",
+            "gate",
+        ),
+        (
+            "        type: exact\n",
+            "        type: exact\n        gate: {maxdrop: 0.5}\n",
+            "suites[0].graders[0].gate.maxdrop",
+            "max_drop",
+        ),
+        (
+            "        type: exact\n",
+            "        type: contains\n        options: {case_fold: true}\n",
+            "suites[0].graders[0].options.case_fold",
+            "casefold",
+        ),
+    ],
+)
+def test_unknown_key_near_a_valid_key_has_a_hint(
+    tmp_path: Path, old: str, new: str, expected_path: str, hint: str
+) -> None:
+    issue = single_issue(load_error(write_project(tmp_path, mutated(old, new))))
+    assert issue.path == expected_path
+    assert issue.problem == f"{EXTRA_PROBLEM}; did you mean `{hint}`?"
+
+
+def test_unknown_key_of_a_model_price_has_a_hint(tmp_path: Path) -> None:
+    line = "input_per_mtok: 0.10\n"
+    text = mutated(line, f"{line}        input_per_tok: 1\n", FULL_EXAMPLE)
+    issue = single_issue(load_error(write_project(tmp_path, text)))
+    assert issue.path == "providers.openai.prices.gpt-6-luna.input_per_tok"
+    assert issue.problem == f"{EXTRA_PROBLEM}; did you mean `input_per_mtok`?"
+
+
+def test_hint_does_not_show_an_option_of_another_grader(tmp_path: Path) -> None:
+    # "strip" is an option of the exact grader only.
+    text = mutated("type: exact\n", "type: contains\n        options: {strips: true}\n")
+    assert single_issue(load_error(write_project(tmp_path, text))).problem == EXTRA_PROBLEM
+
+
+def test_unknown_key_with_a_command_has_a_hint_on_one_safe_line(tmp_path: Path) -> None:
+    text = mutated("    model: m1\n", '    model: m1\n    "graders\\n\\e[2K": 1\n')
+    config_path = write_project(tmp_path, text)
+    assert load_error(config_path).lines() == [
+        f"error: {config_path}: suites[0].graders\\n\\u001b[2K: "
+        "Extra inputs are not permitted; did you mean `graders`?"
+    ]
 
 
 def test_model_yaml_bool_is_not_a_string(tmp_path: Path) -> None:

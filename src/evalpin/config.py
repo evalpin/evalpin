@@ -5,6 +5,7 @@ checks a few rules that involve more than one field. Every problem becomes a
 ``ConfigIssue``. ``load_config`` raises one ``ConfigError`` that holds all the issues.
 """
 
+import difflib
 import json
 import math
 import re
@@ -13,7 +14,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
-from typing import Annotated, Any, Final, Literal
+from typing import Annotated, Any, Final, Literal, get_args, get_origin
 
 import yaml
 from pydantic import (
@@ -452,6 +453,32 @@ def format_loc(loc: tuple[int | str, ...]) -> str:
     return "".join(parts)
 
 
+def _keys_at(kind: Any, loc: Sequence[int | str]) -> list[str]:
+    """Return the valid keys at a pydantic error location. ``kind`` is a type of the models above."""
+    origin, args = get_origin(kind), get_args(kind)
+    if origin is Annotated:
+        return _keys_at(args[0], loc)
+    if origin in (list, dict):  # this part of the location is an index or a key
+        return _keys_at(args[-1], loc[1:])
+    if args and args[-1] is type(None):
+        return _keys_at(args[0], loc)
+    if args:  # a union of models: this part of the location is the value of ``type``
+        members = [m for m in args if loc[0] in get_args(m.model_fields["type"].annotation)]
+        return _keys_at(members[0], loc[1:])
+    if loc:
+        return _keys_at(kind.model_fields[loc[0]].annotation, loc[1:])
+    return list(kind.model_fields)
+
+
+def _problem(model: type[BaseModel], err: ErrorDetails) -> str:
+    """Return the text of a schema error. An unknown key gets the nearest valid key as a hint."""
+    if err["type"] != "extra_forbidden":
+        return err["msg"]
+    *parent, key = err["loc"]
+    near = difflib.get_close_matches(str(key).lower(), _keys_at(model, parent), n=1)
+    return f"{err['msg']}; did you mean `{near[0]}`?" if near else err["msg"]
+
+
 _RESERVED_NAME: Final = re.compile(r"^(con|prn|aux|nul|com[1-9]|lpt[1-9])$", re.IGNORECASE)
 _WINDOWS_DRIVE: Final = re.compile(r"^[A-Za-z]:")
 _MAX_SAFE_INT: Final = 2**53 - 1
@@ -622,7 +649,7 @@ def _check_suite(
 
 def _schema_issue(display: str, err: ErrorDetails) -> ConfigIssue:
     """Build the issue of one schema error. A bad grader type is an error of its ``type`` field."""
-    path, problem = format_loc(err["loc"]), err["msg"]
+    path, problem = format_loc(err["loc"]), _problem(Config, err)
     if err["loc"][-2:-1] == ("graders",):
         if err["type"] == "union_tag_invalid":
             path, problem = f"{path}.type", "Input should be 'exact' or 'contains'"
@@ -705,7 +732,10 @@ def load_prompt(path: Path, display: str) -> PromptTemplate:
         return PromptTemplate.model_validate(data)
     except ValidationError as exc:
         raise ConfigError(
-            [_issue(display, format_loc(err["loc"]), err["msg"]) for err in exc.errors()]
+            [
+                _issue(display, format_loc(err["loc"]), _problem(PromptTemplate, err))
+                for err in exc.errors()
+            ]
         ) from exc
 
 
@@ -823,7 +853,7 @@ def _parse_case_line(line: str, n: int) -> tuple[Case | None, list[ConfigIssue]]
         for err in exc.errors():
             loc = format_loc(err["loc"])
             path = f"{where}: {loc}" if loc else where
-            issues.append(_issue("", path, err["msg"]))
+            issues.append(_issue("", path, _problem(Case, err)))
         return None, issues
 
 
