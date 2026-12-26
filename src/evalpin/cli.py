@@ -154,7 +154,10 @@ def check(
     ] = None,
     report_md: Annotated[
         Path | None,
-        typer.Option("--report-md", metavar="PATH", help="Write the Markdown report."),
+        # evalpin only writes this file. On macOS, /dev/stdout is not readable if it is a pipe.
+        typer.Option(
+            "--report-md", metavar="PATH", readable=False, help="Write the Markdown report."
+        ),
     ] = None,
 ) -> int:
     """Replay recordings, verify them, and apply the gate. This is the CI command."""

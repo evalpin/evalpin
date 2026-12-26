@@ -588,6 +588,15 @@ def test_a_file_in_place_of_a_folder_is_exit_2(repo: Path) -> None:
     assert "Not a directory" in result.stderr
 
 
+def test_a_file_with_only_write_permission_works(repo: Path) -> None:
+    """On macOS, /dev/stdout is such a file if the output goes to a pipe."""
+    (repo / NAME).touch(mode=0o200)
+    result = evalpin(repo, "check", "--report-md", NAME)
+    assert (result.returncode, result.stderr) == (0, "")
+    (repo / NAME).chmod(0o600)
+    assert (repo / NAME).read_text(encoding="utf-8").startswith(TITLE)
+
+
 def test_a_fifo_gives_the_report_to_its_reader(repo: Path) -> None:
     """git cannot store a FIFO, so a pull request cannot add one."""
     os.mkfifo(repo / NAME)
