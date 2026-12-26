@@ -64,7 +64,7 @@ result. You do not need an API key. The list can be empty.
 ## Set up
 
 You need `git` and [`uv`](https://docs.astral.sh/uv/). `uv` installs Python if it is necessary. You do not
-need an API key. CI uses Linux and the `uv` version in `UV_VERSION` of
+need an API key. CI uses Linux and macOS, with the `uv` version in `UV_VERSION` of
 [ci.yml](.github/workflows/ci.yml).
 
 ```bash
