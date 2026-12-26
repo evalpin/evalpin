@@ -38,7 +38,7 @@ There is no fixed date for a release.
 
 ## More maintainers
 
-A second maintainer is welcome. There is no fixed number of pull requests that gives you this role. The
+A second maintainer is possible. There is no fixed number of pull requests that gives you this role. The
 maintainer looks for good changes over some months, helpful reviews, and good conduct. You can ask in an issue,
 or the maintainer can ask you. A maintainer must use two-factor authentication on GitHub and on PyPI.
 
@@ -52,8 +52,8 @@ correction. These facts make the risk smaller:
   makes no network call. So your installed version continues to work.
 - The release workflow is in this repository, and it uses no stored password.
 
-If the maintainer plans to stop, the README will say so. Then the maintainer will give the project to a new
-maintainer or archive the repository.
+If the maintainer plans to stop, the intention is to say so in the README, and to give the project to a new
+maintainer or to archive the repository.
 
 ## Changes to this page
 
