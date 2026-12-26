@@ -69,7 +69,8 @@ Bad:
   This rule is not in the first text.
 - If `max_tokens` and `max_completion_tokens` are both set, the larger number counts.
 - evalpin refuses some params that can change the cost, for example `service_tier` and `web_search_options`.
-- `record --dry-run` ([#95](https://github.com/evalpin/evalpin/issues/95)) is planned.
+- Added on 2026-12-26: `record --dry-run` ([#95](https://github.com/evalpin/evalpin/issues/95)) prints the estimate and
+  makes no call.
 - Added on 2026-12-26: `record` makes a call again after HTTP 429 or a 5xx error, but not after 501
   ([#94](https://github.com/evalpin/evalpin/issues/94)). Each attempt goes through the two caps, and each failed
   attempt adds its cost by the rules above. The estimate before the run does not include retries. `live.retries: 0`
