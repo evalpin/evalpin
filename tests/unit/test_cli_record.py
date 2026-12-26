@@ -287,7 +287,8 @@ def test_arguments_reach_the_pipeline(
     assert cli.main(["record", "--config", str(config), *args]) == 0
     assert seen.pop("environ") is os.environ
     assert callable(seen.pop("emit"))
-    assert seen == {"config": config, "replace_all": False, "dry_run": False, **expected}
+    flags = {"replace_all": False, "dry_run": False, "prune": False}
+    assert seen == {"config": config, **flags, **expected}
 
 
 def test_bad_config_exits_2(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

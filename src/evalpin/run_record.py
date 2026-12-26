@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
-from evalpin import scorefile
+from evalpin import record_prune, scorefile
 from evalpin.config import (
     ModelPrice,
     OpenAICompatibleProviderConfig,
@@ -512,12 +512,15 @@ def run_record(
     emit: _Emit,
     replace_all: bool = False,
     dry_run: bool = False,
+    prune: bool = False,
 ) -> RecordResult:
     """Record each case whose recording is stale or missing, then write the score file.
 
     ``replace_all`` also records the cases with a fresh recording.
 
     ``dry_run`` stops after the estimate: no call, no file, and no folder.
+
+    ``prune`` deletes the orphan recordings at the end, so a run that stops deletes nothing.
 
     A run that stops (exit 4 or 5) does not write the score file. It keeps its recordings, and
     ``emit`` gets ``CallsEnded`` for each run that starts to call.
@@ -534,6 +537,7 @@ def run_record(
     _live_rules(planned, cap, environ, dry_run=dry_run)
     _refuse_keys_in_requests(planned)
     old_scores = _read_old_scores(plan)
+    orphans = record_prune.find(plan.project, all_suites=not suites) if prune else None
     ledger = Ledger(
         max_calls=max_calls if max_calls is not None else live.max_calls, max_cost_usd=cap
     )
@@ -548,7 +552,11 @@ def run_record(
         replace_all=replace_all,
         dry_run=dry_run,
     )
-    if replace_all and not dry_run and len(planned) > ledger.max_calls:
+    if dry_run:
+        emit(event)
+        if orphans is not None:
+            orphans.show(emit)
+    elif replace_all and len(planned) > ledger.max_calls:
         # Each new run starts from the first case, so it can never replace all recordings.
         emit(event)
         raise BudgetExceeded(
@@ -557,14 +565,14 @@ def run_record(
             fix="Raise --max-calls, or use --suite to record fewer suites.",
         )
     if cap is not None and estimate > cap:
-        emit(event)
+        if not dry_run:
+            emit(event)
         raise BudgetExceeded(
             "the worst-case estimate is above the spend cap",
             why=f"the planned calls can cost up to {usd(estimate)}; the cap is {usd(cap)}",
             fix="Raise --max-cost or record fewer suites.",
         )
     if dry_run:
-        emit(event)
         return RecordResult(calls=0, cost_usd=Decimal(0), recordings_written=0)
     if planned:
         for call in planned:
@@ -573,6 +581,8 @@ def run_record(
     emit(event)
     written = _call_all(plan, worst_cases, ledger, environ, emit) if planned else 0
     _finish(plan, old_scores, emit)
+    if orphans is not None:
+        orphans.delete(emit)
     return RecordResult(
         calls=ledger.attempts, cost_usd=ledger.spent_usd, recordings_written=written
     )

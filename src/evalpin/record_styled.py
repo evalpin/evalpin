@@ -22,6 +22,7 @@ from evalpin.record_events import (
     CallRetried,
     CallStarted,
     Planned,
+    Pruned,
     RecordEvent,
     Warned,
     again_text,
@@ -237,6 +238,7 @@ class TerminalOutput(RecordOutput):
             first_rows(self._width, state.symbol, state.word, state.tone, title, text),
             self._suite_rows(state),
             self._score_rows(),
+            self._pruned_rows(),
             [row for text in self._warnings for row in self._warning_rows(text)],
             [] if step is None else next_rows(step, self._width),
         ]
@@ -286,6 +288,13 @@ class TerminalOutput(RecordOutput):
         ]
         return tagged("scores" if len(lines) > 1 else "score", NEUTRAL, lines)
 
+    def _pruned_rows(self) -> list[Text]:
+        """Return each deleted file: git shows them, but a user must see them at once."""
+        pruned = self.progress.pruned
+        names = () if pruned is None else pruned.names
+        lines = [Text(x) for name in names for x in wrap(safe(name), self._width - COLUMN)]
+        return tagged("deleted" if pruned and pruned.deleted else "orphan", NEUTRAL, lines)
+
     def _warning_rows(self, text: str) -> list[Text]:
         lines = wrap(safe(text), self._width - COLUMN)
         return tagged("warning", OLD, [Text(line) for line in lines])
@@ -329,6 +338,11 @@ class LogOutput(RecordOutput):
                 name = safe(self._name(event.suite, event.case_id))
                 texts = f"  no recording  {usd(event.cost_usd)}"
                 row = Text.assemble(log_label("✕", BAD.log), (f" {name}", bold), texts)
+            case Pruned():
+                word = "DELETE" if event.deleted else "ORPHAN"
+                label = log_label(word, NEUTRAL.log)
+                rows = [Text.assemble(label, f" {safe(name)}") for name in event.names]
+                return list(paint.to_ansi(rows))
             case Warned():
                 row = Text.assemble(log_label("warning:", OLD.log), f" {safe(event.text)}")
             case _:

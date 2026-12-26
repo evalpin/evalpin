@@ -1,0 +1,271 @@
+"""Tests for ``record --prune``: it deletes each orphan recording, and no other file (#69)."""
+
+from __future__ import annotations
+
+import os
+import shutil
+from typing import TYPE_CHECKING
+
+import pytest
+
+import evalpin.providers
+from evalpin import cli
+from evalpin.providers.fake import FakeProvider
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from evalpin.messages import ProviderRequest, ProviderResponse
+
+SUITE = """\
+  - name: NAME
+    provider: demo
+    model: m-1
+    prompt: prompt.yaml
+    cases: NAME.jsonl
+    graders:
+      - {id: g, type: exact}
+"""
+DATA = ".evalpin/recordings"
+
+
+def write_project(root: Path, suites: dict[str, str]) -> None:
+    """Write a project. ``suites`` has the case ids of each suite, one letter each."""
+    text = "version: 1\nproviders:\n  demo: {type: fake}\nsuites:\n"
+    text += "".join(SUITE.replace("NAME", name) for name in suites)
+    (root / "evalpin.yaml").write_text(text, encoding="utf-8")
+    (root / "prompt.yaml").write_text(
+        "messages:\n  - {role: user, content: '{{ n }}'}\n", encoding="utf-8"
+    )
+    for name, ids in suites.items():
+        lines = [f'{{"id": "{i}", "vars": {{"n": "{i}"}}, "expected": "x"}}\n' for i in ids]
+        (root / f"{name}.jsonl").write_text("".join(lines), encoding="utf-8")
+
+
+def files(root: Path) -> set[str]:
+    folder = root / DATA
+    return {p.relative_to(folder).as_posix() for p in folder.rglob("*") if not p.is_dir()}
+
+
+@pytest.fixture
+def project(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> Path:
+    """Return a project with the orphans ``one/c``, ``two/b``, ``old/a``, and ``old/b``."""
+    root = tmp_path / "project"
+    root.mkdir()
+    monkeypatch.chdir(root)
+    write_project(root, {"one": "abc", "two": "ab", "old": "ab"})
+    assert cli.main(["record"]) == 0
+    write_project(root, {"one": "ab", "two": "a"})
+    assert cli.main(["record"]) == 0  # the scores
+    capsys.readouterr()
+    return root
+
+
+KEPT = {"one/a.json", "one/b.json", "two/a.json"}
+ORPHANS = {"one/c.json", "two/b.json", "old/a.json", "old/b.json"}
+
+
+def test_it_deletes_exactly_the_orphans_and_prints_their_paths(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert cli.main(["record", "--prune"]) == 0
+    assert files(project) == KEPT
+    assert (project / DATA / "old").is_dir()  # a folder stays
+    out = capsys.readouterr().out
+    assert [line for line in out.splitlines() if "DELETE" in line] == [
+        f"DELETE {DATA}/one/c.json",
+        f"DELETE {DATA}/two/b.json",
+        f"DELETE {DATA}/old/a.json",
+        f"DELETE {DATA}/old/b.json",
+    ]
+    assert "next: Run `evalpin check`, then commit" in out
+    assert cli.main(["check"]) == 0
+    assert "orphan" not in capsys.readouterr().out
+    assert cli.main(["record", "--prune"]) == 0  # with an empty folder
+    assert "DELETE" not in capsys.readouterr().out
+    assert files(project) == KEPT
+
+
+def test_a_run_with_no_prune_deletes_nothing(project: Path) -> None:
+    assert cli.main(["record"]) == 0
+    assert files(project) == KEPT | ORPHANS
+
+
+def test_a_dry_run_prints_the_paths_and_deletes_nothing(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert cli.main(["record", "--prune", "--dry-run"]) == 0
+    assert files(project) == KEPT | ORPHANS
+    out = capsys.readouterr().out
+    assert {line for line in out.splitlines() if "ORPHAN" in line} == {
+        f"ORPHAN {DATA}/{name}" for name in ORPHANS
+    }
+    assert "DELETE" not in out
+
+
+def test_with_a_suite_only_its_folder_counts(project: Path) -> None:
+    assert cli.main(["record", "--prune", "--suite", "two"]) == 0
+    assert files(project) == (KEPT | ORPHANS) - {"two/b.json"}
+
+
+def test_a_run_that_stops_deletes_nothing(project: Path) -> None:
+    """The case ``c`` has a new name ``d``. Its old recording goes only after the new one is there."""
+    write_project(project, {"one": "abde", "two": "a"})
+    assert cli.main(["record", "--prune", "--max-calls", "1"]) == 4
+    assert files(project) == KEPT | ORPHANS | {"one/d.json"}
+    assert cli.main(["record", "--prune"]) == 0
+    assert files(project) == KEPT | {"one/d.json", "one/e.json"}
+
+
+def test_a_file_that_is_not_a_recording_stays_with_a_warning(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = project / DATA / "one"
+    good = (folder / "c.json").read_bytes()
+    stay = {
+        "notes.json": b'{"my": "notes"}',
+        "empty.json": b"",
+        "half.json": good[: len(good) // 2],
+        "future.json": good.replace(b'"format_version": 1', b'"format_version": 2'),
+        "C.json": good,  # evalpin writes no capital letter
+        "a b.json": good,
+        "a\nresult: exit 0 OK.json": good,
+        "readme.md": b"text",
+        ".c.json": good,
+        ".a.json.0123456789abcdef.tmp": b"half",
+    }
+    for name, data in stay.items():
+        (folder / name).write_bytes(data)
+    capital = project / DATA / "One"
+    capital.mkdir()
+    (capital / "a.json").write_bytes(good)
+    (project / ".evalpin/.scores.json.0123456789abcdef.tmp").write_bytes(b"half")
+    assert cli.main(["record", "--prune"]) == 0
+    assert files(project) == KEPT | {f"one/{name}" for name in stay} | {"One/a.json"}
+    assert (project / ".evalpin/.scores.json.0123456789abcdef.tmp").exists()
+    lines = capsys.readouterr().out.splitlines()
+    first, second = (line for line in lines if line.startswith("warning: "))
+    assert first.startswith(
+        "warning: not deleted, because evalpin cannot read them as a recording (8): "
+    )
+    for name in ("notes", "empty", "half", "future", "C", "a b"):
+        assert f"{DATA}/one/{name}.json" in first
+    assert f"{DATA}/One/a.json" in first
+    assert second == (
+        "warning: temporary files of a run that was stopped. Delete them yourself (2): "
+        f"{DATA}/one/.a.json.0123456789abcdef.tmp, .evalpin/.scores.json.0123456789abcdef.tmp"
+    )
+    assert sum(line.startswith("result: ") for line in lines) == 1
+
+
+@pytest.mark.parametrize("folder", ["one", "old"])
+def test_a_link_to_a_file_stays_and_so_does_its_target(
+    project: Path, tmp_path: Path, folder: str
+) -> None:
+    target = tmp_path / "outside.json"
+    shutil.copy(project / DATA / "one/c.json", target)
+    link = project / DATA / folder / "link.json"
+    link.symlink_to(target)
+    assert cli.main(["record", "--prune"]) == 0
+    assert link.is_symlink()
+    assert target.exists()
+    assert files(project) == KEPT | {f"{folder}/link.json"}
+
+
+@pytest.mark.parametrize("link", [".evalpin", DATA, f"{DATA}/one"])
+def test_a_link_in_place_of_a_folder_stops_the_run(
+    project: Path, tmp_path: Path, link: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    outside = tmp_path / "outside"
+    (project / link).rename(outside)
+    (project / link).symlink_to(outside)
+    before = {path: path.read_bytes() for path in outside.rglob("*.json")}
+    assert cli.main(["record", "--prune"]) == 2
+    assert "is a symbolic link" in capsys.readouterr().err
+    assert {path: path.read_bytes() for path in outside.rglob("*.json")} == before
+
+
+def test_a_link_in_place_of_a_removed_suite_is_not_followed(project: Path, tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    (project / DATA / "old").rename(outside)
+    (project / DATA / "old").symlink_to(outside)
+    assert cli.main(["record", "--prune"]) == 0
+    assert sorted(path.name for path in outside.iterdir()) == ["a.json", "b.json"]
+
+
+class Meddler(FakeProvider):
+    """A provider that changes the project during the call."""
+
+    def __init__(self, project: Path, change: str) -> None:
+        super().__init__(rules=[], default_reply="x")
+        self.folder = project / DATA / "one"
+        self.change = change
+
+    def complete(self, request: ProviderRequest) -> ProviderResponse:
+        path = self.folder / "c.json"
+        if self.change == "content":
+            path.write_bytes(path.read_bytes() + b"\n")
+        elif self.change == "link":
+            path.rename(self.folder / "moved.txt")
+            path.symlink_to("moved.txt")
+        elif self.change == "gone":
+            path.unlink()
+        elif self.change == "folder":
+            path.unlink()
+            path.mkdir()
+        return super().complete(request)
+
+
+@pytest.mark.parametrize("change", ["content", "link", "folder", "gone"])
+def test_a_file_that_changes_during_the_run_stays(
+    project: Path,
+    change: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    write_project(project, {"one": "abd", "two": "a"})
+    meddler = Meddler(project, change)
+    monkeypatch.setattr(evalpin.providers, "build_provider", lambda *_a, **_k: meddler)
+    assert cli.main(["record", "--prune"]) == 0
+    out = capsys.readouterr().out
+    assert f"DELETE {DATA}/one/c.json" not in out
+    text = f"warning: not deleted, because they changed during the run (1): {DATA}/one/c.json"
+    assert (text in out) == (change != "gone")
+    assert os.path.lexists(project / DATA / "one/c.json") == (change != "gone")
+    assert not (project / DATA / "old/a.json").exists()
+
+
+def test_a_folder_that_becomes_a_link_during_the_run_is_not_followed(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_project(project, {"one": "abd", "two": "a"})
+    outside = tmp_path / "outside"
+
+    class Swap(FakeProvider):
+        def complete(self, request: ProviderRequest) -> ProviderResponse:
+            (project / DATA / "old").rename(outside)
+            (project / DATA / "old").symlink_to(outside)
+            return super().complete(request)
+
+    provider = Swap(rules=[], default_reply="x")
+    monkeypatch.setattr(evalpin.providers, "build_provider", lambda *_a, **_k: provider)
+    assert cli.main(["record", "--prune"]) == 2
+    assert sorted(path.name for path in outside.iterdir()) == ["a.json", "b.json"]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can write to a read-only folder")
+def test_a_file_that_cannot_be_deleted_is_exit_2_with_one_line(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = project / DATA / "old"
+    folder.chmod(0o500)
+    try:
+        assert cli.main(["record", "--prune"]) == 2
+    finally:
+        folder.chmod(0o700)
+    captured = capsys.readouterr()
+    assert captured.err.startswith(f"error: cannot delete the recording {DATA}/old/a.json. ")
+    assert captured.err.count("\n") == 1
+    assert f"DELETE {DATA}/one/c.json\n" in captured.out  # it names what is gone

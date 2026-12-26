@@ -14,6 +14,7 @@ from evalpin.record_events import (
     CallFailed,
     CallRetried,
     Planned,
+    Pruned,
     RecordEvent,
     Scored,
     Warned,
@@ -58,6 +59,7 @@ class Progress:
     failed: CallFailed | None = None
     case_usd: Decimal = Decimal(0)  # the failed attempts of the current case
     scored: Scored | None = None
+    pruned: Pruned | None = None
 
     def add(self, event: RecordEvent) -> None:
         """Add one event to the totals."""
@@ -91,6 +93,8 @@ class Progress:
                 self.spent_usd = event.spent_usd
             case Scored():
                 self.scored = event
+            case Pruned():
+                self.pruned = event
             case _:
                 pass
 
@@ -111,7 +115,10 @@ class Progress:
     @property
     def next_step(self) -> str | None:
         """Return what to do after a complete run that changed a file."""
-        changed = self.scored is not None and (self.scored.changed or self.total.written > 0)
+        pruned = self.pruned is not None and self.pruned.deleted and bool(self.pruned.names)
+        changed = self.scored is not None and (
+            self.scored.changed or self.total.written > 0 or pruned
+        )
         return NEXT_STEP if changed else None
 
 
@@ -188,6 +195,9 @@ class RecordOutput:
             case CallFailed():
                 name = self._name(event.suite, event.case_id)
                 return [f"STOP   {name}  no recording  {usd(event.cost_usd)}"]
+            case Pruned():
+                word = "DELETE" if event.deleted else "ORPHAN"
+                return [f"{word} {name}" for name in event.names]
             case Warned():
                 return [f"warning: {event.text}"]
             case _:

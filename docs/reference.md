@@ -170,7 +170,7 @@ An orphan recording is a file in `.evalpin/recordings/` that no case uses. It st
 or rename a case or a suite. It has no effect on the scores. With `--suite`, `check` looks only in the
 folders of the selected suites.
 
-evalpin does not delete these files. Delete them yourself, for example with `git rm`.
+`evalpin check` does not delete these files. To delete them, run [`evalpin record --prune`](#evalpin-record).
 
 ### evalpin record
 
@@ -183,6 +183,7 @@ evalpin does not delete these files. Delete them yourself, for example with `git
 | `--max-calls N` | `live.max_calls`, or 1000 | The call cap of this run. 1 or more. |
 | `--all` | Off | Replace every recording of the selected suites, also the fresh ones. |
 | `--dry-run` | Off | Print the number of calls and their highest possible cost. Make no call and write no file. |
+| `--prune` | Off | Delete the [orphan recordings](#orphan-recordings). |
 | `--help` | None | Print the help and stop. |
 
 - `record` does not call the provider for a fresh recording. To get new replies for the same requests, use
@@ -200,6 +201,12 @@ evalpin does not delete these files. Delete them yourself, for example with `git
 - `--dry-run` needs no API key and no spend cap. If there is a spend cap and the highest possible cost is above
   it, the exit code is 4. A dry run does not test the key, the [permitted hosts](#providers), the call cap, or
   the permission to write. So a usual run can still stop before its first call.
+- `--prune` is a usual run that also deletes files at its end. It prints the path of each deleted file. A run that
+  stops deletes nothing. With `--suite`, it looks only in the folders of the selected suites. To see the files and
+  delete nothing, add `--dry-run`.
+- `--prune` deletes a file only if evalpin can read it as a recording and it did not change during the run. Each
+  other `.json` file stays, and a warning names it, also a temporary file of a run that was stopped. A folder stays,
+  also if it is empty then.
 - `record` does not apply the gate. Run `evalpin check` after it.
 
 The output has these parts:
@@ -209,7 +216,8 @@ The output has these parts:
 - A line for each attempt. `DONE` shows the tokens and the cost. `RETRY` shows a failed attempt, and the wait
   before the next one. `STOP` shows a call that gave no recording. The cost of a failed attempt is what the
   provider can bill for it.
-- The total, each score, and the next step.
+- The total, each score, and the next step. With `--prune`, there is a line for each orphan recording: `DELETE`, or
+  `ORPHAN` in a dry run.
 - The last line, for example `result: exit 4 BUDGET_EXCEEDED (3 of 10 recordings written, 3 calls, $0.0004)`.
   The recordings that a stopped run wrote stay. An error goes to stderr. If an error occurs before the
   first part, there is no last line. After `--dry-run` the line is, for example,
