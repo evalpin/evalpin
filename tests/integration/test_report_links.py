@@ -91,6 +91,12 @@ def refused(result: subprocess.CompletedProcess[str], path: str, link: str) -> N
 # --- links that are refused ---
 
 
+def test_a_link_at_the_path_of_the_json_report_is_refused(repo: Path, tmp_path: Path) -> None:
+    (repo / "out.json").symlink_to("../notes.txt")
+    refused(evalpin(repo, "check", "--report-json", "out.json"), "out.json", "out.json")
+    assert (tmp_path / "notes.txt").read_bytes() == NOTES
+
+
 def test_a_link_at_the_path_is_refused(repo: Path, tmp_path: Path) -> None:
     (repo / NAME).symlink_to("../notes.txt")
     refused(evalpin(repo, "check", "--report-md", NAME), NAME, NAME)
