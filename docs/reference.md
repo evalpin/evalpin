@@ -195,14 +195,14 @@ evalpin does not delete these files. Delete them yourself, for example with `git
 - The two caps are in [Live](#live). A run that reaches a cap stops with exit 4. Run `record` again to
   continue.
 - `--dry-run` needs no API key and no spend cap. If there is a spend cap and the highest possible cost is above
-  it, the exit code is 4. A dry run does not look at the call cap, and it does not test the key or the
-  permission to write.
+  it, the exit code is 4. A dry run does not test the key, the [permitted hosts](#providers), the call cap, or
+  the permission to write. So a usual run can still stop before its first call.
 - `record` does not apply the gate. Run `evalpin check` after it.
 
 The output has these parts:
 
-- The number of calls. With a spend cap, there is also the highest possible cost of all calls. Each provider
-  that gets a key has a line with its host.
+- The number of calls. With a spend cap or `--dry-run`, there is also the highest possible cost of all calls. Each
+  provider that gets a key in a usual run has a line with its host.
 - A line for each call. `DONE` shows the tokens and the cost. `STOP` shows a call that gave no recording. Its
   cost is what the provider can bill for it.
 - The total, each score, and the next step.
@@ -420,7 +420,7 @@ These limits apply to `record` only.
 | `timeout_s` | No | The maximum time of one call in seconds. More than 0, and not more than 2147483 (24 days). Default: 60. |
 
 A run that calls an `openai-compatible` provider needs all these items. If one is missing, `record`
-makes no call (exit 2). With `--dry-run`, the spend cap and the API key are not necessary.
+makes no call (exit 2). With `--dry-run`, the first and the last item are not necessary.
 
 - A spend cap.
 - `max_tokens` or `max_completion_tokens` in `params`, 1 or more. If both are set, the cost
