@@ -197,15 +197,22 @@ def _probe_write(path: Path, what: str) -> None:
 
 
 def _live_rules(
-    planned: Sequence[_PlannedCall], cap: Decimal | None, environ: Mapping[str, str]
+    planned: Sequence[_PlannedCall],
+    cap: Decimal | None,
+    environ: Mapping[str, str],
+    *,
+    dry_run: bool,
 ) -> None:
-    """Check the live rules for every planned live call. The first problem raises."""
+    """Check the live rules for every planned live call. The first problem raises.
+
+    A dry run sends nothing, so it needs no cap and no key.
+    """
     for call in planned:
         config = call.provider_config
         if not isinstance(config, OpenAICompatibleProviderConfig):
             continue
         where = f'suite "{call.suite}"'
-        if cap is None:
+        if cap is None and not dry_run:
             raise LiveRulesError(
                 "a live run needs a spend cap",
                 where=where,
@@ -224,7 +231,7 @@ def _live_rules(
                 where=where,
                 fix=f'Add the model to prices of the provider "{call.provider_id}".',
             )
-        problem = _key_problem(call.provider_id, config, environ)
+        problem = None if dry_run else _key_problem(call.provider_id, config, environ)
         if problem is not None:
             raise LiveRulesError(
                 f'the API key of the provider "{call.provider_id}" cannot be used',
@@ -445,8 +452,11 @@ def run_record(
     max_calls: int | None,
     environ: Mapping[str, str],
     emit: _Emit,
+    dry_run: bool = False,
 ) -> RecordResult:
     """Record each case whose recording is stale or missing, then write the score file.
+
+    ``dry_run`` stops after the estimate: no call, no file, and no folder.
 
     A run that stops (exit 4 or 5) does not write the score file. It keeps its recordings, and
     ``emit`` gets ``CallsEnded`` for each run that starts to call.
@@ -460,7 +470,7 @@ def run_record(
     planned = plan.calls
     live = plan.project.loaded.config.live
     cap = max_cost if max_cost is not None else live.max_cost_usd
-    _live_rules(planned, cap, environ)
+    _live_rules(planned, cap, environ, dry_run=dry_run)
     _refuse_keys_in_requests(planned)
     old_scores = _read_old_scores(plan)
     ledger = Ledger(
@@ -474,6 +484,7 @@ def run_record(
         providers=_live_providers(planned),
         worst_case_usd=estimate,
         cap_usd=cap,
+        dry_run=dry_run,
     )
     if cap is not None and estimate > cap:
         emit(event)
@@ -482,6 +493,9 @@ def run_record(
             why=f"the planned calls can cost up to {usd(estimate)}; the cap is {usd(cap)}",
             fix="Raise --max-cost or record fewer suites.",
         )
+    if dry_run:
+        emit(event)
+        return RecordResult(calls=0, cost_usd=Decimal(0), recordings_written=0)
     if planned:
         for call in planned:
             _probe_write(call.path, f"recording {call.display}")

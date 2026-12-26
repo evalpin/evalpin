@@ -181,6 +181,7 @@ evalpin does not delete these files. Delete them yourself, for example with `git
 | `--suite NAME` | All suites | Record only this suite. Repeat the flag for more suites. An unknown name is exit 2. |
 | `--max-cost USD` | `live.max_cost_usd` | The spend cap of this run, for example `1.50`. More than 0. |
 | `--max-calls N` | `live.max_calls`, or 1000 | The call cap of this run. 1 or more. |
+| `--dry-run` | Off | Print the number of calls and their highest possible cost. Make no call and write no file. |
 | `--help` | None | Print the help and stop. |
 
 - `record` does not call the provider for a fresh recording. To get a new reply for the same request, delete
@@ -193,6 +194,9 @@ evalpin does not delete these files. Delete them yourself, for example with `git
   request first.
 - The two caps are in [Live](#live). A run that reaches a cap stops with exit 4. Run `record` again to
   continue.
+- `--dry-run` needs no API key and no spend cap. If there is a spend cap and the highest possible cost is above
+  it, the exit code is 4. A dry run does not look at the call cap, and it does not test the key or the
+  permission to write.
 - `record` does not apply the gate. Run `evalpin check` after it.
 
 The output has these parts:
@@ -204,7 +208,8 @@ The output has these parts:
 - The total, each score, and the next step.
 - The last line, for example `result: exit 4 BUDGET_EXCEEDED (3 of 10 recordings written, 3 calls, $0.0004)`.
   The recordings that a stopped run wrote stay. An error goes to stderr. If an error occurs before the
-  first part, there is no last line.
+  first part, there is no last line. After `--dry-run` the line is, for example,
+  `result: exit 0 OK (dry run, 10 calls, at most $0.0039)`.
 
 In a terminal with color, one line shows the current call and the cost, and each suite has one row. The
 table with the forms of the output is in [evalpin check](#evalpin-check), and it also applies to `record`.
@@ -414,7 +419,7 @@ These limits apply to `record` only.
 | `timeout_s` | No | The maximum time of one call in seconds. More than 0, and not more than 2147483 (24 days). Default: 60. |
 
 A run that calls an `openai-compatible` provider needs all these items. If one is missing, `record`
-makes no call (exit 2).
+makes no call (exit 2). With `--dry-run`, the spend cap and the API key are not necessary.
 
 - A spend cap.
 - `max_tokens` or `max_completion_tokens` in `params`, 1 or more. If both are set, the cost

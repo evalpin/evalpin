@@ -204,6 +204,10 @@ def record(
         int | None,
         typer.Option("--max-calls", metavar="N", min=1, help="Call cap for this run."),
     ] = None,
+    dry_run: Annotated[
+        bool,
+        typer.Option("--dry-run", help="Print the highest possible cost. Make no call."),
+    ] = False,
 ) -> int:
     """Call providers for stale or missing recordings. Write recordings and scores."""
     cost = None if max_cost is None else _parse_max_cost(max_cost)
@@ -222,6 +226,7 @@ def record(
             max_calls=max_calls,
             environ=os.environ,
             emit=output.show,
+            dry_run=dry_run,
         )
         code = int(errors.ExitCode.OK)
     except errors.EvalpinError as exc:

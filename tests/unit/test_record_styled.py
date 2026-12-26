@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from decimal import Decimal
 from typing import TYPE_CHECKING, Final
 
@@ -201,6 +202,13 @@ def test_the_error_is_one_plain_line_if_stderr_is_not_a_terminal() -> None:
             "You stopped the run. Record again to continue.",
         ),
         (
+            [replace(plan(("qa", 3)), dry_run=True)],
+            0,
+            None,
+            "The run made no call.",
+            "This was a dry run. It wrote no file.",
+        ),
+        (
             STOPPED,
             70,
             None,
@@ -220,6 +228,18 @@ def test_the_two_sentences(
     log = words("\n".join(lines))
     assert next(line for line in log if line.endswith(title))
     assert text in log
+
+
+def test_a_dry_run_has_only_the_plan_and_the_result() -> None:
+    parts: list[str] = []
+    run(terminal(parts, 100), [replace(plan(("qa", 3), cap=None), dry_run=True)], 0, None)
+    assert words("".join(parts)) == [
+        "evalpin record  3 calls",
+        "highest possible cost $0.04, no spend cap",
+        "provider acme: host api.example.com, key from providers.acme.api_key_env",
+        "✓ DONE  The run made no call. This was a dry run. It wrote no file.",
+        "result: exit 0 OK (dry run, 3 calls, at most $0.04)",
+    ]
 
 
 def test_a_run_with_no_call_has_no_plan_and_no_next_step() -> None:

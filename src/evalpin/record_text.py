@@ -121,6 +121,10 @@ def written_text(total: SuiteCalls) -> str:
 def result_text(progress: Progress, code: int) -> str:
     """Return the text after ``result:``, which is the last line of each form."""
     name = "INTERRUPTED" if code == INTERRUPTED_EXIT_CODE else ExitCode(code).name
+    plan = progress.plan
+    if plan is not None and plan.dry_run:
+        most = usd(plan.worst_case_usd)
+        return f"exit {code} {name} (dry run, {count(len(plan.cases), 'call')}, at most {most})"
     total = progress.total
     calls = count(total.written + total.failed, "call")
     return f"exit {code} {name} ({written_text(total)} written, {calls}, {usd(total.cost_usd)})"
@@ -208,10 +212,9 @@ class RecordOutput:
 def plan_facts(plan: Planned) -> list[str]:
     """Return the possible cost, and one line for each provider that gets a key."""
     lines: list[str] = []
-    if plan.cases and plan.cap_usd is not None:
-        lines.append(
-            f"highest possible cost {usd(plan.worst_case_usd)}, spend cap {usd(plan.cap_usd)}"
-        )
+    if plan.cases and (plan.dry_run or plan.cap_usd is not None):
+        cap = "no spend cap" if plan.cap_usd is None else f"spend cap {usd(plan.cap_usd)}"
+        lines.append(f"highest possible cost {usd(plan.worst_case_usd)}, {cap}")
     return lines + [
         f"provider {provider.name}: host {provider.host}, key from {provider.key_field}"
         for provider in plan.providers

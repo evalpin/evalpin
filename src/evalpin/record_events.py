@@ -26,6 +26,7 @@ class Planned:
     providers: Sequence[LiveProvider]
     worst_case_usd: Decimal
     cap_usd: Decimal | None
+    dry_run: bool = False  # the run stops here
 
 
 @dataclass(frozen=True, slots=True)
