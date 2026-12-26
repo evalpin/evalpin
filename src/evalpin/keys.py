@@ -5,7 +5,6 @@ here changes keys. So it is a breaking change and needs a new ``KEY_VERSION``.
 """
 
 import hashlib
-import re
 from collections.abc import Mapping, Sequence
 from typing import Any, Final
 
@@ -13,11 +12,10 @@ from evalpin.config import FakeProviderConfig, ProviderConfig, SuiteConfig
 from evalpin.errors import KeyMaterialError
 from evalpin.messages import JsonValue, Message, json_text
 from evalpin.render import normalize
+from evalpin.strict_json import LONE_SURROGATE
 from evalpin.urls import normalize_base_url as _normalize_base_url
 
 KEY_VERSION: Final = 1
-
-_SURROGATE: Final = re.compile("[\ud800-\udfff]")
 
 
 def normalize_base_url(url: str) -> str:
@@ -96,7 +94,7 @@ def _prepare_float(value: float) -> JsonValue:
 
 
 def _prepare_str(text: str) -> str:
-    if _SURROGATE.search(text):
+    if LONE_SURROGATE.search(text):
         raise KeyMaterialError(f"{text!r} has a lone surrogate")
     return normalize(text)
 

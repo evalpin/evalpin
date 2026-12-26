@@ -6,7 +6,6 @@ and the bytes of a recording are the same for the same input.
 
 import json
 import os
-import re
 import secrets
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
@@ -30,12 +29,12 @@ from evalpin import paths
 from evalpin.errors import KeyMaterialError
 from evalpin.keys import KEY_VERSION, request_key
 from evalpin.messages import ProviderResponse
+from evalpin.strict_json import LONE_SURROGATE, no_duplicates, reject_constant, require_int
 
 FORMAT_VERSION: Final = 1
 EDITED_BY_HAND: Final = "file edited by hand"
 REQUEST_CHANGED: Final = "request changed"
 KEY_VERSION_CHANGED: Final = "key_version changed; all recordings are stale; see CHANGELOG"
-_LONE_SURROGATE: Final = re.compile("[\ud800-\udfff]")
 
 
 class RecordingDataError(ValueError):
@@ -44,13 +43,6 @@ class RecordingDataError(ValueError):
 
 class _Model(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid", frozen=True)
-
-
-def _require_int(value: object) -> object:
-    """Reject a bool or a float before a ``Literal[1]`` check. ``True == 1.0 == 1`` in Python."""
-    if type(value) is not int:
-        raise PydanticCustomError("literal_error", "Input should be 1")
-    return value
 
 
 def _to_cost(value: object) -> Decimal:
@@ -76,7 +68,7 @@ class RecordedResponse(_Model):
     @classmethod
     def _no_lone_surrogate(cls, value: str | None) -> str | None:
         """Reject a lone surrogate: it cannot be written as UTF-8."""
-        if value is not None and _LONE_SURROGATE.search(value):
+        if value is not None and LONE_SURROGATE.search(value):
             message = "lone surrogate; it cannot be stored as UTF-8"
             raise ValueError(message)
         return value
@@ -93,7 +85,7 @@ class Recording(_Model):
     """The content of one recording file."""
 
     evalpin_version: str
-    format_version: Annotated[Literal[1], BeforeValidator(_require_int)]
+    format_version: Annotated[Literal[1], BeforeValidator(require_int)]
     key_material: dict[str, JsonValue]
     request_key: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
     response: RecordedResponse
@@ -169,19 +161,6 @@ def _read_bytes(path: Path) -> bytes:
     return paths.read_bytes_nofollow(path)
 
 
-def _no_duplicates(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    result: dict[str, object] = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f"duplicate key {key!r}")
-        result[key] = value
-    return result
-
-
-def _reject_constant(name: str) -> object:
-    raise ValueError(f"{name} is not allowed")
-
-
 def _number(text: str) -> Decimal:
     try:
         return Decimal(text)
@@ -233,8 +212,8 @@ def parse_recording(raw: bytes) -> Recording:
         text = raw.decode("utf-8-sig")
         loaded = json.loads(
             text,
-            object_pairs_hook=_no_duplicates,
-            parse_constant=_reject_constant,
+            object_pairs_hook=no_duplicates,
+            parse_constant=reject_constant,
             parse_float=_number,
         )
         return Recording.model_validate(_exact_cost(loaded))
