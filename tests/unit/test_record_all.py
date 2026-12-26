@@ -6,6 +6,7 @@ import os
 import signal
 import subprocess
 import sys
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -13,10 +14,12 @@ import pytest
 import evalpin.providers
 from evalpin import cli
 from evalpin.messages import ProviderRequest, ProviderResponse
+from evalpin.record_events import Planned
 from evalpin.recordings import read_recording
+from evalpin.run_record import run_record
 
 if TYPE_CHECKING:
-    from pathlib import Path
+    from evalpin.record_events import RecordEvent
 
 CONFIG = """\
 version: 1
@@ -125,6 +128,47 @@ def test_a_call_cap_below_the_number_of_cases_stops_before_the_first_call(
         "result: exit 4 BUDGET_EXCEEDED (0 of 6 recordings written, 0 calls, $0.00)"
     )
     assert cli.main(["record", "--all", "--max-calls", "6", "--config", config]) == 0
+
+
+@pytest.mark.parametrize("link", ["s2/c3.json", "s2"])
+def test_a_link_in_place_of_a_recording_stops_before_the_first_call(
+    tmp_path: Path,
+    config: str,
+    link: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A pull request can add the link. The call would cost money, and the write is refused."""
+    path = tmp_path / ".evalpin" / "recordings" / link
+    outside = tmp_path / "outside"
+    path.rename(outside)
+    path.symlink_to(outside)
+    model = Model("new")
+    monkeypatch.setattr(evalpin.providers, "build_provider", lambda *_a, **_k: model)
+    assert cli.main(["record", "--all", "--config", config]) == 2
+    assert "is a symbolic link" in capsys.readouterr().err
+    assert model.calls == 0
+    path.unlink()
+    outside.rename(path)
+    assert set(replies(tmp_path).values()) == {"old"}
+
+
+@pytest.mark.parametrize("replace_all", [False, True])
+def test_the_plan_says_if_a_new_run_starts_from_the_first_case(
+    tmp_path: Path, replace_all: bool
+) -> None:
+    events: list[RecordEvent] = []
+    run_record(
+        config=Path(write_config(tmp_path)),
+        suites=(),
+        max_cost=None,
+        max_calls=None,
+        environ={},
+        emit=events.append,
+        replace_all=replace_all,
+    )
+    assert isinstance(events[0], Planned)
+    assert events[0].replace_all is replace_all
 
 
 def test_a_failed_call_keeps_the_old_recordings_and_says_how_to_start_again(
