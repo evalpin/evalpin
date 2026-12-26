@@ -1,0 +1,72 @@
+name: Bug report
+description: evalpin does something wrong.
+labels: ["type:bug", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search the [open issues](https://github.com/evalpin/evalpin/issues) first.
+
+        **CAUTION: An issue is public.** Recordings and reports contain prompts and model replies. Remove private data and API keys before you send them.
+
+        Do not report a security problem here. Use the [private report](https://github.com/evalpin/evalpin/security/advisories/new).
+  - type: input
+    id: version
+    attributes:
+      label: evalpin version
+      description: The output of `evalpin --version`.
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Operating system and Python version
+      placeholder: Ubuntu 24.04, Python 3.13
+    validations:
+      required: true
+  - type: input
+    id: command
+    attributes:
+      label: Command
+      description: The full command, with all options.
+      placeholder: evalpin check --config evalpin.yaml
+    validations:
+      required: true
+  - type: dropdown
+    id: exit-code
+    attributes:
+      label: Exit code
+      description: In a shell, `echo $?` directly after the command shows it.
+      options:
+        - "0 (OK)"
+        - "1 (GATE_FAILED)"
+        - "2 (USAGE_ERROR)"
+        - "3 (STALE)"
+        - "4 (BUDGET_EXCEEDED)"
+        - "5 (PROVIDER_ERROR)"
+        - "70 (INTERNAL_ERROR)"
+        - "130 (stopped with Ctrl-C)"
+        - "Other, or I do not know"
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Output of the command
+      description: Paste the text. GitHub shows it as code.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Files that show the bug
+      description: The smallest `evalpin.yaml`, prompt, and case that show the bug. Use the `fake` provider if you can. If the bug needs no files, write `none`.
+    validations:
+      required: true
