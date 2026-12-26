@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from decimal import Decimal
 from typing import TYPE_CHECKING, Final
 
@@ -198,7 +199,7 @@ def test_the_error_is_one_plain_line_if_stderr_is_not_a_terminal() -> None:
             130,
             None,
             "1 of 5 recordings are written.",
-            "You stopped the run. Record again to continue.",
+            "You stopped the run. Run record again to continue.",
         ),
         (
             STOPPED,
@@ -220,6 +221,16 @@ def test_the_two_sentences(
     log = words("\n".join(lines))
     assert next(line for line in log if line.endswith(title))
     assert text in log
+
+
+def test_ctrl_c_with_all_names_both_ways_to_go_on() -> None:
+    stopped = [replace(plan(("qa", 2)), replace_all=True), *calls("qa", 1, 1), CallsEnded()]
+    parts: list[str] = []
+    run(terminal(parts, live=False), stopped, 130, None)
+    assert (
+        "1 of 2 recordings are written. You stopped the run. Run record to continue with the "
+        "stale and missing cases, or record --all to start again. "
+    ) in " ".join(words("".join(parts)))
 
 
 def test_a_run_with_no_call_has_no_plan_and_no_next_step() -> None:

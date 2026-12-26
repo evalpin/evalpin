@@ -323,7 +323,7 @@ def test_the_loop_stops_when_a_real_cost_is_above_the_estimate(
     assert exc_info.value.why == (
         "spent $0.0013 of $0.0012; the next call can cost up to $0.0003948"
     )
-    assert exc_info.value.fix == "Run record again with a higher --max-cost to continue."
+    assert exc_info.value.fix == "Run record again to continue. Use --max-cost to raise the cap."
     assert len(fake_openai_server.requests) == 2
     assert len(recordings(tmp_path)) == 2
     assert lines[-3:] == [
