@@ -388,7 +388,7 @@ def test_an_error_in_the_plan_does_not_show_the_key(
     def bad(_material: object) -> str:
         raise KeyMaterialError(f"'text {KEY}' has a lone surrogate")
 
-    monkeypatch.setattr("evalpin.run_record.request_key", bad)
+    monkeypatch.setattr("evalpin.run_check.request_key", bad)
     with pytest.raises(KeyMaterialError) as exc_info:
         go(make_project(tmp_path, "http://127.0.0.1:9/v1"), [])
     assert "'text ***' has a lone surrogate" in str(exc_info.value)
