@@ -26,7 +26,7 @@ pytestmark = pytest.mark.skipif(not hasattr(os, "fork"), reason="needs fork and 
 CONFIG = """\
 version: 1
 providers:
-  demo: {type: fake}
+  demo: {type: fake, rules: [{match: new, reply: x}]}  # the score goes from 0 to 1
 suites:
   - name: s1
     provider: demo
@@ -42,6 +42,7 @@ KILL_EACH_STEP = """
 import json, os, signal, sys
 from pathlib import Path
 from evalpin import cli
+import evalpin.providers.fake, evalpin.record_styled, evalpin.run_record  # one time, not per child
 
 os.fsync = lambda fd: None  # a kill of the process does not lose the page cache
 
@@ -115,10 +116,13 @@ def test_a_kill_at_each_step_leaves_complete_files(
     assert cli.main(["record"]) == 0
     new = files(start)
     assert len(new) == 4
-    assert all(old.get(name) != data for name, data in new.items() if name != "scores.json")
+    assert all(old.get(name) != data for name, data in new.items())
 
     done = subprocess.run(  # noqa: S603
-        [sys.executable, "-c", KILL_EACH_STEP, str(tmp_path)], check=False, capture_output=True
+        [sys.executable, "-c", KILL_EACH_STEP, str(tmp_path)],
+        check=False,
+        capture_output=True,
+        timeout=120,
     )
     statuses = json.loads(done.stderr)
     assert statuses[-1] == 0
@@ -132,12 +136,15 @@ def test_a_kill_at_each_step_leaves_complete_files(
         for name, data in after.items():
             assert data in (old.get(name), new[name]), f"step {step}: {name} is not complete"
         assert after.keys() >= old.keys(), f"step {step}: a recording is gone"
-        state = sum(after.get(name) == new[name] for name in new if name != "scores.json")
+        state = sum(after.get(name) == data for name, data in new.items())
         if state not in states:  # a new run continues from each state
             monkeypatch.chdir(root)
             assert cli.main(["record"]) == 0
             assert files(root) == new
         states.append(state)
     assert states == sorted(states)
-    assert set(states) == {0, 1, 2, 3}  # the kills are before, between, and after the writes
+    assert set(states) == {0, 1, 2, 3, 4}  # the kills are before, between, and after the writes
+    # A temporary file shows a kill in the write of its file. No file may miss this.
+    cut = {path.name.split(".")[1] for path in tmp_path.rglob(".*.tmp")}
+    assert cut == {"c1", "c2", "c3", "scores"}
     capsys.readouterr()
