@@ -103,6 +103,7 @@ def _sentence(text: str) -> str:
 def _headline(output: RecordOutput, code: int, error: EvalpinError | None) -> tuple[str, str]:
     """Return what the run did, and why it stopped or what it cost."""
     total = output.progress.total
+    plan = output.progress.plan
     verb = "is" if total.planned == 1 else "are"
     if total.planned == 0:
         title = "Each recording is fresh. No call was necessary."
@@ -118,6 +119,8 @@ def _headline(output: RecordOutput, code: int, error: EvalpinError | None) -> tu
         return title, f"You stopped the run. {again}"
     if code != ExitCode.OK:
         return title, "An error in evalpin stopped the run."
+    if plan is not None and plan.dry_run:
+        return title, "This was a dry run. It wrote no file."
     if total.planned == 0:
         return title, ""
     return title, f"The cost is {_money(output)}."
@@ -237,8 +240,9 @@ class TerminalOutput(RecordOutput):
         return [f"{ERASE if self._drawn else ''}{first}", *others]
 
     def _suite_rows(self, state: _State) -> list[Text]:
-        """Return the numbers of each suite in columns."""
-        suites = self.progress.suites
+        """Return the numbers of each suite in columns. A dry run has none."""
+        plan = self.progress.plan
+        suites = {} if plan is not None and plan.dry_run else self.progress.suites
         table = {name: (written_text(x), x.tokens, usd(x.cost_usd)) for name, x in suites.items()}
         sizes = [max((len(row[i]) for row in table.values()), default=0) for i in range(3)]
         first = MARGIN + 2

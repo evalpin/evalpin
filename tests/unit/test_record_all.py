@@ -171,6 +171,33 @@ def test_the_plan_says_if_a_new_run_starts_from_the_first_case(
     assert events[0].replace_all is replace_all
 
 
+@pytest.mark.parametrize(("cap", "code"), [("6", 0), ("5", 4)])
+def test_a_dry_run_counts_all_cases_and_changes_no_file(
+    tmp_path: Path,
+    config: str,
+    cap: str,
+    code: int,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """All recordings are fresh. The dry run ignores the call cap, and the usual run does not."""
+
+    def state() -> dict[Path, tuple[bytes, int]]:
+        found = (path for path in tmp_path.rglob("*") if path.is_file())
+        return {path: (path.read_bytes(), path.stat().st_mtime_ns) for path in found}
+
+    before = state()
+    model = Model("new")
+    monkeypatch.setattr(evalpin.providers, "build_provider", lambda *_a, **_k: model)
+    capsys.readouterr()
+    args = ["record", "--all", "--max-calls", cap, "--config", config]
+    assert cli.main([*args, "--dry-run"]) == 0
+    assert "result: exit 0 OK (dry run, 6 calls, at most $0.00)" in capsys.readouterr().out
+    assert model.calls == 0
+    assert state() == before
+    assert cli.main(args) == code
+
+
 def test_a_failed_call_keeps_the_old_recordings_and_says_how_to_start_again(
     tmp_path: Path,
     config: str,

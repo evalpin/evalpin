@@ -44,6 +44,7 @@ class Planned:
     worst_case_usd: Decimal
     cap_usd: Decimal | None
     replace_all: bool = False
+    dry_run: bool = False  # the run stops here
 
 
 @dataclass(frozen=True, slots=True)

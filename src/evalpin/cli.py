@@ -208,6 +208,10 @@ def record(
         bool,
         typer.Option("--all", help="Replace every recording, also the fresh ones."),
     ] = False,
+    dry_run: Annotated[
+        bool,
+        typer.Option("--dry-run", help="Print the highest possible cost. Make no call."),
+    ] = False,
 ) -> int:
     """Call providers for stale or missing recordings, or for all. Write recordings and scores."""
     cost = None if max_cost is None else _parse_max_cost(max_cost)
@@ -227,6 +231,7 @@ def record(
             environ=os.environ,
             emit=output.show,
             replace_all=replace_all,
+            dry_run=dry_run,
         )
         code = int(errors.ExitCode.OK)
     except errors.EvalpinError as exc:

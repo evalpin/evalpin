@@ -182,6 +182,7 @@ evalpin does not delete these files. Delete them yourself, for example with `git
 | `--max-cost USD` | `live.max_cost_usd` | The spend cap of this run, for example `1.50`. More than 0. |
 | `--max-calls N` | `live.max_calls`, or 1000 | The call cap of this run. 1 or more. |
 | `--all` | Off | Replace every recording of the selected suites, also the fresh ones. |
+| `--dry-run` | Off | Print the number of calls and their highest possible cost. Make no call and write no file. |
 | `--help` | None | Print the help and stop. |
 
 - `record` does not call the provider for a fresh recording. To get new replies for the same requests, use
@@ -196,18 +197,22 @@ evalpin does not delete these files. Delete them yourself, for example with `git
   request first.
 - The two caps are in [Live](#live). A run that reaches a cap stops with exit 4. See
   [how to continue](#exit-codes).
+- `--dry-run` needs no API key and no spend cap. If there is a spend cap and the highest possible cost is above
+  it, the exit code is 4. A dry run does not test the key, the [permitted hosts](#providers), the call cap, or
+  the permission to write. So a usual run can still stop before its first call.
 - `record` does not apply the gate. Run `evalpin check` after it.
 
 The output has these parts:
 
-- The number of calls. With a spend cap, there is also the highest possible cost of all calls. Each provider
-  that gets a key has a line with its host.
+- The number of calls. With a spend cap or `--dry-run`, there is also the highest possible cost of all calls. Each
+  provider that gets a key in a usual run has a line with its host.
 - A line for each call. `DONE` shows the tokens and the cost. `STOP` shows a call that gave no recording. Its
   cost is what the provider can bill for it.
 - The total, each score, and the next step.
 - The last line, for example `result: exit 4 BUDGET_EXCEEDED (3 of 10 recordings written, 3 calls, $0.0004)`.
   The recordings that a stopped run wrote stay. An error goes to stderr. If an error occurs before the
-  first part, there is no last line.
+  first part, there is no last line. After `--dry-run` the line is, for example,
+  `result: exit 0 OK (dry run, 10 calls, at most $0.0039)`.
 
 In a terminal with color, one line shows the current call and the cost, and each suite has one row. The
 table with the forms of the output is in [evalpin check](#evalpin-check), and it also applies to `record`.
@@ -422,7 +427,8 @@ These limits apply to `record` only.
 | `timeout_s` | No | The maximum time of one call in seconds. More than 0, and not more than 2147483 (24 days). Default: 60. |
 
 A run that calls an `openai-compatible` provider needs all these items. If one is missing, `record`
-makes no call (exit 2).
+makes no call (exit 2). With `--dry-run`, the spend cap, the API key, and a permitted
+host are not necessary.
 
 - A spend cap.
 - `max_tokens` or `max_completion_tokens` in `params`, 1 or more. If both are set, the cost
@@ -796,7 +802,7 @@ Causes of exit 2:
 - `record` cannot write a file, or a folder in the path of `--config` is a [symbolic link](#evalpin-record).
 
 After exit 4, exit 5, or Ctrl-C, the complete recordings stay, and the score file does not change. Run
-`evalpin record` again to continue. It makes calls only for the other cases. 
+`evalpin record` again to continue. It makes calls only for the other cases.
 After a stop with `--all`, the recordings that the run did not reach are the old ones. Then there are two ways:
 
 - Run `evalpin record` to continue with the stale and missing cases. It keeps the old recordings that are fresh.
