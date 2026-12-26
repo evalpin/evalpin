@@ -320,7 +320,7 @@ def test_each_value_is_cut_to_200_characters() -> None:
             missing=["x" * 5000],
             changed=[ChangedRecording("A", "y" * 5000)],
             # The reason can have a key of the file, for example for a key that is there twice.
-            stale=[StaleRecording("qa/q-1", "unreadable: duplicate key " + "z" * 5000, ())],
+            stale=[StaleRecording("qa/q-1", "z" * 5000, ())],
         )
     ).decode()
     for char in "xyz":
