@@ -36,10 +36,10 @@ jobs:
           enable-cache: true
           save-cache: ${{ github.ref == 'refs/heads/main' }}
       - run: uv sync --locked
-      - name: Audit the workflow files
+      - name: Audit the workflow files and the GitHub Action
         env:
           GH_TOKEN: ${{ github.token }} # online audits: impostor commits, known-vulnerable actions
-        run: uv run zizmor --format=github .github/workflows
+        run: uv run zizmor --format=github .github/workflows action.yml
 
   pip-audit:
     runs-on: ubuntu-latest

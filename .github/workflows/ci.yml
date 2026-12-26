@@ -106,9 +106,8 @@ jobs:
       - run: uv run pytest tests/integration
 
   example-check:
-    # Installs the tool from the commit, as a user does. Then it runs check on the committed
-    # example, and the exact quickstart commands of the README.
-    # It needs no API key. fetch-depth 0 gives origin/<base>.
+    # Installs the tool from the commit, as a user does. Then it runs the exact quickstart
+    # commands of the README. It needs no API key. fetch-depth 0 gives origin/<base>.
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -126,8 +125,22 @@ jobs:
           save-cache: ${{ github.ref == 'refs/heads/main' }}
       - run: uv tool install .
       - run: evalpin --version
-      - run: evalpin check --config examples/quickstart/evalpin.yaml
       - run: bash scripts/readme_commands.sh
+
+  dogfood:
+    # Runs the GitHub Action of this commit on the committed example, in a shallow checkout.
+    # A pull request can change the Action and make this job green, so read each change of action.yml.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # a public repository needs none to fetch the base branch
+      - uses: ./
+        with:
+          config: examples/quickstart/evalpin.yaml
 
   dco:
     if: github.event_name == 'pull_request'
@@ -152,7 +165,7 @@ jobs:
   ci-result:
     # The one required check for the build jobs. A skipped or failed job counts as a failure.
     if: always()
-    needs: [lint, typecheck, test, integration, example-check]
+    needs: [lint, typecheck, test, integration, example-check, dogfood]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
