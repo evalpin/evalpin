@@ -192,7 +192,10 @@ def test_a_dry_run_counts_all_cases_and_changes_no_file(
     capsys.readouterr()
     args = ["record", "--all", "--max-calls", cap, "--config", config]
     assert cli.main([*args, "--dry-run"]) == 0
-    assert "result: exit 0 OK (dry run, 6 calls, at most $0.00 with no retry)" in capsys.readouterr().out
+    assert (
+        "result: exit 0 OK (dry run, 6 calls, at most $0.00 with no retry)"
+        in capsys.readouterr().out
+    )
     assert model.calls == 0
     assert state() == before
     assert cli.main(args) == code
