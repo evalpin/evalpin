@@ -440,6 +440,8 @@ before you open a pull request. Each commit needs a `Signed-off-by` line.
 - Ask questions and share ideas in [Discussions](https://github.com/evalpin/evalpin/discussions).
 - Report a security problem as the [security policy](https://github.com/evalpin/evalpin/blob/main/SECURITY.md)
   says. Do not open a public issue for it.
+- [GOVERNANCE.md](https://github.com/evalpin/evalpin/blob/main/GOVERNANCE.md) tells you who decides, and what occurs if
+  the maintainer stops.
 - All people in the project follow the [code of conduct](https://github.com/evalpin/evalpin/blob/main/CODE_OF_CONDUCT.md).
 
 ## License

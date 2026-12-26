@@ -1,12 +1,12 @@
 name: Good first issue (for the maintainer)
-description: A small task for a new contributor. To report a bug or an idea, use a blank issue.
+description: A small task for a new contributor. To report a bug or an idea, use a different form.
 body:
   - type: markdown
     attributes:
       value: |
         The maintainer uses this form to describe a small task for a new contributor.
 
-        To report a bug or an idea, use a blank issue. [CONTRIBUTING.md](https://github.com/evalpin/evalpin/blob/main/CONTRIBUTING.md#questions-bugs-and-ideas) tells you what to write.
+        To report a bug or an idea, use [the form for it](https://github.com/evalpin/evalpin/issues/new/choose).
 
         A task is correct for this form if all these statements are true:
 
