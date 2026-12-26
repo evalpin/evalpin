@@ -228,6 +228,7 @@ def test_call_cap_stops_and_the_next_run_continues(tmp_path: Path) -> None:
         go(config, lines, max_calls=3)
     assert exc_info.value.exit_code == 4
     assert exc_info.value.why == "the run made 3 of 3 calls"
+    assert exc_info.value.fix == "Run record again to continue. Use --max-calls to raise the cap."
     assert len(files_in(tmp_path)) == 3
     assert lines[-3:] == [
         "total  3 of 10 recordings  3 in, 3 out  $0.00",
@@ -351,7 +352,7 @@ def test_a_cap_adds_a_line_with_the_possible_cost(tmp_path: Path) -> None:
     go(config, lines, max_cost=Decimal("0.05"))
     assert lines[:3] == [
         "evalpin record  2 calls",
-        "highest possible cost $0.00, spend cap $0.05",
+        "highest possible cost $0.00 with no retry, spend cap $0.05",
         "",
     ]
 

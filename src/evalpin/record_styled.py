@@ -6,6 +6,7 @@ Both forms have the facts of ``record_text``, and the same last line.
 import os
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Final, TextIO
 
 from rich.text import Text
@@ -18,15 +19,18 @@ from evalpin.paint import BAD, BOLD, GOOD, NEUTRAL, OLD, SOFT, Tone, style
 from evalpin.record_events import (
     CallDone,
     CallFailed,
+    CallRetried,
     CallStarted,
     Planned,
     RecordEvent,
     Warned,
+    again_text,
 )
 from evalpin.record_text import (
     RecordOutput,
     SuiteCalls,
     plan_facts,
+    retry_text,
     title_text,
     tokens_text,
     written_text,
@@ -102,19 +106,24 @@ def _sentence(text: str) -> str:
 def _headline(output: RecordOutput, code: int, error: EvalpinError | None) -> tuple[str, str]:
     """Return what the run did, and why it stopped or what it cost."""
     total = output.progress.total
+    plan = output.progress.plan
     verb = "is" if total.planned == 1 else "are"
     if total.planned == 0:
         title = "Each recording is fresh. No call was necessary."
-    elif not total.written and not total.failed:
+    elif not total.calls:
         title = "The run made no call."
     else:
         title = f"{written_text(total)} {verb} written."
     if error is not None:
         return title, _sentence(safe(error.what))
     if code == INTERRUPTED_EXIT_CODE:
-        return title, "You stopped the run. Record again to continue."
+        plan = output.progress.plan
+        again = again_text(plan is not None and plan.replace_all)
+        return title, f"You stopped the run. {again}"
     if code != ExitCode.OK:
         return title, "An error in evalpin stopped the run."
+    if plan is not None and plan.dry_run:
+        return title, "This was a dry run. It wrote no file."
     if total.planned == 0:
         return title, ""
     return title, f"The cost is {_money(output)}."
@@ -132,14 +141,15 @@ def _suite_mark(calls: SuiteCalls, stop: _State) -> tuple[str, Tone]:
     """Return a mark for the suite. A suite with no call has a point."""
     if calls.written == calls.planned:
         return _DONE.symbol, GOOD
-    return (stop.symbol, stop.tone) if calls.written or calls.failed else ("·", NEUTRAL)
+    return (stop.symbol, stop.tone) if calls.calls else ("·", NEUTRAL)
 
 
-def _failed_text(event: CallFailed) -> str:
+def _failed_text(event: CallFailed, case_usd: Decimal) -> str:
+    """Return the cost of all attempts of the case, not only of the last one."""
     name = f"{event.suite}/{event.case_id}"
-    if not event.cost_usd:
-        return f"{name} has no recording. The provider bills nothing for this call."
-    return f"{name} has no recording. The total has {usd(event.cost_usd)} for this call."
+    if not case_usd:
+        return f"{name} has no recording. The provider bills nothing for this case."
+    return f"{name} has no recording. The total has {usd(case_usd)} for this case."
 
 
 # ---------------------------------------------------------------- terminal
@@ -182,7 +192,7 @@ class TerminalOutput(RecordOutput):
                 facts = [line for fact in plan_facts(event) for line in wrap(safe(fact), room)]
                 rows = [title, *(Text(" " * MARGIN + line, SOFT) for line in facts)]
                 return list(paint.to_ansi(rows))
-            case CallStarted():
+            case CallStarted() | CallRetried():
                 self._draw(event)
             case Warned():
                 self._warnings.append(event.text)
@@ -190,8 +200,8 @@ class TerminalOutput(RecordOutput):
                 pass
         return []
 
-    def _draw(self, event: CallStarted) -> None:
-        """Draw the live line again, one time for each call.
+    def _draw(self, event: CallStarted | CallRetried) -> None:
+        """Draw the live line again, one time for each attempt and for each wait.
 
         The cursor stays on the empty row above the line. So a text of another program, or
         ``interrupted``, does not move the line, and the next text goes over it.
@@ -201,6 +211,8 @@ class TerminalOutput(RecordOutput):
         total = self.progress.total
         row = Text(f"{' ' * MARGIN}call {total.written + 1} of {total.planned}")
         money = f"  spent {_money(self)}"
+        if isinstance(event, CallRetried):
+            money += f"  {retry_text(event)}"
         room = self._width - row.cell_len - len(money) - 2
         if room - _BAR - 2 >= self._name_width:
             row.append("  ").append(_bar(total.written, total.planned))
@@ -234,8 +246,9 @@ class TerminalOutput(RecordOutput):
         return [f"{ERASE if self._drawn else ''}{first}", *others]
 
     def _suite_rows(self, state: _State) -> list[Text]:
-        """Return the numbers of each suite in columns."""
-        suites = self.progress.suites
+        """Return the numbers of each suite in columns. A dry run has none."""
+        plan = self.progress.plan
+        suites = {} if plan is not None and plan.dry_run else self.progress.suites
         table = {name: (written_text(x), x.tokens, usd(x.cost_usd)) for name, x in suites.items()}
         sizes = [max((len(row[i]) for row in table.values()), default=0) for i in range(3)]
         first = MARGIN + 2
@@ -257,7 +270,8 @@ class TerminalOutput(RecordOutput):
             rows.append(row)
         if (failed := self.progress.failed) is not None:
             room = self._width - first
-            rows += [Text(" " * first + x, SOFT) for x in wrap(safe(_failed_text(failed)), room)]
+            text = safe(_failed_text(failed, self.progress.case_usd))
+            rows += [Text(" " * first + x, SOFT) for x in wrap(text, room)]
         return rows
 
     def _score_rows(self) -> list[Text]:
@@ -307,6 +321,10 @@ class LogOutput(RecordOutput):
                 name = safe(self._name(event.suite, event.case_id))
                 texts = f"  {tokens_text(event.usage)}  {usd(event.cost_usd)}"
                 row = Text.assemble(log_label("✓", GOOD.log), (f" {name}", bold), texts)
+            case CallRetried():
+                name = safe(self._name(event.suite, event.case_id))
+                texts = f"  {retry_text(event)}  {usd(event.cost_usd)}"
+                row = Text.assemble(log_label("RETRY", OLD.log), (f" {name}", bold), texts)
             case CallFailed():
                 name = safe(self._name(event.suite, event.case_id))
                 texts = f"  no recording  {usd(event.cost_usd)}"
@@ -325,9 +343,9 @@ class LogOutput(RecordOutput):
         tag = log_label(f"{state.symbol} {state.word}", state.tone.log)
         rows = [Text.assemble(tag, "  ", (title, bold))]
         rows += [Text(f"  {text}")] if text else []
-        if total.written or total.failed:
+        if total.calls:
             rows.insert(0, Text())
-            rows.append(Text(f"  {count(total.written + total.failed, 'call')}, {total.tokens}"))
+            rows.append(Text(f"  {count(total.calls, 'call')}, {total.tokens}"))
         rows.append(Text())
         if self.progress.scored is not None:
             metrics = self.progress.scored.metrics
