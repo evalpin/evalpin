@@ -54,7 +54,21 @@ jobs:
         with:
           version: ${{ env.UV_VERSION }}
           python-version: ${{ matrix.python }}
-      - run: uv run --no-project python scripts/windows_probe.py
+      - run: uv sync --locked
+      - name: Write reports with the real commands
+        shell: bash
+        run: |
+          cp -r examples/quickstart "$RUNNER_TEMP/project" && cd "$RUNNER_TEMP/project"
+          evalpin="$GITHUB_WORKSPACE/.venv/Scripts/evalpin.exe"
+          unset GITHUB_BASE_REF
+          for path in report.md NUL "$RUNNER_TEMP/outside.md" .; do
+            code=0; GITHUB_STEP_SUMMARY= "$evalpin" check --report-md "$path" > /dev/null || code=$?
+            echo "FACT $path: exit $code"
+          done
+          echo "FACT line ends with CR in report.md: $(grep -c $'\r' report.md || true)"
+          echo "FACT files: $(ls | tr '\n' ' ')"
+          "$evalpin" check > /dev/null; echo "FACT summary: $(head -1 "$GITHUB_STEP_SUMMARY")"
+      - run: uv run pytest tests/integration/test_report_links.py
 
   windows-integration:
     runs-on: windows-latest
