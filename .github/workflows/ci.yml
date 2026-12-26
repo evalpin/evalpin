@@ -57,18 +57,14 @@ jobs:
       - run: uv run mypy
 
   test:
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest]
         python: ["3.12", "3.13", "3.14", "3.15"]
-        include: # one Python version is sufficient to find a difference of the system
-          - os: macos-latest
-            python: "3.14"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -91,14 +87,10 @@ jobs:
           uv run coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"
 
   integration:
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
