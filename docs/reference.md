@@ -322,7 +322,8 @@ suites:
 The config and the prompt templates are YAML files. evalpin is stricter than usual YAML. Each of
 these items is an error (exit 2):
 
-- An unknown key, or the same key two times.
+- An unknown key, or the same key two times. If the unknown key is similar to a valid key, the error
+  shows the valid key: ``did you mean `graders`?``.
 - An anchor, an alias, a merge key (`<<`), or a tag such as `!!str`.
 - An unquoted `yes`, `no`, `on`, `off`, `y`, or `n`. Write `true` or `false`, or quote the word.
 - An unquoted date.
