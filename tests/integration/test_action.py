@@ -96,6 +96,14 @@ def test_each_action_has_a_sha_and_no_input_goes_into_a_script() -> None:
             assert each["shell"] == "bash"
 
 
+def test_each_uv_step_has_the_same_folder() -> None:
+    for each in STEPS:
+        if "setup-uv" in each.get("uses", ""):
+            assert each["with"]["working-directory"] == "${{ runner.temp }}"
+        elif re.search(r"\buvx? ", each.get("run", "")):
+            assert each["working-directory"] == "${{ runner.temp }}"
+
+
 def test_the_action_runs_only_check() -> None:
     commands = [
         line for s in STEPS for line in s.get("run", "").splitlines() if "bin/evalpin" in line
