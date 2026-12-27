@@ -7,6 +7,7 @@ import socket
 import textwrap
 from decimal import Decimal
 from pathlib import Path
+from typing import NoReturn
 
 import pytest
 
@@ -324,10 +325,10 @@ def test_config_path_under_a_file(tmp_path: Path) -> None:
 def test_config_file_that_cannot_be_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     cfg_path = write_project(tmp_path, MINIMAL)
 
-    def denied(_self: Path) -> bytes:
+    def denied(_self: Path, _mode: str) -> NoReturn:
         raise PermissionError(13, "Permission denied")
 
-    monkeypatch.setattr(Path, "read_bytes", denied)
+    monkeypatch.setattr(Path, "open", denied)
     error = load_error(cfg_path)
     assert error.lines() == [
         f"error: {cfg_path}: the file cannot be read (Permission denied). "
@@ -404,7 +405,7 @@ def test_version_wrong_type_is_a_schema_error(tmp_path: Path, value: str) -> Non
     [
         ("version: 1\n", "version: 1\nextra: 1\n", "extra"),
         ("    type: fake\n", "    type: fake\n    colour: red\n", "providers.demo.colour"),
-        ("providers:\n", "live:\n  retries: 2\nproviders:\n", "live.retries"),
+        ("providers:\n", "live:\n  speed: 2\nproviders:\n", "live.speed"),
         ("    model: m1\n", "    model: m1\n    temp: 1\n", "suites[0].temp"),
         (
             "        type: exact\n",
@@ -664,6 +665,10 @@ def test_gate_boundaries_are_valid(tmp_path: Path, value: str) -> None:
         ("max_calls: 1.5", "live.max_calls"),
         ("max_calls: true", "live.max_calls"),
         ("max_calls: 1.0", "live.max_calls"),
+        ("retries: -1", "live.retries"),
+        ("retries: 11", "live.retries"),
+        ("retries: 1.0", "live.retries"),
+        ("retries: true", "live.retries"),
     ],
 )
 def test_live_limits_are_rejected(tmp_path: Path, line: str, expected_path: str) -> None:

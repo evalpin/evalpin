@@ -10,7 +10,7 @@ import json
 import math
 import re
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
@@ -31,6 +31,7 @@ from pydantic import (
 from pydantic_core import ErrorDetails, PydanticCustomError
 
 from evalpin.errors import CliUsageError, ConfigError, ConfigIssue
+from evalpin.paths import leaves_checkout
 from evalpin.urls import base_url_problem, is_loopback_host, scheme_and_host
 
 CONFIG_VERSION: Final = 1
@@ -39,6 +40,7 @@ SUITE_NAME_PATTERN: Final = r"^[a-z][a-z0-9-]{0,39}$"
 GRADER_ID_PATTERN: Final = r"^[a-z][a-z0-9-]{0,39}$"
 DEFAULT_FAKE_REPLY: Final = "fake reply"
 DEFAULT_MAX_CALLS: Final = 1000
+DEFAULT_RETRIES: Final = 3
 DEFAULT_TIMEOUT_S: Final = 60
 # A socket counts its timeout in milliseconds in 32 bits. A larger value is an OverflowError.
 MAX_TIMEOUT_S: Final = 2_147_483
@@ -110,6 +112,7 @@ class LiveConfig(_Model):
 
     max_cost_usd: Money | None = Field(default=None, gt=0, allow_inf_nan=False)
     max_calls: int = Field(default=DEFAULT_MAX_CALLS, ge=1)
+    retries: int = Field(default=DEFAULT_RETRIES, ge=0, le=10)
     timeout_s: float = Field(default=DEFAULT_TIMEOUT_S, gt=0, le=MAX_TIMEOUT_S, allow_inf_nan=False)
 
 
@@ -217,10 +220,24 @@ class LoadedConfig:
             return False
 
 
-def read_text(path: Path, display: str) -> str:
-    """Read a UTF-8 file (a BOM is accepted). Raise ``ConfigError`` if it cannot be read."""
+MIB: Final = 1024 * 1024
+MAX_CONFIG_BYTES: Final = MIB
+MAX_PROMPT_BYTES: Final = MIB
+MAX_CASES_BYTES: Final = 16 * MIB
+
+
+def read_text(path: Path, display: str, limit: int) -> str:
+    """Read a UTF-8 file (a BOM is accepted). Raise ``ConfigError`` if it cannot be read.
+
+    ``limit`` is the largest permitted size in bytes. No more than this and one byte is read.
+    """
     try:
-        return path.read_bytes().decode("utf-8-sig")
+        with path.open("rb") as file:
+            data = file.read(limit + 1)
+        if len(data) > limit:
+            message = f"the file is larger than {limit // MIB} MiB. Use a smaller file."
+            raise ConfigError([ConfigIssue(display, "", message)])
+        return data.decode("utf-8-sig")
     except IsADirectoryError as exc:
         message = "the path is a directory, not a file. Check the path of the config file."
         raise ConfigError([ConfigIssue(display, "", message)]) from exc
@@ -660,7 +677,13 @@ def _schema_issue(display: str, err: ErrorDetails) -> ConfigIssue:
 def _load_checked(path: Path) -> tuple[LoadedConfig, list[ConfigIssue], list[_SuiteCheck]]:
     """Parse the config and run every rule. YAML and schema errors raise at once."""
     display = one_line(str(path))
-    data = load_yaml(read_text(path, display), display)
+    if leaves_checkout(path):
+        # Before the read: an error for a wrong file can show a part of it.
+        message = (
+            "the path has a symbolic link that leaves the git checkout. Use a file in the checkout."
+        )
+        raise ConfigError([_issue(display, "", message)])
+    data = load_yaml(read_text(path, display, MAX_CONFIG_BYTES), display)
     if not isinstance(data, dict):
         message = 'the config must be a YAML mapping with the key "version".'
         raise ConfigError([_issue(display, "", message)])
@@ -720,7 +743,7 @@ class PromptTemplate(_Model):
 
 def load_prompt(path: Path, display: str) -> PromptTemplate:
     """Load a prompt template file. Raise ``ConfigError`` with all the issues found."""
-    data = load_yaml(read_text(path, display), display)
+    data = load_yaml(read_text(path, display, MAX_PROMPT_BYTES), display)
     try:
         return PromptTemplate.model_validate(data)
     except ValidationError as exc:
@@ -864,7 +887,7 @@ def load_cases(
     ``refuse_empty_expected`` is for a suite with a ``contains`` grader: an empty text is in
     every output, so the case could never fail.
     """
-    text = read_text(path, display)
+    text = read_text(path, display, MAX_CASES_BYTES)
     issues: list[ConfigIssue] = []
     cases: list[Case] = []
     first_id_lines: dict[str, int] = {}
@@ -941,13 +964,21 @@ def _select_suites(config: Config, wanted: Sequence[str]) -> frozenset[str]:
     return frozenset(wanted or names)
 
 
-def load_project(path: Path, *, suites: Sequence[str] = ()) -> Project:
+def load_project(
+    path: Path,
+    *,
+    suites: Sequence[str] = (),
+    on_config: Callable[[LoadedConfig], None] | None = None,
+) -> Project:
     """Load the config, then the prompt and the cases of each suite. Collect all issues.
 
     The rules of the config file apply to every suite. ``suites`` selects the suites whose
-    files are read. Empty means all. The result is always in config order.
+    files are read. Empty means all. The result is always in config order. ``on_config`` gets the
+    config as soon as its paths are known, before evalpin reads another file.
     """
     loaded, issues, checks = _load_checked(path)
+    if on_config is not None:
+        on_config(loaded)
     selected = _select_suites(loaded.config, suites)
     files: list[SuiteFiles] = []
     for suite, check in zip(loaded.config.suites, checks, strict=True):

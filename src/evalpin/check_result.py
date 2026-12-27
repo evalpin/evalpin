@@ -11,8 +11,7 @@ from enum import StrEnum
 
 from evalpin.baseref import ChangedRecording
 from evalpin.errors import Findings
-from evalpin.report import UnscoredMetric
-from evalpin.scoring import GatedMetric
+from evalpin.scoring import GatedMetric, UnscoredMetric
 from evalpin.stale import Change
 
 
@@ -97,11 +96,16 @@ class SuiteResult:
 
 @dataclass(frozen=True, slots=True)
 class StaleRecording:
-    """A stale recording. ``changes`` is empty if the reason is not a changed request."""
+    """A stale recording. ``changes`` is empty if the reason is not a changed request.
+
+    ``stored_key`` is ``None`` if the recording cannot be read.
+    """
 
     label: str
     reason: str
     changes: tuple[Change, ...]
+    stored_key: str | None = None
+    current_key: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,7 +113,8 @@ class CheckResult:
     """All facts of one run. ``base_ref`` and ``changed`` are ``None`` if there is no base ref.
 
     ``fix`` is the next step, or ``None`` if ``record`` does not help. ``reply_changes`` has the
-    replies that are wrong now first.
+    replies that are wrong now first. ``orphans`` is ``None`` if a folder cannot be read.
+    ``not_checked`` has the suites that ``--suite`` leaves out.
     """
 
     suites: tuple[SuiteResult, ...]
@@ -121,6 +126,8 @@ class CheckResult:
     notes: tuple[Note, ...]
     fix: str | None
     reply_changes: tuple[ReplyChange, ...] = ()
+    orphans: tuple[str, ...] | None = ()
+    not_checked: tuple[str, ...] = ()
 
     @property
     def now_wrong(self) -> int:

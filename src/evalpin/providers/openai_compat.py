@@ -4,7 +4,7 @@ This is the only module that imports httpx. The safety rules:
 
 - The API key goes only in the ``Authorization`` header, and only to an allowed host.
 - The client never follows a redirect and ignores proxy and certificate variables.
-- One attempt for each call. No retry in v0.1.0.
+- One attempt for each call. ``run_record`` makes the retries, so each one passes the caps.
 - No error message holds the API key, the request body, or a header.
 """
 
@@ -168,6 +168,14 @@ def _holds_base64_of(key: str, text: str) -> bool:
         if size and any(groups[i : i + size] in plain for i in range(len(groups) - size + 1)):
             return True
     return False
+
+
+def _parse_json(body: bytes) -> Any:
+    """Parse a body in UTF-8, the only encoding of RFC 8259. ``json.loads`` accepts UTF-16 too.
+
+    A UTF-16 text can be longer in UTF-8, so the limit of the body would not limit the recording.
+    """
+    return json.loads(body.decode("utf-8-sig"))
 
 
 class OpenAICompatibleProvider:
@@ -337,7 +345,7 @@ class OpenAICompatibleProvider:
             )
 
         try:
-            data = json.loads(raw_body)
+            data = _parse_json(raw_body)
         except (ValueError, RecursionError):  # RecursionError: deep nesting
             raise malformed("the body is not JSON") from None
         if not isinstance(data, dict):
@@ -369,7 +377,7 @@ class OpenAICompatibleProvider:
         if raw_body is None or status in _NO_TEXT_STATUSES:
             return ""
         try:
-            data = json.loads(raw_body)
+            data = _parse_json(raw_body)
         except (ValueError, RecursionError):  # RecursionError: deep nesting
             return ""
         error = data.get("error") if isinstance(data, dict) else None

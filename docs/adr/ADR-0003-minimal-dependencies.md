@@ -61,8 +61,8 @@ Bad:
   such as a function, because its text contains a memory address that changes in each run.
 - The first text asked for a test that compares all Jinja names with a list. This test does not exist. A
   different test renders the same templates in two processes and compares the results.
-- `record` does not repeat a failed call. Retries are planned
-  ([#94](https://github.com/evalpin/evalpin/issues/94)).
+- Added on 2026-12-26: `record` has retries ([#94](https://github.com/evalpin/evalpin/issues/94)). They are a small
+  loop in evalpin, with no new dependency.
 - evalpin has no size limits for YAML files and templates. They are planned
   ([#101](https://github.com/evalpin/evalpin/issues/101),
   [#105](https://github.com/evalpin/evalpin/issues/105)).
