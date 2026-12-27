@@ -347,7 +347,11 @@ def _open_and_compare(folder: Path, parts: list[str]) -> int:
     """
     path = folder.joinpath(*parts)
     _refuse_output_link(folder, parts)
-    fd = os.open(path, _OUTPUT_FLAGS, 0o666)
+    try:
+        fd = os.open(path, _OUTPUT_FLAGS, 0o666)
+    except OSError:
+        _refuse_output_link(folder, parts)  # only for a better message
+        raise
     try:
         _refuse_output_link(folder, parts)
         _refuse_other_file(fd, path)
