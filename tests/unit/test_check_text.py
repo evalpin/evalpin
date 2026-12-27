@@ -138,6 +138,23 @@ def test_a_long_name_has_its_own_line() -> None:
     assert lines[2:4] == [f"no gate  qa/{name}", "         1.0000  -       -       -"]
 
 
+def test_a_score_above_max_with_other_limits_blames_no_single_reply() -> None:
+    gate = GateUnits(min_e4=1000, max_e4=5000)
+    lines = check_lines(result(gated(7500, gate=gate, wrong=("c-2",)), base_ref=None))
+    assert lines[2:6] == [
+        "                 score   needs   min     max_drop  max",
+        "FAIL   qa/exact  0.7500  0.1000  0.1000  -         0.5000",
+        "       above max: 0.7500 > 0.5000",
+        "",
+    ]
+
+
+def test_max_is_checked_with_no_base_score() -> None:
+    gate = GateUnits(max_drop_e4=500, max_e4=8000)
+    item = gated(7500, gate=gate, not_compared=NotCompared.NO_BASE_SCORE)
+    assert (item.result, item.needs_e4, gate.lower_is_better) == ("PASS", None, False)
+
+
 @pytest.mark.parametrize(
     ("gate", "base_e4", "not_compared", "expected"),
     [

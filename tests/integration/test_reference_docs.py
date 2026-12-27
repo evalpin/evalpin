@@ -124,7 +124,9 @@ def test_the_full_config_sets_every_key(tmp_path: Path) -> None:
     ]
     assert {grader.type for grader in suite.graders} == GRADER_TYPES
     for grader in suite.graders:
-        parts += [grader, grader.options, grader.gate]
+        parts += [grader, grader.options]
+    gates = [grader.gate for grader in suite.graders if grader.gate is not None]
+    assert set().union(*(gate.model_fields_set for gate in gates)) == set(config.Gate.model_fields)
     for part in parts:
         assert part is not None
         assert part.model_fields_set == set(type(part).model_fields)

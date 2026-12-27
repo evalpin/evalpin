@@ -134,7 +134,11 @@ LOW: Final = replace(
     ),
     reply_changes=(ReplyChange("qa/c-3", Move.LOWER, "yes", "no", ("tone",)),),
 )
+ABOVE: Final = replace(EMPTY, suites=(suite("qa", 5000, GateUnits(max_e4=0), 2500),))
+BAND: Final = replace(EMPTY, suites=(suite("qa", 5000, GateUnits(1000, 9500, 6000), 5000),))
 ALL: Final = {
+    "above max": ABOVE,
+    "min and max": BAND,
     "regraded": REGRADED,
     "low grades": LOW,
     "moved": MOVED,
@@ -395,6 +399,25 @@ def test_a_metric_that_fails_has_its_limits_and_one_that_passes_has_one_row() ->
     assert "    min 0.9000, max_drop 0.0500, base 1.0000" in text.split("\n")
 
 
+def test_a_gate_with_two_sides_shows_both_after_a_pass() -> None:
+    assert "    min 0.1000, max_drop 0.9500, max 0.6000, base 0.5000" in screen(BAND).split("\n")
+    only_max = replace(EMPTY, suites=(suite("qa", 0, GateUnits(max_e4=2500), wrong=4),))
+    row = next(line for line in screen(only_max).split("\n") if "0.0000" in line)
+    assert row.endswith("max 0.2500")
+
+
+def test_the_log_has_a_column_for_max_only_if_a_gate_has_it() -> None:
+    both = replace(EMPTY, suites=(*ABOVE.suites, *FAIL.suites))
+    head, above, fail = next(
+        log(both).split("\n")[n : n + 3]
+        for n, line in enumerate(log(both).split("\n"))
+        if line.endswith("max_drop  max")
+    )
+    assert above.index("0.0000") == head.index("max_drop") + 10
+    assert fail.endswith("0.0500    -")
+    assert "max_drop  max" not in log(FAIL)
+
+
 # ---------------------------------------------------------------- the words of the first line
 
 
@@ -450,6 +473,32 @@ def test_a_metric_that_fails_has_its_limits_and_one_that_passes_has_one_row() ->
             "FAIL",
             "2 of 2 scores are too low.",
             "The first one is qa. It needs 0.9500 or more.",
+        ),
+        (ABOVE, "FAIL", "qa rose from 0.2500 to 0.5000.", "It must be 0.0000 or less."),
+        (
+            replace(EMPTY, suites=(suite("qa", 5000, GateUnits(max_e4=0), 7500),)),
+            "FAIL",
+            "qa has the score 0.5000.",  # it fell, and that is not the problem
+            "It must be 0.0000 or less.",
+        ),
+        (
+            replace(EMPTY, suites=(*FAIL.suites, *ABOVE.suites)),
+            "FAIL",
+            "2 of 2 scores are outside their limits.",
+            "The first one is qa. It needs 0.9500 or more.",
+        ),
+        (BAND, "PASS", "Every score is in its limits.", ""),
+        (
+            replace(EMPTY, suites=(*BAND.suites, suite("b", 10000, wrong=0))),
+            "PASS",
+            "No score is outside its limits, but only 1 of 2 have a check.",
+            "",
+        ),
+        (
+            replace(MISMATCH, suites=ABOVE.suites),
+            "STALE",
+            "The score file does not agree with the recordings.",
+            "Record again. Also, 1 score is outside the limits.",
         ),
         (
             replace(STALE, stale=(), missing=("qa/c-1", "qa/c-2")),

@@ -59,7 +59,7 @@ class ReplyChange:
     """A reply with a text that is different from the text on the base branch.
 
     Both texts are scored with the graders and the cases of this run. ``lost`` has the ids of the
-    graders that give the new reply a lower score.
+    graders that give the new reply a worse score.
     """
 
     label: str
@@ -201,7 +201,7 @@ class CheckResult:
         return sum(change.move is Move.WORSE for change in self.reply_changes)
 
     def lost_cases(self, item: GatedMetric) -> frozenset[str]:
-        """Return the cases for which this metric gives a lower score than on the base."""
+        """Return the cases for which this metric gives a worse score than on the base."""
         suite, grader = item.metric.suite, item.metric.grader_id
         return frozenset(
             change.label.removeprefix(f"{suite}/")
@@ -210,13 +210,25 @@ class CheckResult:
         )
 
     def wrong_cases(self, item: GatedMetric) -> list[str]:
-        """Return the cases with the score 0. The cases that were right on the base are first."""
-        lost = self.lost_cases(item)
-        wrong = [case_id for case_id, score in item.metric.case_scores if score == 0]
+        """Return the cases with the bad score. The cases that were right on the base are first.
+
+        It is the score 0. If ``max`` is the only limit, it is each score above 0. If the score is
+        above ``max`` and the gate has other limits too, no single reply is wrong.
+        """
+        lost, gate = self.lost_cases(item), item.metric.gate
+        high = gate is not None and gate.lower_is_better
+        if item.above_max and not high:
+            return []
+        wrong = [case_id for case_id, score in item.metric.case_scores if (score > 0) is high]
         return sorted(wrong, key=lambda case_id: case_id not in lost)
 
     def low_grades_of(self, suite: SuiteResult, item: GatedMetric) -> list[LowGrade]:
-        """Return the grades of a judge below the best score, the lowest first."""
+        """Return the grades of a judge below the best score, the lowest first.
+
+        They do not explain a score above ``max``.
+        """
+        if item.above_max:
+            return []
         grader, lost = item.metric.grader_id, self.lost_cases(item)
         found = [
             LowGrade(
@@ -296,10 +308,21 @@ class CheckResult:
         return sum(metric.over_max_drop for suite in self.suites for metric in suite.scored)
 
     @property
+    def above_max(self) -> int:
+        """Return the number of metrics that fail the ``max`` rule."""
+        return sum(metric.above_max for suite in self.suites for metric in suite.scored)
+
+    @property
+    def has_max(self) -> bool:
+        """Return whether a gate has a ``max``. Only then, the output has a column for it."""
+        gates = (x.gate if isinstance(x, UnscoredMetric) else x.metric.gate for x in self.metrics)
+        return any(gate is not None and gate.max_e4 is not None for gate in gates)
+
+    @property
     def findings(self) -> Findings:
         """Return what decides the exit code."""
         return Findings(
             stale=bool(self.stale or self.missing),
             score_file_mismatch=bool(self.differences),
-            gate_failed=self.below_min + self.over_max_drop > 0,
+            gate_failed=self.below_min + self.over_max_drop + self.above_max > 0,
         )

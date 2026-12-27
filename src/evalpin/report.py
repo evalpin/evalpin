@@ -101,6 +101,8 @@ def result_reasons(item: GatedMetric) -> list[str]:
         reasons.append("below min")
     if item.over_max_drop:
         reasons.append("over max_drop")
+    if item.above_max:
+        reasons.append("above max")
     # With no base ref, a notice says it once for all metrics.
     if item.not_compared is not None and (
         item.not_compared is not NotCompared.NO_BASE_REF or item.max_drop_skipped
@@ -115,7 +117,7 @@ def _result_text(item: GatedMetric) -> str:
     return f"{word} ({', '.join(reasons)})" if reasons else word
 
 
-def _row(item: GatedMetric | UnscoredMetric) -> str:
+def _row(item: GatedMetric | UnscoredMetric, *, with_max: bool) -> str:
     if isinstance(item, UnscoredMetric):
         name, gate = f"{item.suite}/{item.grader_id}", item.gate
         numbers = ["-"] * 4
@@ -129,7 +131,9 @@ def _row(item: GatedMetric | UnscoredMetric) -> str:
             units_or_dash(item.needs_e4),
         ]
         result = _result_text(item)
-    limits = (None, None) if gate is None else (gate.min_e4, gate.max_drop_e4)
+    limits = [None] * 3 if gate is None else [gate.min_e4, gate.max_drop_e4, gate.max_e4]
+    if not with_max:
+        limits.pop()
     return f"| {' | '.join([result, f'`{name}`', *numbers, *map(units_or_dash, limits)])} |"
 
 
@@ -224,7 +228,7 @@ def _section_limit(sizes: Sequence[int], total: int) -> int:
 def _lists(result: CheckResult) -> dict[str, list[str]]:
     """Return the blocks of each section. The key is the name in the line of a cut."""
     return {
-        "metrics": [_row(item) for item in result.metrics],
+        "metrics": [_row(item, with_max=result.has_max) for item in result.metrics],
         "wrong replies": [_wrong_line(item) for item in result.wrong_replies],
         "low grades": [_low_line(item) for item in result.low_grades],
         "changed replies": [_reply_line(item) for item in result.reply_changes],
@@ -242,10 +246,9 @@ def _render(result: CheckResult, lists: Mapping[str, Sequence[str]], limit: int 
     def section(what: str, visible: int | None = VISIBLE) -> str:
         return _fit(lists[what], what, limit, visible)
 
-    header = (
-        "| Result | Metric | Score | Base | Change | Needs | min | max_drop |\n"
-        "|---|---|---|---|---|---|---|---|\n"
-    )
+    names = ["Result", "Metric", "Score", "Base", "Change", "Needs", "min", "max_drop"]
+    names += ["max"] if result.has_max else []
+    header = f"| {' | '.join(names)} |\n|{'---|' * len(names)}\n"
     parts = [f"{TITLE}{result_text(result)}"]
     if (step := next_step(result)) is not None:
         parts.append(f"**Next:** {step}")

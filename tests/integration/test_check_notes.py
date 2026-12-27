@@ -168,7 +168,7 @@ def test_a_stale_suite_also_shows_its_cases_file(repo: Path) -> None:
 def test_cases_file_with_no_base_ref_gives_no_note(repo: Path) -> None:
     write_cases(repo / "cases/qa.jsonl", dict.fromkeys(FOUR, "ok"))
     record(repo)
-    assert check(repo, base_ref=None) == (0, ["notice: no base ref; only `min` is checked"])
+    assert check(repo, base_ref=None) == (0, ["notice: no base ref; `max_drop` is not checked"])
 
 
 def test_two_suites_with_one_cases_file_give_one_line(repo: Path) -> None:
@@ -331,7 +331,10 @@ def test_replies_with_another_finish_reason_are_counted(repo: Path) -> None:
         (folder / f"{name}.json").write_text(json.dumps(data), encoding="utf-8")
     expected = "notice: replies with a `finish_reason` that is not `stop` (2): qa/q-1, qa/q-4"
     assert check(repo) == (0, [expected])
-    assert check(repo, base_ref=None)[1] == ["notice: no base ref; only `min` is checked", expected]
+    assert check(repo, base_ref=None)[1] == [
+        "notice: no base ref; `max_drop` is not checked",
+        expected,
+    ]
 
 
 # --- the pull request controls the names ---

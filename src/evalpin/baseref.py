@@ -24,7 +24,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Mapping, Sequence
     from pathlib import Path
 
-NO_BASE_REF_NOTICE: Final = "no base ref; only `min` is checked"
+NO_BASE_REF_NOTICE: Final = "no base ref; `max_drop` is not checked"
 
 _ORIGIN: Final = "origin/"
 _SCORES_PATH: Final = ".evalpin/scores.json"
@@ -111,7 +111,7 @@ def resolve_base_ref(cli_value: str | None, environ: Mapping[str, str]) -> str |
 
 def missing_base_file_warning(path: str, ref: str) -> str:
     """Return the warning for a ref that has no score file at the path."""
-    return f"no base score file at {path} on {ref}; only `min` is checked"
+    return f"no base score file at {path} on {ref}; `max_drop` is not checked"
 
 
 def same_commit_notice(ref: str) -> str:

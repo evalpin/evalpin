@@ -113,23 +113,29 @@ def headline(result: CheckResult) -> tuple[str, str]:
     failed = [(suite, item) for suite, item in scores if item.result == "FAIL"]
     if result.findings.stale or result.findings.score_file_mismatch:
         title, text = _stale_headline(result)
-        return title, f"{text} Also, {_too_low(len(failed))}" if failed else text
+        also = f" Also, {_failed_text([item for _, item in failed])}" if failed else ""
+        return title, f"{text}{also}"
     if len(failed) > 1:
         suite, item = failed[0]
-        title = f"{len(failed)} of {len(scores)} scores are too low."
+        too_high = any(item.above_max for _, item in failed)
+        problem = "outside their limits" if too_high else "too low"
+        title = f"{len(failed)} of {len(scores)} scores are {problem}."
         return title, f"The first one is {_name(suite, item)}. {_needs(item)}"
     if failed:
         suite, item = failed[0]
         score = format_units(item.metric.score_e4)
-        if item.delta_e4 is not None and item.delta_e4 < 0:
-            before = units_or_dash(item.base_e4)
-            return f"{_name(suite, item)} fell from {before} to {score}.", _needs(item)
+        if item.delta_e4 is not None and (
+            item.delta_e4 > 0 if item.above_max else item.delta_e4 < 0
+        ):
+            verb, before = "rose" if item.above_max else "fell", units_or_dash(item.base_e4)
+            return f"{_name(suite, item)} {verb} from {before} to {score}.", _needs(item)
         return f"{_name(suite, item)} has the score {score}.", _needs(item)
     checked = sum(item.result == "PASS" for _, item in scores)
     if checked == len(scores):
-        title = "Every score is high enough."
+        title = "Every score is in its limits." if result.has_max else "Every score is high enough."
     elif checked:
-        title = f"No score is too low, but only {checked} of {len(scores)} have a check."
+        problem = "outside its limits" if result.has_max else "too low"
+        title = f"No score is {problem}, but only {checked} of {len(scores)} have a check."
     else:
         title = "No score has a check."
     if worse := result.now_wrong:
@@ -167,8 +173,9 @@ def _stale_headline(result: CheckResult) -> tuple[str, str]:
     return title, "Record again."
 
 
-def _too_low(failed: int) -> str:
-    return f"{count(failed, 'score')} {'is' if failed == 1 else 'are'} too low."
+def _failed_text(failed: Sequence[GatedMetric]) -> str:
+    problem = "outside the limits" if any(item.above_max for item in failed) else "too low"
+    return f"{count(len(failed), 'score')} {'is' if len(failed) == 1 else 'are'} {problem}."
 
 
 def _name(suite: SuiteResult, item: GatedMetric) -> str:
@@ -177,6 +184,9 @@ def _name(suite: SuiteResult, item: GatedMetric) -> str:
 
 
 def _needs(item: GatedMetric) -> str:
+    gate = item.metric.gate
+    if item.above_max and gate is not None:
+        return f"It must be {units_or_dash(gate.max_e4)} or less."
     return f"It needs {units_or_dash(item.needs_e4)} or more."
 
 
@@ -203,6 +213,8 @@ def _limits(item: GatedMetric) -> str:
     if gate is not None and gate.max_drop_e4 is not None:
         skipped = " (not checked)" if item.max_drop_skipped else ""
         parts.append(f"max_drop {format_units(gate.max_drop_e4)}{skipped}")
+    if gate is not None and gate.max_e4 is not None:
+        parts.append(f"max {format_units(gate.max_e4)}")
     if item.base_e4 is not None:
         parts.append(f"base {format_units(item.base_e4)}")
     if item.not_compared is not None:
@@ -298,13 +310,18 @@ def _score_rows(result: CheckResult, width: int) -> list[Text]:
 def _needs_text(item: GatedMetric) -> str:
     if item.result == "NOT CHECKED":
         return "not checked"
-    return "no limit" if item.needs_e4 is None else f"needs {format_units(item.needs_e4)}"
+    if item.needs_e4 is not None:
+        return f"needs {format_units(item.needs_e4)}"
+    gate = item.metric.gate
+    return "no limit" if gate is None or gate.max_e4 is None else f"max {format_units(gate.max_e4)}"
 
 
 def _has_more_limits(item: GatedMetric) -> bool:
-    """Tell if the limits need a row: the metric fails, or a part of the gate is not checked."""
+    """Tell if the limits need a row: it fails, a part is not checked, or it has two sides."""
+    gate = item.metric.gate
     return (
         item.result in ("FAIL", "NOT CHECKED")
+        or (gate is not None and gate.max_e4 is not None and item.needs_e4 is not None)
         or item.max_drop_skipped
         or item.not_compared not in (None, NotCompared.NO_BASE_REF)
     )
@@ -532,7 +549,7 @@ def _log_scores(result: CheckResult) -> list[Text]:
     width = max(len(name) for name, _ in scores) + 2
     bar_width = 20
     head = f"{'':{first + width}}{'score':<8}{'':{bar_width}}  {'needs':<8}{'base':<8}{'min':<8}"
-    rows = [Text(f"{head}max_drop")]
+    rows = [Text(f"{head}max_drop  max" if result.has_max else f"{head}max_drop")]
     for name, item in scores:
         gate, color = item.metric.gate, _TONES[item.result].log
         row = Text.assemble(log_label(item.result.upper(), color))
@@ -551,6 +568,9 @@ def _log_scores(result: CheckResult) -> list[Text]:
         row.append(f"  {units_or_dash(item.needs_e4):<8}{units_or_dash(item.base_e4):<8}")
         row.append(f"{units_or_dash(None if gate is None else gate.min_e4):<8}")
         row.append(units_or_dash(None if gate is None else gate.max_drop_e4))
+        if result.has_max:
+            row.append(" " * (len(head) + 10 - row.cell_len))
+            row.append(units_or_dash(None if gate is None else gate.max_e4))
         if item.max_drop_skipped:
             row.append(f"  max_drop is not checked: {item.not_compared}")
         rows.append(row)

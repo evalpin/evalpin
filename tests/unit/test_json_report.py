@@ -106,6 +106,7 @@ GOLDEN: Final = f"""\
           "delta_e4": null,
           "gate": {{
             "max_drop_e4": null,
+            "max_e4": null,
             "min_e4": 7000
           }},
           "id": "exact",
@@ -149,7 +150,7 @@ def test_scores_and_gate_are_integers() -> None:
             "score_e4": 8500,
             "base_score_e4": 9000,
             "delta_e4": -500,
-            "gate": {"min_e4": 7000, "max_drop_e4": 500},
+            "gate": {"min_e4": 7000, "max_drop_e4": 500, "max_e4": None},
             "result": "pass",
             "notes": [],
         }

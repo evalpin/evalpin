@@ -34,7 +34,7 @@ from evalpin.run_check import RECORD_HINT, evaluate, prepare, run_check
 if TYPE_CHECKING:
     from pathlib import Path
 
-NO_BASE_REF = "notice: no base ref; only `min` is checked"
+NO_BASE_REF = "notice: no base ref; `max_drop` is not checked"
 OK_LINE = "result: exit 0 OK"
 
 

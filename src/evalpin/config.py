@@ -136,8 +136,9 @@ class Gate(_Model):
 
     min: float | None = Field(default=None, ge=0, le=1)
     max_drop: float | None = Field(default=None, ge=0, le=1)
+    max: float | None = Field(default=None, ge=0, le=1)
 
-    @field_validator("min", "max_drop")
+    @field_validator("min", "max_drop", "max")
     @classmethod
     def _at_most_four_decimals(cls, value: float | None, info: ValidationInfo) -> float | None:
         if _too_many_decimals(value) and info.context != _LOADER_REPORTS:
@@ -709,9 +710,13 @@ def _check_suite(
         if grader.gate is not None:
             issues.extend(
                 _issue(display, f"{base}.gate.{field}", _GATE_DECIMALS)
-                for field in ("min", "max_drop")
+                for field in ("min", "max_drop", "max")
                 if _too_many_decimals(getattr(grader.gate, field))
             )
+            low, high = grader.gate.min, grader.gate.max
+            if low is not None and high is not None and low > high:
+                message = "`min` is above `max`, so no score can pass. Correct one of them."
+                issues.append(_issue(display, f"{base}.gate", message))
     if not suite.graders:
         # With no grader there is no score, and check could pass with the gate removed.
         message = "the list is empty. Add at least one grader."

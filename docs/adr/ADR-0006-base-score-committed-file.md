@@ -22,7 +22,7 @@ account.
    value of `--base-ref`, or `origin/` and the value of the environment variable `GITHUB_BASE_REF` [3].
 4. If the base ref is set and git cannot find it, the result is exit 2, with the fix in the message.
    Without this rule, the gate can become weaker and nobody sees it.
-5. If there is no base ref or no base score, `check` applies only `min`. It always prints a notice or a warning.
+5. If there is no base ref or no base score, `check` does not apply `max_drop`. It always prints a notice or a warning.
 6. The score file contains the gates and the number of cases. So their changes are in the diff.
 7. `record` and `check` refuse a symbolic link under `.evalpin/`.
 

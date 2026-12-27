@@ -90,13 +90,14 @@ The columns of the table are:
 | `score` | The score of this run. |
 | `base` | The score of the base branch. The column is there only with a base branch. |
 | `needs` | The lowest score that passes: the higher of `min` and (`base` - `max_drop`). |
-| `min`, `max_drop` | The limits in the config. If `check` cannot use `max_drop`, a line below the row says why. |
+| `min`, `max_drop`, `max` | The limits in the config. If `check` cannot use `max_drop`, a line below the row says why. The column `max` is there only if a gate has this limit. |
 
 Recordings that are stale for the same reason and with the same change are one block. The text of a case
 can be a part of the change, and then the change is different in each case. More than 3 such blocks of one
 suite with the same changed fields become one block with one example.
 
-A wrong reply is a reply with the score 0. The output shows a maximum of 60 characters of each text.
+A wrong reply is a reply with the score 0. If `max` is the only limit in the gate, it is a reply with a score
+above 0. The output shows a maximum of 60 characters of each text.
 
 Errors go to stderr. All other lines go to stdout.
 
@@ -178,15 +179,15 @@ An object of `suites` has the keys `name`, `case_count`, and `metrics`. An objec
 | `score_e4` | The score, or `null` if the suite has no score. |
 | `base_score_e4` | The score of the base branch, or `null`. |
 | `delta_e4` | The score minus the base score, or `null` if evalpin does not compare them. |
-| `gate` | An object with `min_e4` and `max_drop_e4`, or `null` if there is no gate. A limit that is not set is `null`. |
+| `gate` | An object with `min_e4`, `max_drop_e4`, and `max_e4`, or `null` if there is no gate. A limit that is not set is `null`. |
 | `result` | One word of the next table. |
-| `notes` | A list with the reasons, for example `below min`, `over max_drop`, or `no base score`. They are texts for people. A program must use `result`. |
+| `notes` | A list with the reasons, for example `below min`, `over max_drop`, `above max`, or `no base score`. They are texts for people. A program must use `result`. |
 
 <!-- json: words -->
 | `result` | Meaning |
 |----------|---------|
 | `pass` | evalpin checked at least one limit, and no limit failed. |
-| `fail` | The score is below `min`, or the drop is more than `max_drop`. |
+| `fail` | The score is below `min` or above `max`, or the drop is more than `max_drop`. |
 | `not_checked` | The gate has only `max_drop`, and there is no base score to compare with. This is not a pass. |
 | `no_gate` | The config has no gate for the metric. |
 | `skipped` | The suite has no score, because one of its recordings is stale or missing. |
@@ -248,9 +249,9 @@ the table are about the report, so they are only in the output, after the result
 <!-- notices -->
 | Line | Cause |
 |------|-------|
-| ``notice: no base ref; only `min` is checked`` | There is no `--base-ref` and no `GITHUB_BASE_REF`. |
+| ``notice: no base ref; `max_drop` is not checked`` | There is no `--base-ref` and no `GITHUB_BASE_REF`. |
 | ``notice: base ref `<ref>` is the same commit as HEAD; only uncommitted changes are compared`` | For example, the run is on the base branch. |
-| ``warning: no base score file at <path> on <ref>; only `min` is checked`` | The base branch does not use evalpin yet, or the project folder has a new name. |
+| ``warning: no base score file at <path> on <ref>; `max_drop` is not checked`` | The base branch does not use evalpin yet, or the project folder has a new name. |
 | ``warning: <suite>/<grader>: no base score; `max_drop` is not checked`` | The suite or the grader is new, or it has a new name. |
 | `warning: <suite>/<grader>: grader changed; the scores are not comparable` | The type or the options of the grader changed. `max_drop` does not apply. |
 | `warning: <suite>/<grader>: grader changed (<parts>); the scores are not comparable` | The same for a [judge](#llm-rubric), with the parts that are different, for example `model` or `rubric or scale`. |
@@ -282,13 +283,14 @@ compares each reply with the reply on the base branch, and shows the texts that 
 
 | Word | Meaning |
 |------|---------|
-| `now wrong` | A grader that is not a judge gives the new reply a lower score than the old reply. |
-| `lower grade` | A [judge](#llm-rubric) gave the new reply fewer points, and no other grader gives a lower score. |
+| `now wrong` | A grader that is not a judge gives the new reply a worse score than the old reply. |
+| `lower grade` | A [judge](#llm-rubric) gave the new reply fewer points, and no other grader gives a worse score. |
 | `same result` | The text is different, but no score changed. |
 | `higher grade` | A judge gave the new reply more points, and no other score changed. |
-| `now right` | A grader gives the new reply a higher score, and no grader gives it a lower score. |
+| `now right` | A grader gives the new reply a better score, and no grader gives it a worse score. |
 
 The graders and the cases of this run score both replies. For a judge, `check` compares the two recorded grades.
+A higher score is better. But if `max` is the only limit in the gate of the grader, a lower score is better.
 The words have no effect on the exit code. The output has the replies that are `now wrong` first. It does not
 show a reply again that is in the list of wrong replies of a failed metric.
 
@@ -550,6 +552,14 @@ suites:
         gate:
           min: 0.9
           max_drop: 0.05
+      - id: no-password
+        type: regex
+        options:
+          pattern: 'password'
+          mode: search
+          flags: [ignorecase]
+        gate:
+          max: 0
       - id: clear
         type: llm-rubric
         provider: openai
@@ -857,8 +867,12 @@ grader and the prompt in two pull requests.
 |-----|----------|------|
 | `min` | No | The gate fails when the score is below this value. An equal score passes. |
 | `max_drop` | No | The gate fails when the score dropped by more than this value from the base branch. An equal drop passes. |
+| `max` | No | The gate fails when the score is above this value. An equal score passes. It must not be below `min`. |
 
 Each value is from 0 to 1 with a maximum of 4 decimal places.
+
+Use `max: 0` with a `regex` grader for a text that no reply must contain. The grader `no-password` in the
+[full example](#config-file) shows it: the gate fails if one reply contains the word.
 
 `check` gets the base score from `.evalpin/scores.json` on the base branch. It uses the first of these
 refs that is set:
@@ -888,7 +902,7 @@ result is exit 2. Use a clone with no filter. In `actions/checkout`, the inputs 
 `git fetch --refetch --no-filter origin` (git 2.36 or later) before `check`.
 
 `check` cannot compare the scores in these conditions. It prints a notice or a warning, and it
-applies only `min`:
+does not apply `max_drop`:
 
 - There is no base ref.
 - The base branch has no score file, or the file has no score for this grader.
@@ -1094,6 +1108,7 @@ same reply gives the same bytes.
 | Field of `gate` | Type | Content |
 |-----------------|------|---------|
 | `max_drop_e4` | Integer, 0 to 10000 | `max_drop` in units of 0.0001. It is in the file only if the config sets it. |
+| `max_e4` | Integer, 0 to 10000 | `max` in units of 0.0001. It is in the file only if the config sets it. |
 | `min_e4` | Integer, 0 to 10000 | `min` in units of 0.0001. It is in the file only if the config sets it. |
 
 All numbers in this file are integers. The keys are sorted, and the indent is 2 spaces.
@@ -1114,7 +1129,7 @@ All numbers in this file are integers. The keys are sorted, and the indent is 2 
 | Code | Name | Command | Cause |
 |------|------|---------|-------|
 | 0 | `OK` | `check`, `record` | `check` found no problem, or `record` finished. `record` does not apply the gate. |
-| 1 | `GATE_FAILED` | `check` | A score is below `min`, or it dropped by more than `max_drop`. |
+| 1 | `GATE_FAILED` | `check` | A score is below `min` or above `max`, or it dropped by more than `max_drop`. |
 | 2 | `USAGE_ERROR` | `check`, `record` | You can correct the problem. See the list below. |
 | 3 | `STALE` | `check` | A recording is stale or missing, or the score file does not match the recordings. Run `evalpin record` and commit the result. |
 | 4 | `BUDGET_EXCEEDED` | `record` | The worst-case cost is above the spend cap, or the run reached the spend cap or the call cap. With `--all`: the call cap is below the number of cases. |

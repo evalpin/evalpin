@@ -83,7 +83,9 @@ def _metric(item: GatedMetric | UnscoredMetric) -> _Json:
         "score_e4": score,
         "base_score_e4": base,
         "delta_e4": delta,
-        "gate": None if gate is None else {"min_e4": gate.min_e4, "max_drop_e4": gate.max_drop_e4},
+        "gate": None
+        if gate is None
+        else {"min_e4": gate.min_e4, "max_drop_e4": gate.max_drop_e4, "max_e4": gate.max_e4},
         "result": word,
         "notes": notes,
     }

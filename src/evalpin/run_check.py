@@ -440,6 +440,8 @@ def _score_changes(
 ) -> tuple[list[ReplyChange], list[Note]]:
     """Compare the score of each reply before and after the change.
 
+    A higher score is better, but not if ``max`` is the only limit of the grader.
+
     A grader that stops at a limit gives a notice, and it has no part in the comparison. A suite
     with a stale recording is not in ``metrics``, so its new replies get their scores here.
     """
@@ -456,6 +458,8 @@ def _score_changes(
             if isinstance(config, LlmRubricGraderConfig):
                 continue  # see ``judged``
             grader, scores = build_grader(config), known.get((name, config.id))
+            gate = gate_units(config.gate)
+            sign = -1 if gate is not None and gate.lower_is_better else 1
             try:
                 before_scores = score_replies(name, grader, [(p.case, old) for p, old, _ in items])
                 if scores is None:
@@ -471,13 +475,14 @@ def _score_changes(
                 )
                 continue
             for i, (old, new) in enumerate(zip(before_scores, after_scores, strict=True)):
-                better[i] = better[i] or new > old
-                if new < old:
+                change = sign * (new - old)
+                better[i] = better[i] or change > 0
+                if change < 0:
                     lost[i].append(config.id)
         for (prepared, before, after), worse, up in zip(items, lost, better, strict=True):
             points = judged.get(prepared.label, {})
-            lower = [grader for grader, change in points.items() if change < 0]
-            higher = any(change > 0 for change in points.values())
+            lower = [grader for grader, delta in points.items() if delta < 0]
+            higher = any(delta > 0 for delta in points.values())
             move = _move(worse=bool(worse), lower=bool(lower), better=up, higher=higher)
             result.append(ReplyChange(prepared.label, move, before, after, (*worse, *lower)))
     return result, notes

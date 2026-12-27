@@ -138,6 +138,8 @@ def result_text(result: CheckResult) -> str:
         details.append(f"{result.below_min} below min")
     if result.over_max_drop:
         details.append(f"{result.over_max_drop} over max_drop")
+    if result.above_max:
+        details.append(f"{result.above_max} above max")
     text = f"exit {int(code)} {code.name}"
     return f"{text} ({', '.join(details)})" if details else text
 
@@ -166,7 +168,8 @@ def _metric_part(result: CheckResult) -> list[str]:
     lines: list[str] = []
     if width:
         base = f"  {'base':<6}" if with_base else ""
-        lines.append(f"{indent}{'':{width}}  score {base}  needs   min     max_drop")
+        head = f"{indent}{'':{width}}  score {base}  needs   min     max_drop"
+        lines.append(f"{head}  max" if result.has_max else head)
     after_list = False
     for name, (suite, item) in zip(names, rows, strict=True):
         if after_list:
@@ -175,7 +178,7 @@ def _metric_part(result: CheckResult) -> list[str]:
         if not width:
             lines.append(start)
             start = " " * status
-        lines.append(f"{start}  {_numbers(item, with_base=with_base)}")
+        lines.append(f"{start}  {_numbers(item, with_base=with_base, with_max=result.has_max)}")
         lines.extend(f"{indent}{reason}" for reason in failed_rules(item, result.base_ref))
         wrong = _wrong_lines(result, suite, item) if item.result == "FAIL" else []
         lines.extend(f"{indent}{line}" for line in wrong)
@@ -183,12 +186,14 @@ def _metric_part(result: CheckResult) -> list[str]:
     return lines
 
 
-def _numbers(item: GatedMetric, *, with_base: bool) -> str:
+def _numbers(item: GatedMetric, *, with_base: bool, with_max: bool) -> str:
     gate = item.metric.gate
     cells = [units_or_dash(item.base_e4)] if with_base else []
     cells.append(units_or_dash(item.needs_e4))
     cells.append(units_or_dash(None if gate is None else gate.min_e4))
-    cells.append(units_or_dash(None if gate is None else gate.max_drop_e4))
+    cells.append(f"{units_or_dash(None if gate is None else gate.max_drop_e4):<8}")
+    if with_max:
+        cells.append(units_or_dash(None if gate is None else gate.max_e4))
     return "  ".join(f"{cell:<6}" for cell in (format_units(item.metric.score_e4), *cells)).rstrip()
 
 
@@ -205,6 +210,8 @@ def failed_rules(item: GatedMetric, base_ref: str | None) -> list[str]:
             f"over max_drop: dropped {format_units(-item.delta_e4)} from {base_ref}, "
             f"the limit is {units_or_dash(gate.max_drop_e4)}"
         )
+    if item.above_max:
+        reasons.append(f"above max: {format_units(metric.score_e4)} > {units_or_dash(gate.max_e4)}")
     if item.max_drop_skipped and item.not_compared is not None:
         why = _NOT_COMPARED[item.not_compared]
         reasons.append(f"max_drop {units_or_dash(gate.max_drop_e4)} is not checked: {why}")
@@ -212,7 +219,7 @@ def failed_rules(item: GatedMetric, base_ref: str | None) -> list[str]:
 
 
 def _wrong_lines(result: CheckResult, suite: SuiteResult, item: GatedMetric) -> list[str]:
-    """Return the first replies with the score 0, each with the expected text."""
+    """Return the first wrong replies, each with the expected text."""
     if item.metric.grader_id in suite.grades:
         return _low_lines(result, suite, item)
     wrong = result.wrong_cases(item)
