@@ -363,8 +363,8 @@ new recordings.
 ## Alternatives and when to use them
 
 Recording and replaying model calls is not a new idea, and one of these tools can be better for you.
-evalpin fits if your prompts are in files and each test case is one model call. A comparison of texts or
-a grade from a second model must be sufficient for you. Its check needs no key and no account.
+evalpin fits if your prompts are in files and each test case is one call to your model. A comparison of
+texts or a grade from a second model must be sufficient for you. Its check needs no key and no account.
 
 Each fact below comes from the linked page. Tools change, so read the page before you decide. If a
 fact is wrong, please [open an issue](https://github.com/evalpin/evalpin/issues).
