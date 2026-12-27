@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import io
 import json
 from decimal import Decimal
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, ClassVar
 
 import pytest
 
-from evalpin import paths, recordings, render
+from evalpin import config, paths, recordings, render
 from evalpin.config import MIB, load_cases, load_config, load_project, load_prompt
 from evalpin.errors import ConfigError, UsageError
 from evalpin.messages import JsonValue, ProviderResponse, Usage
@@ -43,7 +44,7 @@ def error_line(info: pytest.ExceptionInfo[ConfigError]) -> str:
 
 def test_a_prompt_file_at_the_limit_works_and_one_byte_more_is_exit_2(tmp_path: Path) -> None:
     path = tmp_path / "p.yaml"
-    path.write_text(PROMPT + "#" * (1024 * 1024 - len(PROMPT)), encoding="utf-8")
+    path.write_text(PROMPT + "#" * (1024 * 1024 - len(PROMPT)), encoding="utf-8", newline="\n")
     assert load_prompt(path, "p.yaml").messages[0].content == "hi"
     with path.open("a") as file:
         file.write("#")
@@ -54,7 +55,7 @@ def test_a_prompt_file_at_the_limit_works_and_one_byte_more_is_exit_2(tmp_path: 
 
 def test_a_cases_file_at_the_limit_works_and_one_byte_more_is_exit_2(tmp_path: Path) -> None:
     path = tmp_path / "c.jsonl"
-    path.write_text(CASE + " " * (16 * 1024 * 1024 - len(CASE)), encoding="utf-8")
+    path.write_text(CASE + " " * (16 * 1024 * 1024 - len(CASE)), encoding="utf-8", newline="\n")
     assert len(load_cases(path, "c.jsonl", require_expected=False)) == 1
     with path.open("a") as file:
         file.write(" ")
@@ -83,23 +84,45 @@ def test_a_config_at_the_limit_works_and_one_byte_more_is_exit_2(tmp_path: Path)
     path = tmp_path / "evalpin.yaml"
     (tmp_path / "p.yaml").write_text(PROMPT, encoding="utf-8")
     (tmp_path / "c.jsonl").write_text(CASE, encoding="utf-8")
-    path.write_text(CONFIG + "#" * (1024 * 1024 - len(CONFIG)), encoding="utf-8")
+    path.write_text(CONFIG + "#" * (1024 * 1024 - len(CONFIG)), encoding="utf-8", newline="\n")
     assert load_config(path).config.suites[0].name == "qa"
     with path.open("a") as file:
         file.write("#")
     with pytest.raises(ConfigError) as info:
         load_config(path)
     assert error_line(info) == (
-        f"error: {path}: the file is larger than 1 MiB. Use a smaller file."
+        f"error: {path.as_posix()}: the file is larger than 1 MiB. Use a smaller file."
     )
 
 
-def test_a_huge_file_is_not_read_completely(tmp_path: Path) -> None:
-    """The file has no blocks on the disk, but a complete read needs 1 TiB of memory."""
-    path = tmp_path / "huge"
-    with path.open("wb") as file:
-        file.truncate(1024**4)
-    assert paths.read_bytes_nofollow(path, 10) == b"\0" * 10
+class CountedReader(io.BufferedReader):
+    """An open file that keeps the number of bytes of each read call."""
+
+    sizes: ClassVar[list[int]] = []
+
+    def read(self, size: int | None = -1, /) -> bytes:
+        data = super().read(size)
+        self.sizes.append(len(data))
+        return data
+
+
+def test_a_file_that_is_too_large_is_not_read_completely(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each load reads the limit and one byte more, and not the 1000 bytes of the file."""
+
+    def counted(file: Path | int, _mode: str = "r", *, closefd: bool = True) -> CountedReader:
+        return CountedReader(io.FileIO(file, "rb", closefd=closefd))
+
+    path = tmp_path / "large"
+    path.write_bytes(b" " * 1000)
+    monkeypatch.setattr(CountedReader, "sizes", [])
+    monkeypatch.setattr("pathlib.Path.open", counted)
+    monkeypatch.setattr(paths, "open", counted, raising=False)  # read_bytes_nofollow has a number
+    monkeypatch.setattr(config, "MAX_CONFIG_BYTES", 10)
+    monkeypatch.setattr(config, "MAX_PROMPT_BYTES", 20)
+    monkeypatch.setattr(config, "MAX_CASES_BYTES", 30)
+    monkeypatch.setattr(recordings, "MAX_BYTES", 40)
     for load in (
         lambda: load_config(path),
         lambda: load_prompt(path, "x"),
@@ -107,7 +130,10 @@ def test_a_huge_file_is_not_read_completely(tmp_path: Path) -> None:
     ):
         with pytest.raises(ConfigError, match="is larger than"):
             load()
-    assert isinstance(classify(path, "sha256:0"), Stale)
+    stale = classify(path, "sha256:0")
+    assert isinstance(stale, Stale)
+    assert "is larger than" in stale.reason
+    assert CountedReader.sizes == [11, 21, 31, 41]
 
 
 @pytest.mark.parametrize(
