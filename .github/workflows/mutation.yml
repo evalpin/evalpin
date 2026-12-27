@@ -1,5 +1,5 @@
-# Mutation tests: mutmut makes small faults in the code, one at a time. The unit tests must fail for each fault.
-# The job makes a report. It is not a required check, and a fault that no test finds does not fail the job.
+# Mutation tests: mutmut makes small faults in the code, one at a time. The tests must fail for each fault.
+# Each job makes a report. It is not a required check, and a fault that no test finds does not fail the job.
 name: mutation
 
 on:
@@ -17,10 +17,29 @@ env:
 
 jobs:
   mutmut:
+    name: mutmut (${{ matrix.group }})
+    if: github.event_name != 'schedule' || github.repository == 'evalpin/evalpin' # no weekly run in a fork
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        # tests/integration/test_mutation_groups.py makes sure that each module of evalpin is in one group, or in
+        # its list of the modules that are left out.
+        include:
+          - group: config
+            modules: config
+          - group: run-check
+            modules: run_check
+          - group: base
+            modules: baseref grade_changes weaker_gate
+          - group: score
+            modules: >-
+              graders.deterministic graders.rubric keys ledger messages recordings scorefile scoring stale strict_json
     permissions:
       contents: read
+    env:
+      MODULES: ${{ matrix.modules }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,22 +51,25 @@ jobs:
           enable-cache: true
           save-cache: false
       - run: uv sync --locked --group mutation
-      - name: Run mutmut for at most 2 hours
+      - name: Run mutmut for at most 1 hour
         # Exit code 124 or 137: the time is over. The report then says how many faults were not tried.
         run: |
+          names=()
+          for module in $MODULES; do names+=("evalpin.$module.*"); done
           code=0
-          timeout --signal=INT --kill-after=60 "${LIMIT:-120m}" uv run --no-sync mutmut run > mutmut.log 2>&1 || code=$?
+          timeout --signal=INT --kill-after=60 "${LIMIT:-60m}" uv run --no-sync mutmut run "${names[@]}" > mutmut.log 2>&1 || code=$?
           tr '\r' '\n' < mutmut.log | grep -v 'Generating mutants$' | tail -n 40
           case "$code" in 0 | 124 | 137) ;; *) exit "$code" ;; esac
       - name: Make the report
         run: |
           mkdir report
-          uv run --no-sync mutmut results --all true | sed 's/^ *//' | sort > report/all.txt
+          uv run --no-sync mutmut results --all true | sed 's/^ *//' | sort > every.txt
+          for module in $MODULES; do grep -F "evalpin.$module.x" every.txt; done > report/all.txt
           sed -n 's/: survived$//p' report/all.txt | while read -r name; do
             uv run --no-sync mutmut show "$name"
           done > report/survived.diff
           {
-            echo "## Mutation tests"
+            echo "## Mutation tests: $MODULES"
             echo
             echo "| Result | Faults |"
             echo "|---|---|"
@@ -56,6 +78,6 @@ jobs:
           grep -q ': killed$' report/all.txt # no killed fault: mutmut did not work
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: mutation-report
+          name: mutation-report-${{ matrix.group }}
           path: report/
           retention-days: 90
