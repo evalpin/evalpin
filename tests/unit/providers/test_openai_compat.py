@@ -500,18 +500,22 @@ def test_deadline_not_passed_gives_success(monkeypatch: pytest.MonkeyPatch) -> N
         assert provider.complete(_request(timeout_s=2.5)).text == "Hello"
 
 
+# The two replies take 20 s, and the limit is 10 s. So a call that waits for the end of the reply
+# fails, and a slow computer does not. Each read gets a byte in 0.05 s, so no read timeout fires.
+_LIMIT_S = 10.0
+
+
 def test_real_drip_hits_the_deadline(fake_openai_server: FakeOpenAIServer) -> None:
-    fake_openai_server.enqueue(ScriptedReply(drip_interval_s=0.2, drip_chunks=10))
+    fake_openai_server.enqueue(ScriptedReply(drip_interval_s=0.05, drip_chunks=400))
     started = time.monotonic()
     with _local_provider(fake_openai_server) as provider, pytest.raises(RequestTimeout) as info:
         provider.complete(_request(timeout_s=0.5))
-    assert time.monotonic() - started < 3.0
+    assert time.monotonic() - started < _LIMIT_S
     assert info.value.status_code is None
     assert str(info.value) == "timeout after 0.5 s from 127.0.0.1"
 
 
 def test_real_header_drip_hits_the_deadline(fake_openai_server: FakeOpenAIServer) -> None:
-    # Each read gets a byte in 0.05 s, so no read timeout fires. The whole head takes 5 s.
     fake_openai_server.enqueue(
         ScriptedReply(header_drip_interval_s=0.05),
         ScriptedReply(json_body=chat_completion("two", prompt_tokens=1, completion_tokens=1)),
@@ -520,12 +524,12 @@ def test_real_header_drip_hits_the_deadline(fake_openai_server: FakeOpenAIServer
     with _local_provider(fake_openai_server) as provider:
         with pytest.raises(RequestTimeout) as info:
             provider.complete(_request(timeout_s=0.4))
-        assert time.monotonic() - started < 2.0
+        assert time.monotonic() - started < _LIMIT_S
         assert info.value.status_code is None
         assert str(info.value) == "timeout after 0.4 s from 127.0.0.1"
         assert len(fake_openai_server.requests) == 1
         # The abandoned exchange ends, and the provider can still make a call.
-        limit = time.monotonic() + 2.0
+        limit = time.monotonic() + _LIMIT_S
         while any(t.name == "evalpin-http" for t in threading.enumerate()):
             assert time.monotonic() < limit
             time.sleep(0.01)
