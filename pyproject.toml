@@ -74,14 +74,24 @@ docs = [
   "sphinxcontrib-mermaid>=1.0.0",
 ]
 
+[tool.uv]
+# An editable install has a copy of the example. So a change of the example builds it again.
+cache-keys = [{ file = "pyproject.toml" }, { file = "examples/quickstart/**/*" }]
+
 [tool.uv.dependency-groups]
 docs = { requires-python = ">=3.13" } # Sphinx 9.2 needs it
 
 [tool.hatch.build.targets.sdist]
-include = ["src/evalpin", "tests", "LICENSE", "NOTICE", "README.md", "pyproject.toml"]
+include = [
+  "src/evalpin", "examples/quickstart", "tests", "LICENSE", "NOTICE", "README.md", "pyproject.toml",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/evalpin"]
+
+# `evalpin init` writes this example. It is not in src/, so there is only one copy.
+[tool.hatch.build.targets.wheel.force-include]
+"examples/quickstart" = "evalpin/_example"
 
 # ---------------------------------------------------------------- ruff
 [tool.ruff]

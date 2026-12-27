@@ -156,6 +156,8 @@ def test_no_arguments_is_a_usage_error(capsys: pytest.CaptureFixture[str]) -> No
         (["record", "--max-calls", "x"], "Run `evalpin record --help`."),
         (["check", "--config"], "Run `evalpin check --help`."),
         (["record", "--config"], "Run `evalpin record --help`."),
+        (["init", "--force"], "Run `evalpin init --help`."),
+        (["init", "a", "b"], "Run `evalpin init --help`."),
     ],
 )
 def test_bad_command_line_gives_exit_2_in_one_line(

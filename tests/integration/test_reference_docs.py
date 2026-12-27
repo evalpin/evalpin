@@ -275,7 +275,7 @@ def test_the_page_has_every_command() -> None:
     ]
 
 
-@pytest.mark.parametrize("command", ["evalpin", "check", "record"])
+@pytest.mark.parametrize("command", ["evalpin", "check", "record", "init"])
 def test_the_page_has_every_flag_of_the_help(command: str) -> None:
     rows = marked_table(f"flags: {command}")
     real = help_rows("Options", *([] if command == "evalpin" else [command]))
