@@ -49,6 +49,7 @@ from evalpin.stale import DiffLine, DiffMark, crop, diff_lines
 from evalpin.styled import (
     COLUMN,
     MARGIN,
+    State,
     cut,
     cut_start,
     fill,
@@ -88,19 +89,12 @@ def pick_form(stream: TextIO | None, environ: Mapping[str, str]) -> Form:
 # ---------------------------------------------------------------- words
 
 
-@dataclass(frozen=True, slots=True)
-class _State:
-    word: str
-    symbol: str
-    tone: Tone
+_PASS: Final = State("PASS", "✓", GOOD)
+_FAIL: Final = State("FAIL", "✕", BAD)
+_STALE: Final = State("STALE", "◷", OLD)
 
 
-_PASS: Final = _State("PASS", "✓", GOOD)
-_FAIL: Final = _State("FAIL", "✕", BAD)
-_STALE: Final = _State("STALE", "◷", OLD)
-
-
-def state_of(result: CheckResult) -> _State:
+def state_of(result: CheckResult) -> State:
     """Return the word of the first line. It agrees with the exit code."""
     findings = result.findings
     if findings.stale or findings.score_file_mismatch:

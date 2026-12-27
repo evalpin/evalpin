@@ -110,7 +110,7 @@ def test_the_loader_accepts_each_config(tmp_path: Path, name: str) -> None:
 
 
 def test_the_full_config_sets_every_key(tmp_path: Path) -> None:
-    loaded = config.load_config(write_project(tmp_path, "config full")).config
+    loaded = config.load_project(write_project(tmp_path, "config full")).loaded.config
     suite = loaded.suites[0]
     openai = loaded.providers["openai"]
     assert isinstance(openai, config.OpenAICompatibleProviderConfig)
@@ -143,7 +143,7 @@ def test_the_project_gives_the_files_of_the_page(tmp_path: Path) -> None:
 
 def test_the_key_examples(tmp_path: Path) -> None:
     files = config.load_project(write_project(tmp_path)).suites[0]
-    provider = config.load_config(tmp_path / "evalpin.yaml").config.providers["demo"]
+    provider = config.load_project(tmp_path / "evalpin.yaml").loaded.config.providers["demo"]
     messages = render_suite(make_environment(), files)[0]
     material = build_key_material(files.suite, provider, messages)
     recording = json.loads(EXAMPLES["recording"])
@@ -164,7 +164,7 @@ def test_the_object_params_example(tmp_path: Path) -> None:
     assert text.count("    params:\n") == 1
     text = text.replace("    params:\n", f"    params:\n      {found[1]}\n")
     path.write_text(text, encoding="utf-8")
-    loaded = config.load_config(path).config
+    loaded = config.load_project(path).loaded.config
     material = build_key_material(loaded.suites[0], loaded.providers["demo"], [])
     assert f",{found[2]}," in canonical_bytes(material).decode()
 

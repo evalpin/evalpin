@@ -105,15 +105,6 @@ _ZERO_PRICE = ModelPrice.model_construct(input_per_mtok=Decimal(0), output_per_m
 
 
 @dataclass(frozen=True, slots=True)
-class RecordResult:
-    """What one record run did."""
-
-    calls: int
-    cost_usd: Decimal
-    recordings_written: int
-
-
-@dataclass(frozen=True, slots=True)
 class _PlannedCall:
     suite: str
     case_id: str
@@ -687,7 +678,7 @@ def run_record(
     replace_all: bool = False,
     dry_run: bool = False,
     prune: bool = False,
-) -> RecordResult:
+) -> None:
     """Record each case and each grade that is stale or missing, then write the score file.
 
     ``replace_all`` also records the cases and the grades with a fresh recording.
@@ -753,7 +744,7 @@ def run_record(
             fix="Raise --max-cost or record fewer suites.",
         )
     if dry_run:
-        return RecordResult(calls=0, cost_usd=Decimal(0), recordings_written=0)
+        return
     if planned:
         for call in planned:
             _probe_write(call.path, f"recording {call.display}")
@@ -761,19 +752,17 @@ def run_record(
             score_file_path(plan.project.loaded.root), score_file_name(plan.project.loaded.root)
         )
     emit(event)
-    written = _call_all(plan, ledger, environ, emit) if planned else 0
+    if planned:
+        _call_all(plan, ledger, environ, emit)
     _finish(plan, old_scores, emit)
     if orphans is not None:
         # The cases can be different after a long run. An error in them now deletes nothing.
         project = load_project(config, suites=suites)
         orphans.delete(record_prune.find(project, all_suites=not suites), emit)
-    return RecordResult(
-        calls=ledger.attempts, cost_usd=ledger.spent_usd, recordings_written=written
-    )
 
 
-def _call_all(plan: _Plan, ledger: Ledger, environ: Mapping[str, str], emit: _Emit) -> int:
-    """Make the calls one after the other. Return the number of recordings.
+def _call_all(plan: _Plan, ledger: Ledger, environ: Mapping[str, str], emit: _Emit) -> None:
+    """Make the calls one after the other.
 
     All replies come first. Then each request to a judge is known, and its cost has a real limit.
     """
@@ -795,7 +784,6 @@ def _call_all(plan: _Plan, ledger: Ledger, environ: Mapping[str, str], emit: _Em
             _close_all(built, emit)
     finally:
         emit(CallsEnded())
-    return len(plan.calls) + len(grades)
 
 
 def _next_call(
