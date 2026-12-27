@@ -121,7 +121,7 @@ def _cases(
     count = total - len(recorded & now)
     if gone:
         old = recorded & _listed_cases(root, commit, files.suite.cases)
-        if len(old - now) >= max(count, 1):
+        if len(old - now) >= count:
             gone = old - now
             count = len(gone)
             total = max(total, len(old))  # the score file can be older than the cases file
