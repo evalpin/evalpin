@@ -41,7 +41,7 @@ def test_only_an_existing_file_becomes_empty(
     elif kind == "pipe":
         os.mkfifo(out)
     seen: list[bytes] = []
-    monkeypatch.setattr(report, "write_file", lambda data, *_args: seen.append(data))
+    monkeypatch.setattr(report, "write_file", lambda data, *_args, **_kw: seen.append(data))
     config = tmp_path / "evalpin.yaml"
     ReportFiles(config, None, out, "").accept(load_config(config))
     assert seen == writes
