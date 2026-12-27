@@ -497,7 +497,10 @@ def test_http_500_keeps_the_first_recording_and_the_next_run_records_the_rest(
     assert [p.name for p in recordings(tmp_path)] == ["c001.json", "c002.json", "scores.json"]
 
 
-@pytest.mark.parametrize(("status", "error"), [(401, AuthError), (429, RateLimited)])
+@pytest.mark.parametrize(
+    ("status", "error"),
+    [(401, AuthError), (403, AuthError), (404, BadRequest), (429, RateLimited)],
+)
 def test_auth_and_rate_limit_errors_cost_nothing(
     tmp_path: Path, fake_openai_server: FakeOpenAIServer, status: int, error: type[Exception]
 ) -> None:
@@ -511,7 +514,7 @@ def test_auth_and_rate_limit_errors_cost_nothing(
     assert isinstance(exc_info.value.cause, error)
     key = "Check the API key in the environment variable that providers.llm.api_key_env names. "
     again = "Run record again to continue."
-    assert exc_info.value.fix == (key + again if status == 401 else again)
+    assert exc_info.value.fix == (key + again if status in (401, 403) else again)
     assert len(fake_openai_server.requests) == 1
     assert lines[-1] == ("result: exit 5 PROVIDER_ERROR (0 of 2 recordings written, 1 call, $0.00)")
     assert recordings(tmp_path) == []
