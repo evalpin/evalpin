@@ -1,4 +1,4 @@
-"""Tests for the request key (#8). Expected values come from 02 section 8.5, written by hand."""
+"""Tests for the request key (#8). The expected values are written by hand."""
 
 from __future__ import annotations
 
@@ -498,7 +498,7 @@ def test_too_deep_nesting_is_key_material_error() -> None:
     assert "\n" not in str(info.value)
 
 
-# Grader fingerprint (#11, 02 section 8.4). The digests come from the host command
+# Grader fingerprint (#11). The digests come from the host command
 # printf '%s' '<canonical JSON>' | sha256sum, never from the code.
 FINGERPRINT_DEFAULT_EXACT_JSON = (
     '{"fingerprint_version":1,"id":"exact-answer","options":'

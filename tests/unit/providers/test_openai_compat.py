@@ -1,4 +1,4 @@
-"""Tests for the ``openai-compatible`` provider (EG-035).
+"""Tests for the ``openai-compatible`` provider (#22).
 
 Most tests use ``httpx.MockTransport``. The local servers on 127.0.0.1 are only for
 the tests that need a real transport: proxy variables, timeout, reset, refused, redirect.
