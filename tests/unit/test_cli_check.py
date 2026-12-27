@@ -25,18 +25,26 @@ if TYPE_CHECKING:
     [
         (
             [],
-            {"config": Path("evalpin.yaml"), "suites": [], "base_ref": None, "report_md": None},
+            {
+                "config": Path("evalpin.yaml"),
+                "suites": [],
+                "base_ref": None,
+                "report_md": None,
+                "report_json": None,
+            },
         ),
         (
             [
                 *["--config", "x.yaml", "--suite", "b", "--suite", "a"],
                 *["--base-ref", "origin/main", "--report-md", "r.md"],
+                *["--report-json", "r.json"],
             ],
             {
                 "config": Path("x.yaml"),
                 "suites": ["b", "a"],
                 "base_ref": "origin/main",
                 "report_md": Path("r.md"),
+                "report_json": Path("r.json"),
             },
         ),
     ],

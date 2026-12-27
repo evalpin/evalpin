@@ -1,19 +1,23 @@
-"""The Markdown report of ``evalpin check`` as a real process in a real git repository (#29)."""
+"""The reports of ``evalpin check`` as a real process in a real git repository (#29, #61)."""
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import NoReturn
+from typing import TYPE_CHECKING, NoReturn
 
 import pytest
 from markdown_it import MarkdownIt
 
 from evalpin import cli, report
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 CONFIG = """\
 version: 1
@@ -27,6 +31,14 @@ suites:
     cases: cases.jsonl
     graders:
       - {id: exact-answer, type: exact, gate: {min: 0.5, max_drop: 0.1}}
+"""
+OTHER_SUITE = """\
+  - name: other
+    provider: demo
+    model: fake-1
+    prompt: other/prompt.yaml
+    cases: other/cases.jsonl
+    graders: [{id: exact-answer, type: exact}]
 """
 CASES = '{"id": "q-1", "vars": {}, "expected": "ok"}\n{"id": "q-2", "vars": {}, "expected": "ok"}\n'
 HOSTILE_NAMES = [
@@ -289,3 +301,356 @@ def test_the_report_names_each_recording_that_was_edited_by_hand(repo: Path) -> 
     report = (repo / "report.md").read_text(encoding="utf-8")
     names = re.findall(r"q-[0-9]+", report.split("### Stale recordings (25)")[1])
     assert set(edited) <= set(names)
+
+
+# --- the JSON report ---
+
+
+def stale(repo: Path) -> None:
+    (repo / "prompt.yaml").write_text(
+        "messages:\n  - {role: user, content: hi}\n", encoding="utf-8"
+    )
+
+
+def no_change(_repo: Path) -> None:
+    pass
+
+
+@pytest.mark.parametrize(
+    ("change", "code", "status", "word"),
+    [
+        (no_change, 0, "OK", "pass"),
+        (below_min, 1, "GATE_FAILED", "fail"),
+        (stale, 3, "STALE", "skipped"),
+    ],
+)
+def test_json_report_of_each_result(
+    repo: Path, tmp_path: Path, change: Callable[[Path], None], code: int, status: str, word: str
+) -> None:
+    change(repo)
+    out = tmp_path / "out.json"
+    result = evalpin(repo, "check", "--base-ref", "origin/main", "--report-json", str(out))
+    assert result.returncode == code
+    document = json.loads(out.read_bytes())
+    assert (document["exit_code"], document["status"]) == (code, status)
+    assert document["base_ref"] == "origin/main"
+    (suite,) = document["suites"]
+    assert (suite["name"], suite["case_count"]) == ("qa", 2)
+    assert [item["result"] for item in suite["metrics"]] == [word]
+    assert suite["metrics"][0]["gate"] == {"min_e4": 5000, "max_drop_e4": 1000}
+    assert document["missing"] == []
+
+
+def test_json_report_has_the_keys_and_the_changes_of_a_stale_recording(
+    repo: Path, tmp_path: Path
+) -> None:
+    recording = repo / ".evalpin/recordings/qa/q-1.json"
+    stored = json.loads(recording.read_bytes())["request_key"]
+    stale(repo)
+    (repo / ".evalpin/recordings/qa/q-2.json").unlink()
+    out = tmp_path / "out.json"
+    assert evalpin(repo, "check", "--report-json", str(out)).returncode == 3
+    document = json.loads(out.read_bytes())
+    (item,) = document["stale"]
+    assert item["stored_key"] == stored
+    current = item.pop("current_key")
+    assert re.fullmatch("sha256:[0-9a-f]{64}", current)
+    assert current != stored
+    assert item == {
+        "suite": "qa",
+        "case_id": "q-1",
+        "kind": "completion",
+        "grader_id": None,
+        "reason": "request_changed",
+        "message": "request changed",
+        "stored_key": stored,
+        "changes": [{"path": "messages[0].content", "old": "hello", "new": "hi"}],
+    }
+    assert document["missing"] == [
+        {"suite": "qa", "case_id": "q-2", "kind": "completion", "grader_id": None}
+    ]
+    assert document["base_ref"] is None
+    assert document["changed_recordings"] is None
+
+
+def test_json_report_says_why_a_recording_is_stale(repo: Path, tmp_path: Path) -> None:
+    folder = repo / ".evalpin/recordings/qa"
+    text = (folder / "q-1.json").read_text(encoding="utf-8")
+    (folder / "q-1.json").write_text(text.replace('"hello"', '"other"'), encoding="utf-8")
+    (folder / "q-2.json").write_text("{", encoding="utf-8")
+    out = tmp_path / "out.json"
+    assert evalpin(repo, "check", "--report-json", str(out)).returncode == 3
+    by_hand, unreadable = json.loads(out.read_bytes())["stale"]
+    assert (by_hand["reason"], by_hand["message"]) == ("edited_by_hand", "file edited by hand")
+    assert by_hand["changes"] == []
+    assert unreadable["reason"] == "unreadable"
+    assert unreadable["message"].startswith("unreadable: ")
+    assert unreadable["stored_key"] is None
+
+
+def test_json_report_has_paths_from_the_folder_of_the_config(tmp_path: Path) -> None:
+    """The config is in a folder of the repository. Git gives paths from the top."""
+    project = tmp_path / "repo/evals/a b"
+    project.mkdir(parents=True)
+    (project / "evalpin.yaml").write_text(CONFIG, encoding="utf-8")
+    (project / "prompt.yaml").write_text("messages: [{role: user, content: hello}]\n", "utf-8")
+    (project / "cases.jsonl").write_text(CASES, encoding="utf-8")
+    assert evalpin(project, "record").returncode == 0
+    top = tmp_path / "repo"
+    git(top, "init", "-q")
+    git(top, "add", "-A")
+    git(top, "commit", "-q", "-m", "base")
+    git(top, "update-ref", "refs/remotes/origin/main", "HEAD")
+    folder = project / ".evalpin/recordings/qa"
+    text = (folder / "q-1.json").read_text(encoding="utf-8")
+    (folder / "q-1.json").write_text(text + "\n", encoding="utf-8")
+    (folder / "old.json").write_text(text, encoding="utf-8")
+    git(top, "add", "-A")
+    git(top, "commit", "-q", "-m", "pull request")
+    out, markdown = tmp_path / "out.json", tmp_path / "out.md"
+    argv = ["--base-ref", "origin/main", "--report-json", str(out), "--report-md", str(markdown)]
+    evalpin(project, "check", *argv)
+    document = json.loads(out.read_bytes())
+    assert document["changed_recordings"] == [
+        {"path": ".evalpin/recordings/qa/q-1.json", "change": "modified"},
+        {"path": ".evalpin/recordings/qa/old.json", "change": "added"},
+    ]
+    assert document["orphans"] == [".evalpin/recordings/qa/old.json"]
+    # The reader of the Markdown report sees the paths of the pull request.
+    assert "`evals/a b/.evalpin/recordings/qa/q-1.json`" in markdown.read_text(encoding="utf-8")
+
+
+def test_json_report_of_some_suites_names_the_other_ones(repo: Path, tmp_path: Path) -> None:
+    out = tmp_path / "out.json"
+    assert evalpin(repo, "check", "--report-json", str(out)).returncode == 0
+    assert json.loads(out.read_bytes())["suites_not_checked"] == []
+    with (repo / "evalpin.yaml").open("a", encoding="utf-8") as file:
+        file.write(OTHER_SUITE.replace("other/", ""))
+    result = evalpin(repo, "check", "--suite", "qa", "--report-json", str(out))
+    assert result.returncode == 0
+    document = json.loads(out.read_bytes())
+    assert [suite["name"] for suite in document["suites"]] == ["qa"]
+    assert document["suites_not_checked"] == ["other"]
+
+
+def test_json_report_of_a_wrong_score_file_has_the_differences(repo: Path, tmp_path: Path) -> None:
+    (repo / ".evalpin/scores.json").unlink()
+    out = tmp_path / "out.json"
+    assert evalpin(repo, "check", "--report-json", str(out)).returncode == 3
+    document = json.loads(out.read_bytes())
+    assert (document["stale"], document["missing"]) == ([], [])
+    assert document["differences"] != []
+
+
+def test_json_report_replaces_an_old_report_with_the_error(repo: Path, tmp_path: Path) -> None:
+    out = tmp_path / "out.json"
+    assert evalpin(repo, "check", "--report-json", str(out)).returncode == 0
+    (repo / "cases.jsonl").write_text("{\n", encoding="utf-8")
+    result = evalpin(repo, "check", "--report-json", str(out))
+    assert result.returncode == 2
+    document = json.loads(out.read_bytes())
+    assert (document["exit_code"], document["status"]) == (2, "USAGE_ERROR")
+    assert document["errors"] == result.stderr.splitlines()
+    assert "suites" not in document
+
+
+def test_json_report_that_cannot_be_written_is_exit_2(repo: Path, tmp_path: Path) -> None:
+    out = tmp_path / "out.md"
+    result = evalpin(repo, "check", "--report-json", "none/out.json", "--report-md", str(out))
+    assert result.returncode == 2
+    assert result.stdout.endswith("result: exit 0 OK\n")
+    assert result.stderr.startswith("error: cannot write the report none/out.json. No such file ")
+    assert len(result.stderr.splitlines()) == 1
+    assert "exit 2 USAGE_ERROR" in out.read_text(encoding="utf-8")
+
+
+def test_failed_markdown_report_is_exit_2_in_the_json_report(repo: Path, tmp_path: Path) -> None:
+    out = tmp_path / "out.json"
+    result = evalpin(repo, "check", "--report-md", "none/out.md", "--report-json", str(out))
+    assert result.returncode == 2
+    assert json.loads(out.read_bytes())["exit_code"] == 2
+
+
+@pytest.mark.parametrize("flag", ["--report-md", "GITHUB_STEP_SUMMARY"])
+def test_one_file_for_both_reports_is_exit_2_and_stays(
+    repo: Path, tmp_path: Path, flag: str
+) -> None:
+    out = tmp_path / "out"
+    out.write_text("earlier command\n", encoding="utf-8")
+    argv = ["check", "--report-json", str(out)]
+    env = {flag: str(out)} if flag.isupper() else {}
+    result = evalpin(repo, *argv, *([] if env else [flag, str(out)]), **env)
+    assert result.returncode == 2
+    assert "--report-json is also the file of the Markdown report" in result.stderr
+    assert out.read_text(encoding="utf-8") == "earlier command\n"
+
+
+@pytest.mark.parametrize("flag", ["--report-md", "--report-json"])
+@pytest.mark.parametrize(
+    "path",
+    [
+        "evalpin.yaml",
+        "ABSOLUTE",
+        ".evalpin/../evalpin.yaml",
+        "hard-link",
+        "link",
+        ".evalpin/scores.json",
+        ".evalpin/recordings/qa/q-1.json",
+        ".evalpin/new.json",
+        "prompt.yaml",
+        "cases.jsonl",
+        ".evalpin/../cases.jsonl",
+        "cases-link",
+        "cases-hard-link",
+        "other/prompt.yaml",
+        "other/cases.jsonl",
+    ],
+)
+def test_a_report_never_replaces_a_file_of_the_project(
+    repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    flag: str,
+    path: str,
+) -> None:
+    monkeypatch.chdir(repo)
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    (repo / "hard-link").hardlink_to(repo / "evalpin.yaml")
+    (repo / "link").symlink_to("evalpin.yaml")
+    (repo / "cases-hard-link").hardlink_to(repo / "cases.jsonl")
+    (repo / "cases-link").symlink_to("cases.jsonl")
+    # A suite that this run does not select. Its files do not have to exist.
+    with (repo / "evalpin.yaml").open("a", encoding="utf-8") as file:
+        file.write(OTHER_SUITE)
+    (repo / "other").mkdir()
+    (repo / "other/cases.jsonl").write_text(CASES, encoding="utf-8")
+    before = {p: p.read_bytes() for p in repo.rglob("*") if p.is_file()}
+    path = str(repo / "evalpin.yaml") if path == "ABSOLUTE" else path
+    other = "--report-json" if flag == "--report-md" else "--report-md"
+    report_file = str(tmp_path / "other")
+    assert cli.main(["check", "--suite", "qa", flag, path, other, report_file]) == 2
+    error = capsys.readouterr().err
+    assert error.startswith(f"error: the file of {flag} is ")
+    assert error.endswith(". Use a different path for the report.\n")
+    assert {p: p.read_bytes() for p in repo.rglob("*") if p.is_file()} == before
+    assert f"the file of {flag} is " in (tmp_path / "other").read_text("utf-8")
+
+
+@pytest.mark.parametrize("flag", ["--report-md", "--report-json"])
+def test_a_run_from_a_folder_in_evalpin_does_not_replace_a_recording(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, flag: str
+) -> None:
+    """The path is only a name, so the current folder decides which file it is."""
+    folder = repo / ".evalpin/recordings/qa"
+    monkeypatch.chdir(folder)
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    before = (folder / "q-1.json").read_bytes()
+    assert cli.main(["check", "--config", str(repo / "evalpin.yaml"), flag, "q-1.json"]) == 2
+    assert (folder / "q-1.json").read_bytes() == before
+
+
+def test_both_reports_on_files_of_the_project_change_nothing(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(repo)
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    before = {p: p.read_bytes() for p in repo.rglob("*") if p.is_file()}
+    for files in [("prompt.yaml", "cases.jsonl"), ("evalpin.yaml", "cases.jsonl")]:
+        assert cli.main(["check", "--report-md", files[0], "--report-json", files[1]]) == 2
+        assert cli.main(["check", "--report-md", files[1], "--report-json", files[0]]) == 2
+    assert {p: p.read_bytes() for p in repo.rglob("*") if p.is_file()} == before
+
+
+@pytest.mark.parametrize("flag", ["--report-md", "--report-json"])
+@pytest.mark.parametrize(
+    ("old", "stays"),
+    [
+        (None, False),
+        ("", False),
+        ("## evalpin check: exit 0 OK\n", False),
+        ('{"evalpin_version": "0.1.0", "report_version": 1}', False),
+        (CASES, True),
+        ("messages: []\n", True),
+        ('{"report_version": 1}', True),
+        ("[" * 100_000, True),
+        ("1" * 5000, True),
+    ],
+)
+def test_with_a_broken_config_the_error_replaces_only_an_earlier_report(
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    flag: str,
+    old: str | None,
+    stays: bool,
+) -> None:
+    monkeypatch.chdir(repo)
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    (repo / "evalpin.yaml").write_text("version: [", encoding="utf-8")
+    file = repo / "file"
+    if old is not None:
+        file.write_text(old, encoding="utf-8")
+    assert cli.main(["check", flag, "file"]) == 2
+    out = capsys.readouterr().out
+    if stays:
+        assert file.read_text(encoding="utf-8") == old
+        assert out.startswith("warning: file has no report: it is not an earlier report")
+        assert out.count("\n") == 1
+    else:
+        assert "exit 2 USAGE_ERROR" in file.read_text(
+            "utf-8"
+        ) or '"exit_code": 2' in file.read_text("utf-8")
+        assert out == ""
+
+
+def test_with_a_broken_config_the_job_summary_still_gets_the_error(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    summary = repo.parent / "summary"
+    summary.write_text("earlier command\n", encoding="utf-8")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    monkeypatch.chdir(repo)
+    (repo / "evalpin.yaml").write_text("version: [", encoding="utf-8")
+    assert cli.main(["check", "--report-md", str(summary)]) == 2
+    text = summary.read_text(encoding="utf-8")
+    assert text.startswith("earlier command\n")
+    assert text.count("exit 2 USAGE_ERROR") == 1
+    assert capsys.readouterr().out == ""  # no warning, because this file is not replaced
+
+
+@pytest.mark.parametrize("flag", ["--report-md", "--report-json"])
+def test_a_report_does_not_make_a_config_that_is_not_there(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flag: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    assert cli.main(["check", flag, "evalpin.yaml"]) == 2
+    assert not (tmp_path / "evalpin.yaml").exists()
+
+
+@pytest.mark.parametrize("error", [TypeError("boom"), KeyboardInterrupt()])
+def test_a_run_with_no_json_report_does_not_keep_the_old_one(
+    repo: Path, tmp_path: Path, error: BaseException, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*_args: object) -> NoReturn:
+        raise error
+
+    out = tmp_path / "out.json"
+    argv = ["check", "--config", str(repo / "evalpin.yaml"), "--report-json", str(out)]
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    assert cli.main(argv) == 0
+    assert json.loads(out.read_bytes())["exit_code"] == 0
+    monkeypatch.setattr("evalpin.json_report.render", broken)
+    assert cli.main(argv) == (130 if isinstance(error, KeyboardInterrupt) else 0)
+    assert out.read_bytes() == b""
+
+
+def test_json_report_to_stdout_has_no_github_command(repo: Path) -> None:
+    orphan = repo / ".evalpin/recordings/qa/##[error]x.json"
+    orphan.write_text("{}", encoding="utf-8")
+    result = evalpin(repo, "check", "--report-json", "/dev/stdout")
+    assert result.returncode == 0
+    assert "##[" not in result.stdout
+    document = json.loads(result.stdout.split("result: exit 0 OK\n")[1])
+    assert document["orphans"] == [".evalpin/recordings/qa/##[error]x.json"]

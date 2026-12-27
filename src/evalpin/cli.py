@@ -33,7 +33,7 @@ if TYPE_CHECKING:
 _PROG_NAME = "evalpin"
 _INTERRUPTED_TEXT = "interrupted"
 _CONFIG = Path("evalpin.yaml")
-_COMMANDS = ("check", "record")
+_COMMANDS = ("check", "record", "init")
 _WINDOWS = os.name == "nt"
 
 app = typer.Typer(
@@ -161,6 +161,12 @@ def check(
             "--report-md", metavar="PATH", readable=False, help="Write the Markdown report."
         ),
     ] = None,
+    report_json: Annotated[
+        Path | None,
+        typer.Option(
+            "--report-json", metavar="PATH", help="Write the JSON report.", readable=False
+        ),
+    ] = None,
 ) -> int:
     """Replay recordings, verify them, and apply the gate. This is the CI command."""
     # Import here, so that --version and --help do not load the check pipeline.
@@ -172,6 +178,7 @@ def check(
         suites=suite or [],
         base_ref=base_ref,
         report_md=report_md,
+        report_json=report_json,
         emit=_write_stdout,
         form=pick_form(sys.stdout, os.environ),
     )
@@ -260,6 +267,20 @@ def record(
                 _write_stderr(line)
             output.result(code)
     return code
+
+
+@app.command()
+def init(
+    folder: Annotated[
+        Path,
+        typer.Argument(metavar="DIR", help="The folder for the example.", show_default=False),
+    ] = Path(),
+) -> int:
+    """Write a small example project. It needs no API key and no network, and it replaces no file."""
+    from evalpin.run_init import run_init
+
+    run_init(folder, _write_stdout)
+    return int(errors.ExitCode.OK)
 
 
 # ---------------------------------------------------------------- top-level handler

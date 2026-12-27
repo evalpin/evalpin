@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import sys
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -439,6 +440,16 @@ def test_changed_recordings_keeps_a_space_in_the_file_name(repo: Path, sub_dir: 
     ]
 
 
+def test_changed_recordings_ignores_the_temporary_file_of_a_write_that_stopped(
+    repo: Path, sub_dir: Path
+) -> None:
+    folder = f"{SUB}/.evalpin/recordings"
+    _write(repo, f"{folder}/qa/.q-001.json.0123456789abcdef.tmp", b"{")
+    _write(repo, f"{folder}/.hidden/x.json", b"{}")  # only the name of the file counts
+    _commit_all(repo, "a file that a write left", 2)
+    assert changed_recordings(sub_dir, "origin/main") == [("A", f"{folder}/.hidden/x.json")]
+
+
 def test_changed_recordings_gives_the_real_name_for_a_non_ascii_file(
     repo: Path, sub_dir: Path
 ) -> None:
@@ -620,6 +631,7 @@ def test_a_config_dir_that_does_not_exist_is_not_reported_as_a_missing_git(
 
 
 # ------------------------------------------------------------------ 15. review fixes
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows does not permit this file name")
 def test_a_config_dir_that_starts_with_a_colon_is_not_read_as_pathspec_magic(
     tmp_path: Path,
 ) -> None:
@@ -947,6 +959,7 @@ def test_no_base_file_starts_no_git(repo: Path, monkeypatch: pytest.MonkeyPatch)
     assert baseref.read_base_files(repo, base, []) == {}
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows does not permit this file name")
 def test_git_gets_no_name_of_a_file_on_its_standard_input(
     repo: Path, sub_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

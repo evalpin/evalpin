@@ -28,6 +28,7 @@ flags with `--help`.
 |---------|--------------|
 | `evalpin check` | It compares the recordings with your files, calculates the scores, and applies the gate. It uses no network and no API key. |
 | `evalpin record` | It calls the provider for each stale or missing recording. Then it writes the recordings and the score file. |
+| `evalpin init` | It writes a small example project to a folder. It uses no network and no API key. |
 
 <!-- flags: evalpin -->
 | Flag | Default | Meaning |
@@ -46,6 +47,7 @@ Write the full name of a flag. A short form such as `--conf` is an error (exit 2
 | `--suite NAME` | All suites | Check only this suite. Repeat the flag for more suites. An unknown name is exit 2. |
 | `--base-ref REF` | `origin/$GITHUB_BASE_REF`, if this variable is set | The branch, tag, or commit to compare with. See [Gate](#gate). |
 | `--report-md PATH` | No file | Write the [report](#report) to this file. The path is relative to the current folder. |
+| `--report-json PATH` | No file | Write the [JSON report](#json-report) to this file. The path is relative to the current folder. |
 | `--help` | None | Print the help and stop. |
 
 The output has these parts, in this order:
@@ -61,7 +63,8 @@ The output has these parts, in this order:
 7. The next step after `next:`, if the check fails.
 8. The result, for example `result: exit 0 OK`. The codes are in [Exit codes](#exit-codes).
 
-A script can use the exit code and the line that starts with `result:`. The other lines are for people, and
+A script can use the exit code, the line that starts with `result:`, and the
+[JSON report](#json-report). The other lines are for people, and
 they can change in each version.
 
 The place of the output sets its form. Each form has the same result and the same last line:
@@ -116,12 +119,107 @@ the wrong and the changed replies, the stale, missing, and changed recordings, a
 - If the environment variable `GITHUB_STEP_SUMMARY` is set, `check` also appends the report to that file.
   GitHub Actions sets the variable. If `check` cannot write this file, it prints a warning.
 - If the two files are the same, `check` appends the report one time.
-- If `check` stops with an error, the report shows the error. A wrong flag gives no report.
+- If `check` stops with an error, the report shows the error. An unknown flag, or a flag with no value, gives no
+  report, and an old report stays. An unknown suite name gives a report with the error.
+- A report never replaces a file of the project: the config, a prompt or cases file of a suite, or a file in
+  `.evalpin/`. This is exit 2. If `check` cannot read the config, it does not know these files. Then the report
+  replaces only an empty file or an earlier report. Another file does not change, and `check` prints a warning.
 - The lists of the output have a limit. The report has all wrong replies, all changed replies, each different
   change of the stale recordings, and all changed recordings. A list shows 20 items, and the others are
   below `<number> more`, which you can open.
 - The report has a maximum size of 500 KiB. Above this size, a line such as
   `report truncated: 12 more changed recordings` shows how many items are missing.
+
+### JSON report
+
+`--report-json` writes the result for other programs. The file is one JSON object with only ASCII characters.
+A score is an integer in units of 0.0001, so 8500 is the score 0.8500.
+
+A later version of evalpin can add keys, so a reader must accept a key that it does not know. If the meaning
+of a key changes, `report_version` changes.
+
+Each report has these keys:
+
+<!-- json: all -->
+| Key | Value |
+|-----|-------|
+| `report_version` | The integer 1. |
+| `evalpin_version` | The version of evalpin that wrote the report. |
+| `exit_code` | The [exit code](#exit-codes). |
+| `status` | The name of the exit code, for example `OK`, `GATE_FAILED`, `STALE`, or `USAGE_ERROR`. |
+
+If `check` stops with an error, the report has only these keys and `errors`, a list with the error lines. If
+`check` has a result, the report has these keys too:
+
+<!-- json: result -->
+| Key | Value |
+|-----|-------|
+| `base_ref` | The base ref, or `null` if there is none. |
+| `suites` | A list with an object for each suite that was checked. |
+| `suites_not_checked` | A list with the names of the suites that `--suite` leaves out. If it is not empty, `status` is only about the suites in `suites`. |
+| `stale` | A list with an object for each stale recording. |
+| `missing` | A list with an object for each missing recording. |
+| `differences` | A list of texts: the differences between the score file and the recordings. One or more of them is exit 3. |
+| `changed_recordings` | A list with an object for each recording that is different from the base branch, or `null` if there is no base ref. With `--suite`, the list has only the recordings of these suites. |
+| `orphans` | A list with the paths of the [orphan recordings](#orphan-recordings), or `null` if evalpin cannot read a folder. |
+| `warnings`, `notices` | Two lists with the texts of the [notices and warnings](#notices-and-warnings). |
+
+An object of `suites` has the keys `name`, `case_count`, and `metrics`. An object of `metrics` has these keys:
+
+<!-- json: metric -->
+| Key | Value |
+|-----|-------|
+| `id` | The grader id. |
+| `score_e4` | The score, or `null` if the suite has no score. |
+| `base_score_e4` | The score of the base branch, or `null`. |
+| `delta_e4` | The score minus the base score, or `null` if evalpin does not compare them. |
+| `gate` | An object with `min_e4` and `max_drop_e4`, or `null` if there is no gate. A limit that is not set is `null`. |
+| `result` | One word of the next table. |
+| `notes` | A list with the reasons, for example `below min`, `over max_drop`, or `no base score`. They are texts for people. A program must use `result`. |
+
+<!-- json: words -->
+| `result` | Meaning |
+|----------|---------|
+| `pass` | evalpin checked at least one limit, and no limit failed. |
+| `fail` | The score is below `min`, or the drop is more than `max_drop`. |
+| `not_checked` | The gate has only `max_drop`, and there is no base score to compare with. This is not a pass. |
+| `no_gate` | The config has no gate for the metric. |
+| `skipped` | The suite has no score, because one of its recordings is stale or missing. |
+
+An object of `stale` or `missing` has the keys `suite`, `case_id`, `kind`, and `grader_id`. The value of `kind`
+is `completion`, and `grader_id` is `null`. An object of `stale` also has these keys:
+
+<!-- json: stale -->
+| Key | Value |
+|-----|-------|
+| `reason` | One word of the next table. |
+| `message` | The reason as in the output. It is a text for people, and it can change. |
+| `stored_key` | The request key in the recording, or `null` if evalpin cannot read the recording. |
+| `current_key` | The request key of the case now. |
+| `changes` | A list of objects with `path`, `old`, and `new`, one for each changed field. `old` and `new` are the text of a message, or JSON as text. `null` means that the field is not set. `path` is a text for people: if only the order of the keys changed, ` (order of keys)` is at its end. |
+
+<!-- json: reasons -->
+| `reason` | Meaning |
+|----------|---------|
+| `request_changed` | The request is different from the request in the recording. `changes` shows the difference. |
+| `key_version_changed` | A different version of the request key made the recording. |
+| `edited_by_hand` | Somebody changed the recording file. |
+| `unreadable` | evalpin cannot read the recording. `message` has the cause. |
+
+A later version of evalpin can add a word, so a reader must accept a `reason` that it does not know.
+
+An object of `changed_recordings` has the keys `path` and `change`. The value of `change` is `added`, `deleted`,
+`modified`, or `type changed`. A path in `changed_recordings` or `orphans` starts at the folder of the config.
+The Markdown report shows a changed recording with its path from the top of the repository.
+
+- A text in the report can come from a file of a pull request. Do not run it, and escape it before you show it.
+- The report has the full text of each prompt that changed. Do not publish the report if the prompts are secret.
+- `check` replaces an existing file, and it does not write through a [symbolic link](#report) of a pull
+  request. If it cannot write the file, it exits with 2.
+- `check` makes an old report empty after it reads the config. If something stops the run after that, the file
+  is empty or not complete, and it is not valid JSON.
+- An unknown flag, or a flag with no value, gives no report. There is also no report if its path is the file of
+  the Markdown report or of the job summary.
 
 ### Notices and warnings
 
@@ -233,6 +331,24 @@ The output has these parts:
 In a terminal with color, one line shows the current call and the cost, and each suite has one row. The
 table with the forms of the output is in [evalpin check](#evalpin-check), and it also applies to `record`.
 
+### evalpin init
+
+`evalpin init DIR` writes a small example project to the folder `DIR`. The default is the current folder. The
+example has 4 cases, their recordings, and a score file. Its provider is `fake`, so `evalpin check` and
+`evalpin record` work in it with no API key and no cost.
+
+<!-- flags: init -->
+| Flag | Default | Meaning |
+|------|---------|---------|
+| `--help` | None | Print the help and stop. |
+
+- The output names each new file, and the next command.
+- `init` never replaces a file. If one of its files is in the folder already, `init` names it and writes nothing
+  (exit 2). All other files in the folder stay.
+- If `init` cannot write one of the files, it deletes the files and folders that it made. So you get all files or none.
+- `init` does not follow a symbolic link in the project, such as a link with the name `prompts`. If `DIR` is in a git
+  checkout, the [rule of `record`](#evalpin-record) for links in the path is also the rule of `init`.
+
 ## Files of a project
 
 | Path | Content | Who writes it |
@@ -254,6 +370,8 @@ Rules for all files:
 - evalpin writes a temporary file in the same folder and then replaces the old file. So each file is
   always complete.
 - `.evalpin/` and the files in it must not be symbolic links. A link is an error (exit 2).
+  On Windows, this protection is for links that are in the path before evalpin starts. A program that changes the
+  path while evalpin opens the file can defeat it.
 
 ## Config file
 
@@ -639,8 +757,8 @@ or more cases.
 | `vars` | Yes | A JSON object with the variables of the prompt template. |
 | `expected` | For `exact` and `contains` | The expected text. With a `contains` grader in the suite, it must not be empty. |
 
-These items are errors (exit 2): an unknown key, the same key two times in an object, a number that is
-not finite, and more than 64 nested levels.
+These items are errors (exit 2): an unknown key (the error shows a similar valid key), the same key two times
+in an object, a number that is not finite, and more than 64 nested levels.
 
 ## Recording
 
@@ -825,7 +943,9 @@ Causes of exit 2:
 - The score file of the project or of the base branch is not valid, or has another `format_version`.
 - A symbolic link in the path of `--config` leaves the git checkout. See [Config file](#config-file).
 - A path under `.evalpin/` is a symbolic link.
-- `check` cannot write the file of `--report-md`, or its path has a [symbolic link](#report).
+- `check` cannot write the file of `--report-md` or `--report-json`, or its path has a [symbolic link](#report).
+- The file of `--report-md` or `--report-json` is a file of the project: the config, a prompt or cases file of
+  a suite, or a file in `.evalpin/`. The file does not change.
 - A live run does not have all [necessary items](#live).
 - A request or a reply contains the API key.
 - `check` or `record` cannot write to the standard output, for example because the disk is full.

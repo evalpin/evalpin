@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import socket
+import sys
 import textwrap
 from decimal import Decimal
 from pathlib import Path
@@ -297,7 +298,7 @@ def test_missing_config_file(tmp_path: Path) -> None:
     cfg_path = tmp_path / "evalpin.yaml"
     error = load_error(cfg_path)
     issue = single_issue(error)
-    assert issue.file == str(cfg_path)
+    assert issue.file == cfg_path.as_posix()
     assert issue.path == ""
     assert issue.problem == "the file does not exist. Check the path of the config file."
     assert error.lines() == [
@@ -308,9 +309,13 @@ def test_missing_config_file(tmp_path: Path) -> None:
 def test_config_path_that_is_a_directory(tmp_path: Path) -> None:
     issue = single_issue(load_error(tmp_path))
     assert issue.path == ""
-    assert (
-        issue.problem == "the path is a directory, not a file. Check the path of the config file."
-    )
+    if sys.platform == "win32":  # it says only that the access is not permitted
+        assert issue.problem.startswith("the file cannot be read (Permission denied). ")
+    else:
+        assert (
+            issue.problem
+            == "the path is a directory, not a file. Check the path of the config file."
+        )
 
 
 def test_config_path_under_a_file(tmp_path: Path) -> None:
@@ -340,7 +345,7 @@ def test_invalid_utf8(tmp_path: Path) -> None:
     cfg_path = tmp_path / "evalpin.yaml"
     cfg_path.write_bytes(b"version: \xff\n")
     issue = single_issue(load_error(cfg_path))
-    assert issue.file == str(cfg_path)
+    assert issue.file == cfg_path.as_posix()
     assert issue.path == ""
     assert issue.problem == "the file is not valid UTF-8. Save the file as UTF-8."
 
