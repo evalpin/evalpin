@@ -344,9 +344,10 @@ def _refuse_other_file(fd: int, path: Path) -> None:
 def _open_and_compare(folder: Path, parts: list[str]) -> int:
     """Open the output file on Windows. Refuse it if a part of the path is a link.
 
-    The open call can follow a link that came after the first look. So the function looks again,
-    and the open file must be the file at the path. Windows does not rename a folder while a file
-    in it is open. The open call does not remove the text of a file, so a wrong file keeps it.
+    This is for links that are in the path before evalpin starts. A program that changes the path
+    during this function can defeat it. The second look and the comparison find one change, but
+    not each order of changes: ``lstat`` follows links in the folders of the path. A refused file
+    keeps its text, because the open call does not remove it, but an empty new file can stay.
     """
     path = folder.joinpath(*parts)
     _refuse_output_link(folder, parts)
@@ -373,8 +374,8 @@ def open_output(path: Path, project: Path) -> int:
     A link raises ``OutputLinkError``.
 
     Each folder is open before the next part is opened in it, and no open call follows a link.
-    So a change of the path at the same time has no effect. Windows cannot do this: see
-    ``_open_and_compare``.
+    So a change of the path at the same time has no effect. Windows cannot do this, and the
+    protection is weaker there: see ``_open_and_compare``.
     """
     folder, parts = Path(), list(path.parts) or ["."]
     if path.is_absolute():

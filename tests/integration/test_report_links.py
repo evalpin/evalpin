@@ -576,7 +576,7 @@ def test_a_folder_that_is_a_link_only_for_the_open_call_gets_no_text(
         report.deliver(b"x", Path("out") / name, "")
     assert (tmp_path / "notes.txt").read_bytes() == NOTES
     assert (repo / ("out" if back else "moved") / name).read_bytes() == b"old"
-    if name == "new.txt":  # the limit that the reference describes
+    if name == "new.txt":  # the open call made an empty file
         assert (tmp_path / name).read_bytes() == b""
     with pytest.raises(OSError, match=r"Bad file descriptor|handle is invalid"):  # it is closed
         os.fstat(opened[0])
