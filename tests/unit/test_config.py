@@ -417,8 +417,8 @@ def test_version_wrong_type_is_a_schema_error(tmp_path: Path, value: str) -> Non
         ("    model: m1\n", "    model: m1\n    temp: 1\n", "suites[0].temp"),
         (
             "        type: exact\n",
-            "        type: exact\n        gate: {max: 0.5}\n",
-            "suites[0].graders[0].gate.max",
+            "        type: exact\n        gate: {target: 0.5}\n",
+            "suites[0].graders[0].gate.target",
         ),
         (
             "        type: exact\n",

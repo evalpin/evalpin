@@ -12,7 +12,7 @@ from typing import Final
 
 import evalpin
 from evalpin import errors, report
-from evalpin.check_result import CheckResult, GradeChange, NoteKind, StaleRecording
+from evalpin.check_result import CheckResult, GradeChange, NoteKind, StaleRecording, WeakerGate
 from evalpin.recordings import (
     EDITED_BY_HAND,
     KEY_VERSION_CHANGED,
@@ -83,7 +83,9 @@ def _metric(item: GatedMetric | UnscoredMetric) -> _Json:
         "score_e4": score,
         "base_score_e4": base,
         "delta_e4": delta,
-        "gate": None if gate is None else {"min_e4": gate.min_e4, "max_drop_e4": gate.max_drop_e4},
+        "gate": None
+        if gate is None
+        else {"min_e4": gate.min_e4, "max_drop_e4": gate.max_drop_e4, "max_e4": gate.max_e4},
         "result": word,
         "notes": notes,
     }
@@ -120,6 +122,17 @@ def _grade_change(item: GradeChange) -> _Json:
     }
 
 
+def _weaker(item: WeakerGate) -> _Json:
+    return {
+        "kind": item.kind,
+        "suite": item.suite,
+        "grader_id": item.grader_id,
+        "base": item.before,
+        "now": item.now,
+        "cases": item.cases,
+    }
+
+
 def render(result: CheckResult) -> bytes:
     """Return the report of a run that has a result."""
     return _to_bytes(
@@ -134,6 +147,9 @@ def render(result: CheckResult) -> bytes:
                 }
                 for s in result.suites
             ],
+            "gate_weakened": None
+            if result.weaker is None
+            else [_weaker(item) for item in result.weaker],
             "suites_not_checked": result.not_checked,
             "stale": [_stale(item) for item in result.stale],
             "missing": [_case(label) for label in result.missing],

@@ -19,7 +19,15 @@ import pytest
 from pydantic import BaseModel
 
 from evalpin import baseref, cli, config, json_report, recordings, render, scorefile
-from evalpin.check_result import CheckResult, GradeCause, GradeChange, GradeReview, JudgeGrade
+from evalpin.check_result import (
+    CheckResult,
+    GradeCause,
+    GradeChange,
+    GradeReview,
+    JudgeGrade,
+    WeakerGate,
+    WeakerKind,
+)
 from evalpin.errors import (
     INTERRUPTED_EXIT_CODE,
     BaseRefError,
@@ -124,7 +132,9 @@ def test_the_full_config_sets_every_key(tmp_path: Path) -> None:
     ]
     assert {grader.type for grader in suite.graders} == GRADER_TYPES
     for grader in suite.graders:
-        parts += [grader, grader.options, grader.gate]
+        parts += [grader, grader.options]
+    gates = [grader.gate for grader in suite.graders if grader.gate is not None]
+    assert set().union(*(gate.model_fields_set for gate in gates)) == set(config.Gate.model_fields)
     for part in parts:
         assert part is not None
         assert part.model_fields_set == set(type(part).model_fields)
@@ -317,8 +327,19 @@ def test_the_json_report_has_the_keys_of_the_page(tmp_path: Path) -> None:
     assert set(document) == keys("all", "result")
     case_keys = {"suite", "case_id", "kind", "grader_id"}
     change = GradeChange("qa/a.tone", GradeCause.NEW_REPLY, 1, JudgeGrade(2, 5, None))
-    result = CheckResult((), "main", (), (), (), (), (), None, grades=GradeReview((change,), 1))
-    changed = json.loads(json_report.render(result))["changed_grades"]
+    result = CheckResult(
+        (),
+        "main",
+        *((), (), (), (), ()),
+        None,
+        grades=GradeReview((change,), 1),
+        weaker=(WeakerGate(WeakerKind.SUITE, "qa"),),
+    )
+    report = json.loads(json_report.render(result))
+    changed = report["changed_grades"]
+    assert set(report["gate_weakened"][0]) == keys("weaker")
+    (kinds,) = [row[1] for row in marked_table("json: weaker") if row[0] == "`kind`"]
+    assert re.findall(r"`(\w+)`", kinds) == list(WeakerKind)
     assert set(changed) == {"count", "not_compared", "changes"}
     assert set(changed["changes"][0]) == case_keys | keys("grade")
     assert set(document["stale"][0]) == case_keys | keys("stale")
@@ -360,7 +381,10 @@ def test_each_notice_is_on_the_page_and_each_row_is_real(
 
     git("init", "-q")
     git("commit", "-q", "--allow-empty", "-m", "empty")
-    path.write_text(text + suite.replace("name: math", "name: old"), encoding="utf-8")
+    limit = "        gate:\n          min: 0.5\n"
+    assert limit in suite
+    old = suite.replace("name: math", "name: old").replace(limit, "")
+    path.write_text(text + old, encoding="utf-8")
     assert cli.main(["record", "--config", str(path)]) == 0
     check(base=None, summary=str(tmp_path))  # no base ref, and the summary is a folder
     check()  # no base score file
@@ -432,6 +456,8 @@ def test_each_notice_is_on_the_page_and_each_row_is_real(
     def other_replies(*args: Any) -> dict[str, bytes]:
         found = {}
         for name, content in real(*args).items():
+            if not name.endswith(".json"):  # the cases file
+                continue
             data = json.loads(content)
             data["response"]["text"] += " and more"
             found[name] = json.dumps(data).encode()
@@ -448,6 +474,7 @@ def test_each_notice_is_on_the_page_and_each_row_is_real(
     check()
     monkeypatch.setattr("evalpin.baseref.read_base_files", no_git)
     monkeypatch.setattr("evalpin.baseref.read_base_folder", no_git)
+    monkeypatch.setattr("evalpin.baseref.list_base_folder", no_git)
     path = root / "judge" / "evalpin.yaml"
     check()  # the grades on the base are not known
     path = project

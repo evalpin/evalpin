@@ -154,6 +154,8 @@ def test_bytes_write_only_the_gate_keys_that_are_set() -> None:
     assert b"max_drop_e4" not in only_min
     only_drop = score_file_bytes(file_of({"qa": suite(g=metric(gate=GateEntry(max_drop_e4=0)))}))
     assert b'"gate": {\n            "max_drop_e4": 0\n          }' in only_drop
+    only_max = score_file_bytes(file_of({"qa": suite(g=metric(gate=GateEntry(max_e4=0)))}))
+    assert b'"gate": {\n            "max_e4": 0\n          }' in only_max
     assert b"min_e4" not in only_drop
 
 
@@ -361,7 +363,9 @@ def test_read_rejects_a_bad_metric_field(tmp_path: Path, fragment: str) -> None:
         '{"min_e4": -1}',
         '{"max_drop_e4": true}',
         '{"max_drop_e4": 10001}',
-        '{"max_e4": 10000}',  # v0.2.0 key, not in this format
+        '{"max_e4": 10001}',
+        '{"max_e4": 1.0}',
+        '{"max_rise_e4": 0}',  # a key that is not in this format
     ],
 )
 def test_read_rejects_a_bad_gate(tmp_path: Path, gate: str) -> None:

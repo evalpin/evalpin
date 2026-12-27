@@ -114,7 +114,7 @@ evalpin check  1 suite, 4 cases, no base branch
                         score   needs   min     max_drop
 PASS   qa/exact-answer  0.7500  0.7000  0.7000  -
 
-notice: no base ref; only `min` is checked
+notice: no base ref; `max_drop` is not checked
 
 result: exit 0 OK
 ```
@@ -141,7 +141,7 @@ STALE  all 4 cases of qa: request changed (- in the recording, + now)
 
 not scored: qa. The gate needs a current recording for each case.
 
-notice: no base ref; only `min` is checked
+notice: no base ref; `max_drop` is not checked
 
 next: Run `evalpin record`, then commit the files in .evalpin/.
 
@@ -178,7 +178,7 @@ evalpin check  1 suite, 4 cases, no base branch
                         score   needs   min     max_drop
 PASS   qa/exact-answer  0.7500  0.7000  0.7000  -
 
-notice: no base ref; only `min` is checked
+notice: no base ref; `max_drop` is not checked
 
 result: exit 0 OK
 ```

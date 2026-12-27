@@ -23,8 +23,9 @@ case.
 2. A grader gives each case a score from 0 to 1. The score of the grader is the mean of these scores.
 3. The calculation uses exact fractions. The result is an integer in units of 0.0001, and a half is rounded up.
    A gate value with more than 4 decimal places is an error. No comparison uses a floating-point number.
-4. A gate has two rules. `min` is the lowest permitted score. `max_drop` is the largest permitted decrease from
-   the base score. An equal value passes, and an increase never fails `max_drop`.
+4. A gate has three rules. `min` is the lowest permitted score, and `max` is the highest. `max_drop` is the largest
+   permitted decrease from the base score. An equal value passes, and an increase never fails `max_drop`.
+   If `max` is the only rule of a gate, a lower score is better.
 5. The score file contains a fingerprint of each grader. If the fingerprint is different from the base branch,
    `check` does not apply `max_drop` to this grader. It prints a warning and applies `min`.
 6. A new suite or a new grader has no base score. `check` prints a warning and applies `min`.
@@ -59,12 +60,7 @@ Bad:
 
 ## State on 2026-12-20
 
-- The decision is in the code for `exact`, `contains`, `regex`, `min`, and `max_drop`.
-- These parts of the first text are planned:
-  - a grader that calls a model ([#60](https://github.com/evalpin/evalpin/issues/60))
-  - an upper limit `max` for a score ([#88](https://github.com/evalpin/evalpin/issues/88))
-  - a list of weaker gates in the report ([#59](https://github.com/evalpin/evalpin/issues/59))
-  - a warning for a `max_drop` below 1/n ([#68](https://github.com/evalpin/evalpin/issues/68))
+- The decision is in the code for `exact`, `contains`, `regex`, `min`, `max`, and `max_drop`.
 
 ## State on 2026-12-27
 
@@ -73,6 +69,8 @@ Bad:
   `scale`, and evalpin changes it to a score from 0 to 1.
 - `record` calls the judge, and `check` reads the recorded answer. So decisions 2 to 6 apply to this grader too, and
   the same recordings always give the same score.
+- If `max_drop` fails and is smaller than the change of one case, `check` says so
+  ([#68](https://github.com/evalpin/evalpin/issues/68)).
 - An answer with no valid score makes the recording stale. It is never the score 0, because it says nothing about the reply.
 - The fingerprint contains the rubric, the scale, and the judge. After a change of one of them, `max_drop` does not
   apply in that pull request.
