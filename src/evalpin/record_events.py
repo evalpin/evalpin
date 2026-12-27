@@ -110,6 +110,22 @@ class Scored:
     changed: bool
 
 
+@dataclass(frozen=True, slots=True)
+class Pruned:
+    """The orphan recordings. ``deleted`` is False in a dry run."""
+
+    names: Sequence[str]
+    deleted: bool
+
+
 type RecordEvent = (
-    Planned | CallStarted | CallDone | CallRetried | CallFailed | Warned | CallsEnded | Scored
+    Planned
+    | CallStarted
+    | CallDone
+    | CallRetried
+    | CallFailed
+    | Warned
+    | CallsEnded
+    | Scored
+    | Pruned
 )
