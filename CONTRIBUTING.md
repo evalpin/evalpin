@@ -89,8 +89,10 @@ uv run ruff format --check .
 uv run mypy
 uv run pytest tests/unit --cov --cov-branch --cov-fail-under=90
 uv run pytest tests/integration
+uv run --python 3.13 --isolated --only-group docs sphinx-build -W --keep-going -b html docs docs/_build/html
 ```
 
+The last command builds the docs site into `docs/_build/html`. It needs Python 3.13. A broken link is an error.
 `uv run ruff format .` corrects the format. To run one test file, give its path, for example
 `uv run pytest tests/unit/test_scoring.py`.
 
