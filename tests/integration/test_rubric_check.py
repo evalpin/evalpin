@@ -373,6 +373,18 @@ def test_the_next_step_of_a_judge_that_fails_names_the_rubric(
     assert (code, NEXT in text) == (1, True), text
 
 
+def test_the_next_step_names_no_rubric_if_a_different_grader_fails(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    other = "      - {id: bye, type: regex, options: {pattern: Goodbye}, gate: {min: 1}}\n"
+    config = project(tmp_path, CONFIG + other)
+    record(config, [score(5), score(5)])
+    code, text = check(config, capsys)
+    assert code == 1, text
+    assert "next: Correct the prompt, the model settings, or a wrong `expected` text. " in text
+    assert "rubric" not in text
+
+
 def test_the_next_step_of_a_grade_that_is_not_valid_is_not_only_record(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
