@@ -43,7 +43,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.12", "3.13", "3.15"]
+        python: ["3.12", "3.13", "3.14", "3.15"]
     permissions:
       contents: read
     steps:
@@ -70,6 +70,7 @@ jobs:
           "$evalpin" check > /dev/null; echo "FACT summary: $(head -1 "$GITHUB_STEP_SUMMARY")"
       - run: uv run pytest tests/integration/test_report_links.py
       - name: Close the pipe before and after the correction
+        if: always()
         shell: bash
         run: |
           t=tests/integration/test_module_entry.py

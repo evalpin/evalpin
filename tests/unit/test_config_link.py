@@ -52,7 +52,7 @@ def error_of(config: Path | str) -> str:
 
 def refused(config: Path | str) -> bool:
     return error_of(config) == (
-        f"error: {config}: the path has a symbolic link that leaves the git checkout. "
+        f"error: {Path(config).as_posix()}: the path has a symbolic link that leaves the git checkout. "
         "Use a file in the checkout."
     )
 
