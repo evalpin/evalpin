@@ -339,14 +339,15 @@ compares each reply with the reply on the base branch, and shows the texts that 
 | Word | Meaning |
 |------|---------|
 | `now wrong` | A grader that is not a judge gives the new reply a worse score than the old reply. |
-| `worse grade` | A [judge](#llm-rubric) gave the new reply a worse grade, and no other grader gives a worse score. With `pass_at`, a grade is only worse if it does not pass now. |
+| `worse grade` | A [judge](#llm-rubric) gave the new reply a worse grade, and no other grader gives a worse score. |
 | `same result` | The text is different, but no score changed. |
-| `better grade` | A judge gave the new reply a better grade, and no other score changed. With `pass_at`, a grade is only better if it passes now. |
+| `better grade` | A judge gave the new reply a better grade, and no other score changed. |
 | `now right` | A grader gives the new reply a better score, and no grader gives it a worse score. |
 
 The graders and the cases of this run score both replies. For a judge, `check` compares the two recorded grades.
 A higher score is better. But if `max` is the only limit in the gate of the grader, a lower score is better, also
-for a judge. The gate in the config of this run decides this, also for the replies of the base branch.
+for a judge. With `pass_at`, a grade is only worse or better if its score changes. The gate in the config of this
+run decides which score is better, also for the replies of the base branch.
 The words have no effect on the exit code. The output has the replies that are `now wrong` first. It does not
 show a reply again that is in the list of wrong replies of a failed metric.
 

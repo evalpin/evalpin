@@ -866,6 +866,25 @@ def test_a_new_reply_is_worse_only_if_the_score_is_worse(repo: Callable[..., Rep
     assert len(result.grades.changes) == 4  # a pull request can edit each of them
 
 
+def test_with_only_max_and_pass_at_a_new_reply_that_passes_is_worse(
+    repo: Callable[..., Repo],
+) -> None:
+    before = {"q-1": 2, "q-2": 5, "q-3": 4, "q-4": 1}
+    after = {"q-1": 5, "q-2": 2, "q-3": 5, "q-4": 3}
+    config = pass_at(4, "{max: 0.5}")
+    project = repo({name: Case(n) for name, n in before.items()}, config=config)
+    project.cases = {name: Case(n, reply="New.") for name, n in after.items()}
+    assert {x.label: x.move.value for x in project.result().reply_changes} == {
+        "qa/q-1": "worse grade",
+        "qa/q-2": "better grade",
+        "qa/q-3": "same result",
+        "qa/q-4": "same result",
+    }
+    text = "\n".join(project.lines())
+    assert "4 replies changed from origin/main: 1 worse grade, 2 same result, 1 better" in text
+    assert 'worse grade   qa/q-1  was "Hello."  now "New."' in text
+
+
 def test_an_edit_that_changes_the_score_is_first(repo: Callable[..., Repo]) -> None:
     project = repo({"q-1": Case(1), "q-2": Case(3)}, config=pass_at(4))
     project.cases["q-1"].points = 3
