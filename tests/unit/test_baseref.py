@@ -438,6 +438,16 @@ def test_changed_recordings_keeps_a_space_in_the_file_name(repo: Path, sub_dir: 
     ]
 
 
+def test_changed_recordings_ignores_the_temporary_file_of_a_write_that_stopped(
+    repo: Path, sub_dir: Path
+) -> None:
+    folder = f"{SUB}/.evalpin/recordings"
+    _write(repo, f"{folder}/qa/.q-001.json.0123456789abcdef.tmp", b"{")
+    _write(repo, f"{folder}/.hidden/x.json", b"{}")  # only the name of the file counts
+    _commit_all(repo, "a file that a write left", 2)
+    assert changed_recordings(sub_dir, "origin/main") == [("A", f"{folder}/.hidden/x.json")]
+
+
 def test_changed_recordings_gives_the_real_name_for_a_non_ascii_file(
     repo: Path, sub_dir: Path
 ) -> None:

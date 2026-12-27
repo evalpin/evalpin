@@ -2,7 +2,7 @@
 
 ``evaluate`` is the one scoring path. ``check`` and ``record`` both call it, so a score that
 ``record`` writes is the score that ``check`` calculates. Nothing here opens a socket or calls a
-provider. The Markdown report is the only file that ``check`` writes.
+provider. The reports are the only files that ``check`` writes.
 """
 
 import contextlib
@@ -11,7 +11,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from evalpin import baseref, paths, report, scorefile
+from evalpin import baseref, json_report, paths, report, scorefile
 from evalpin.check_result import (
     CheckResult,
     Move,
@@ -55,6 +55,7 @@ from evalpin.recordings import (
     parse_recording,
 )
 from evalpin.render import make_environment, render_suite
+from evalpin.report_files import ReportFiles
 from evalpin.scoring import (
     GatedMetric,
     MetricScore,
@@ -315,7 +316,8 @@ def _stale_recording(prepared: PreparedCase, status: Stale) -> StaleRecording:
     changes: tuple[Change, ...] = ()
     if status.reason == REQUEST_CHANGED and status.recording is not None:
         changes = find_changes(status.recording.key_material, prepared.material)
-    return StaleRecording(prepared.label, status.reason, changes)
+    stored = None if status.recording is None else status.recording.request_key
+    return StaleRecording(prepared.label, status.reason, changes, stored, prepared.request_key)
 
 
 def _suite_results(
@@ -407,21 +409,21 @@ def orphan_recordings(project: Project, *, all_suites: bool) -> list[Path]:
     return orphans
 
 
-def _orphan_notes(project: Project, *, all_suites: bool) -> list[Note]:
-    """Return a notice with the recordings that no case of the config uses.
+def _orphans(project: Project, *, all_suites: bool) -> tuple[tuple[str, ...] | None, list[Note]]:
+    """Return the recordings that no case of the config uses, and a notice with them.
 
     Orphans do not change the exit code. So a folder that cannot be listed gives a notice too,
-    and not an error. With ``--suite``, only the folders of the selected suites are listed.
+    and not an error. The list is then ``None``. With ``--suite``, only the folders of the selected
+    suites are listed.
     """
     try:
         orphans = orphan_recordings(project, all_suites=all_suites)
     except OSError as exc:
         reason = exc.strerror or type(exc).__name__
-        return [_notice(f"the orphan recordings are not known; a folder cannot be read: {reason}")]
-    if not orphans:
-        return []
-    names = [path.relative_to(project.loaded.root).as_posix() for path in orphans]
-    return [_notice(f"orphan recordings {path_list(names)}")]
+        text = f"the orphan recordings are not known; a folder cannot be read: {reason}"
+        return None, [_notice(text)]
+    names = tuple(path.relative_to(project.loaded.root).as_posix() for path in orphans)
+    return names, [_notice(f"orphan recordings {path_list(names)}")] if names else []
 
 
 def _removed(project: Project, base: Base) -> list[str]:
@@ -485,15 +487,18 @@ def _cases_notes(base: Base, gated: Sequence[GatedMetric]) -> list[Note]:
     return notes
 
 
-def _not_checked_notes(project: Project) -> list[Note]:
-    """Return a notice with the suites that ``--suite`` leaves out."""
+def _not_checked(project: Project) -> tuple[str, ...]:
+    """Return the suites that ``--suite`` leaves out."""
     selected = {files.suite.name for files in project.suites}
-    names = [suite.name for suite in project.loaded.config.suites]
-    left_out = [name for name in names if name not in selected]
-    if not left_out:
+    names = (suite.name for suite in project.loaded.config.suites)
+    return tuple(name for name in names if name not in selected)
+
+
+def _not_checked_notes(project: Project, not_checked: Sequence[str]) -> list[Note]:
+    if not not_checked:
         return []
-    count = f"{len(selected)} of {len(names)} suites checked"
-    return [_notice(f"{count}; not checked {path_list(left_out)}")]
+    count = f"{len(project.suites)} of {len(project.loaded.config.suites)} suites checked"
+    return [_notice(f"{count}; not checked {path_list(not_checked)}")]
 
 
 def _finish_reason_notes(evaluation: Evaluation) -> list[Note]:
@@ -518,6 +523,7 @@ def run_check(
     suites: Sequence[str],
     base_ref: str | None,
     report_md: Path | None,
+    report_json: Path | None = None,
     emit: Callable[[str], None],
     environ: Mapping[str, str] | None = None,
     form: Callable[[CheckResult], Iterable[str]] = plain_lines,
@@ -529,16 +535,19 @@ def run_check(
     config, the files, the score file, or the base ref.
 
     The Markdown report goes to ``report_md`` and to the file that ``GITHUB_STEP_SUMMARY`` names.
+    The JSON report goes to ``report_json``.
     A run that stops with an error writes a report with the error. A report file that cannot be
     written is exit code 2. A bug in the report code is only a warning.
     """
     env = os.environ if environ is None else environ
     summary = env.get(report.SUMMARY_VARIABLE, "")
+    files = ReportFiles(config, report_md, report_json, summary)
     try:
+        files.refuse_own_files()
         ref = baseref.resolve_base_ref(base_ref, env)
-        return _check(config, suites, ref, report_md, summary, emit, form)
+        return _check(files, suites, ref, emit, form)
     except Exception as exc:
-        for warning in report.deliver_error(exc, report_md, summary, config.parent):
+        for warning in files.write_error(exc):
             with contextlib.suppress(Exception):  # the first error can come from emit
                 emit(warning)
         raise
@@ -559,6 +568,8 @@ def collect(project: Project, suites: Sequence[str], ref: str | None) -> CheckRe
     reply_changes, reply_notes = _reply_changes(project, evaluation, base)
     stale = tuple(_stale_recording(prepared, status) for prepared, status in evaluation.stale)
     missing = tuple(prepared.label for prepared in evaluation.missing)
+    orphans, orphan_notes = _orphans(project, all_suites=not suites)
+    not_checked = _not_checked(project)
     return CheckResult(
         suites=_suite_results(project, evaluation, gated),
         base_ref=ref,
@@ -571,38 +582,46 @@ def collect(project: Project, suites: Sequence[str], ref: str | None) -> CheckRe
             *_cases_notes(base, gated),
             *reply_notes,
             *(_notice(f"removed: {name}") for name in _removed(project, base)),
-            *_not_checked_notes(project),
+            *_not_checked_notes(project, not_checked),
             *_finish_reason_notes(evaluation),
-            *_orphan_notes(project, all_suites=not suites),
+            *orphan_notes,
         ),
         fix=RECORD_HINT if stale or missing or differences else None,
         reply_changes=reply_changes,
+        orphans=orphans,
+        not_checked=not_checked,
     )
 
 
 def _check(
-    config: Path,
+    files: ReportFiles,
     suites: Sequence[str],
     ref: str | None,
-    report_md: Path | None,
-    summary: str,
     emit: Callable[[str], None],
     form: Callable[[CheckResult], Iterable[str]],
 ) -> Findings:
-    project = load_project(config, suites=suites)
+    project = load_project(files.config, suites=suites, on_config=files.accept)
     result = collect(project, suites, ref)
     for line in form(result):
         emit(line)
-    if report_md is None and not summary:
-        return result.findings
-    # After the console lines, so that a problem with the report does not hide the result.
+    # After the console lines, so that a problem with a report does not hide the result.
+    warnings: list[str] = []
+    root = project.loaded.root
     try:
-        data = report.render(result)
-        warnings = report.deliver(data, report_md, summary, project.loaded.root)
+        if files.markdown is not None or files.summary:
+            data = report.render(result)
+            warnings += report.deliver(data, files.markdown, files.summary, root)
     except UsageError:  # the report file cannot be written
         raise
     except Exception as exc:
-        warnings = [report.bug_warning(exc)]
+        warnings.append(report.bug_warning(exc))
+    try:
+        if files.json is not None:
+            report.write_file(json_report.render(result), files.json, root)
+    except UsageError:
+        raise
+    except Exception as exc:
+        warnings.append(report.bug_warning(exc))
     for warning in warnings:
         emit(one_line(warning))
     return result.findings
