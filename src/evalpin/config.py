@@ -2,7 +2,7 @@
 
 The loader reads the file, parses the YAML, checks the schema with pydantic, and then
 checks a few rules that involve more than one field. Every problem becomes a
-``ConfigIssue``. ``load_config`` raises one ``ConfigError`` that holds all the issues.
+``ConfigIssue``. ``load_project`` raises one ``ConfigError`` that holds all the issues.
 """
 
 import difflib
@@ -857,15 +857,6 @@ def _load_checked(path: Path) -> tuple[LoadedConfig, list[ConfigIssue], list[_Su
     if not config.suites:
         issues.append(_issue(display, "suites", "the list is empty. Add at least one suite."))
     return loaded, issues, checks
-
-
-def load_config(path: Path) -> LoadedConfig:
-    """Load and check a config file. Raise ``ConfigError`` with all the issues found."""
-    loaded, provider_issues, checks = _load_checked(path)
-    issues = provider_issues + [issue for check in checks for issue in check.issues]
-    if issues:
-        raise ConfigError(issues)
-    return loaded
 
 
 class Case(_Model):

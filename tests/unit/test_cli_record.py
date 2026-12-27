@@ -13,7 +13,6 @@ import evalpin.providers
 import evalpin.run_record
 from evalpin import cli
 from evalpin.messages import ProviderResponse
-from evalpin.run_record import RecordResult
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -278,9 +277,8 @@ def test_arguments_reach_the_pipeline(
 ) -> None:
     seen: dict[str, object] = {}
 
-    def fake_run_record(**kwargs: object) -> RecordResult:
+    def fake_run_record(**kwargs: object) -> None:
         seen.update(kwargs)
-        return RecordResult(calls=0, cost_usd=Decimal(0), recordings_written=0)
 
     monkeypatch.setattr(evalpin.run_record, "run_record", fake_run_record)
     config = tmp_path / "x.yaml"

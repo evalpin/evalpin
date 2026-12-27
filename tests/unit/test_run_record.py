@@ -26,7 +26,7 @@ from evalpin.paths import recording_path
 from evalpin.providers import ServerError
 from evalpin.record_text import RecordOutput
 from evalpin.recordings import Fresh, classify, read_recording
-from evalpin.run_record import RecordResult, run_record
+from evalpin.run_record import run_record
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -108,11 +108,12 @@ def go(
     suites: tuple[str, ...] = (),
     max_calls: int | None = None,
     max_cost: Decimal | None = None,
-) -> RecordResult:
+) -> str:
+    """Run it as the command does. Return the last line: the result."""
     output = RecordOutput(lines.append)
     code = 70
     try:
-        result = run_record(
+        run_record(
             config=config,
             suites=suites,
             max_cost=max_cost,
@@ -128,11 +129,11 @@ def go(
         raise
     else:
         code = 0
-        return result
     finally:  # as in the command
         if output.started:
             output.finish(code)
             output.result(code)
+    return lines[-1]
 
 
 def done(lines: list[str]) -> list[str]:
@@ -158,7 +159,7 @@ def test_first_run_records_all_cases(tmp_path: Path) -> None:
     config = make_project(tmp_path)
     lines: list[str] = []
     result = go(config, lines)
-    assert result == RecordResult(calls=4, cost_usd=Decimal(0), recordings_written=4)
+    assert result == "result: exit 0 OK (4 of 4 recordings written, 4 calls, $0.00)"
     assert lines == [
         "evalpin record  4 calls",
         "",
@@ -190,7 +191,7 @@ def test_second_run_makes_no_call_and_changes_no_file(tmp_path: Path) -> None:
     before = snapshot(tmp_path)
     lines: list[str] = []
     result = go(config, lines)
-    assert result == RecordResult(calls=0, cost_usd=Decimal(0), recordings_written=0)
+    assert result == "result: exit 0 OK (4 recordings are fresh, 0 calls, $0.00)"
     assert lines == [
         "evalpin record  0 calls, 4 recordings are fresh",
         "",
@@ -204,13 +205,13 @@ def test_second_run_makes_no_call_and_changes_no_file(tmp_path: Path) -> None:
 # #24
 def test_two_new_cases_with_50_fresh_recordings_give_exactly_two_calls(tmp_path: Path) -> None:
     config = make_project(tmp_path, suites=(("s1", 50),))
-    assert go(config, []).calls == 50
+    assert ", 50 calls, " in go(config, [])
     score_file = tmp_path / ".evalpin" / "scores.json"
     before = snapshot(tmp_path / ".evalpin" / "recordings")
     _suite_files(tmp_path, "s1", 52)
     lines: list[str] = []
     result = go(config, lines)
-    assert result == RecordResult(calls=2, cost_usd=Decimal(0), recordings_written=2)
+    assert result == "result: exit 0 OK (2 of 2 recordings written, 2 calls, $0.00)"
     assert lines[0] == "evalpin record  2 calls, 50 recordings are fresh"
     assert done(lines) == ["s1/c51", "s1/c52"]
     after = snapshot(tmp_path / ".evalpin" / "recordings")
@@ -238,7 +239,7 @@ def test_call_cap_stops_and_the_next_run_continues(tmp_path: Path) -> None:
     ]
     again: list[str] = []
     result = go(config, again)
-    assert result.calls == 7
+    assert ", 7 calls, " in result
     assert len(files_in(tmp_path)) == 11  # 10 recordings and the score file
 
 
@@ -249,12 +250,12 @@ def test_config_max_calls_is_used_and_the_flag_wins(tmp_path: Path) -> None:
         go(config, [])
     assert len(files_in(tmp_path)) == 2
     result = go(config, [], max_calls=10)
-    assert result.calls == 3
+    assert ", 3 calls, " in result
 
 
 def test_a_cap_equal_to_the_planned_calls_is_not_an_error(tmp_path: Path) -> None:
     config = make_project(tmp_path, suites=(("s1", 3),))
-    assert go(config, [], max_calls=3).calls == 3
+    assert ", 3 calls, " in go(config, [], max_calls=3)
 
 
 # 5
@@ -264,14 +265,14 @@ def test_stale_and_hand_edited_recordings_are_recorded_again(tmp_path: Path) -> 
     _suite_files(tmp_path, "s1", 4, word="new")  # all prompts change
     path = recording_path(tmp_path, "s1", "c1")
     result = go(config, [])
-    assert result.calls == 4
+    assert ", 4 calls, " in result
     data = json.loads(path.read_text(encoding="utf-8"))
     data["response"]["text"] = "edited"
     data["key_material"]["model"] = "other-model"  # key no longer matches the stored key
     path.write_text(json.dumps(data), encoding="utf-8")
     lines: list[str] = []
     result = go(config, lines)
-    assert result.calls == 1
+    assert ", 1 call, " in result
     assert done(lines) == ["s1/c1"]
     assert read_recording(path).key_material["model"] == "m-1"
 
@@ -281,7 +282,7 @@ def test_suite_selection(tmp_path: Path) -> None:
     config = make_project(tmp_path, suites=(("a", 2), ("b", 2)))
     lines: list[str] = []
     result = go(config, lines, suites=("b",))
-    assert result.calls == 2
+    assert ", 2 calls, " in result
     assert done(lines) == ["b/c1", "b/c2"]
     assert not (tmp_path / ".evalpin/recordings/a").exists()
 
@@ -289,7 +290,7 @@ def test_suite_selection(tmp_path: Path) -> None:
 def test_a_broken_file_of_another_suite_does_not_stop_the_run(tmp_path: Path) -> None:
     config = make_project(tmp_path, suites=(("a", 2), ("b", 2)))
     (tmp_path / "prompts/a.yaml").write_text("messages: 1\n")
-    assert go(config, [], suites=("b",)).calls == 2
+    assert ", 2 calls, " in go(config, [], suites=("b",))
     with pytest.raises(EvalpinError):
         go(config, [])
 
@@ -307,7 +308,7 @@ def test_unknown_suite_is_a_usage_error_and_writes_nothing(tmp_path: Path) -> No
 def test_repeated_suite_name_counts_once(tmp_path: Path) -> None:
     config = make_project(tmp_path, suites=(("a", 2), ("b", 2)))
     result = go(config, [], suites=("b", "b", "a", "b"))
-    assert result.calls == 4
+    assert ", 4 calls, " in result
 
 
 # 7
@@ -327,7 +328,7 @@ def test_openai_compatible_provider_with_no_spend_cap_is_refused(
     assert exc_info.value.fix == "Use --max-cost or set live.max_cost_usd."
     assert files_in(tmp_path) == []
     monkeypatch.undo()
-    assert go(config, [], suites=("a",)).calls == 2
+    assert ", 2 calls, " in go(config, [], suites=("a",))
 
 
 @pytest.mark.parametrize("bad", [Decimal(0), Decimal(-1), Decimal("NaN"), Decimal("Infinity")])
@@ -413,7 +414,7 @@ def test_no_planned_call_builds_no_provider(
         raise AssertionError("a provider was built")
 
     monkeypatch.setattr(evalpin.providers, "build_provider", fail)
-    assert go(config, []).calls == 0
+    assert ", 0 calls, " in go(config, [])
 
 
 def test_one_provider_for_each_id_is_closed_after_success(
@@ -428,7 +429,7 @@ def test_one_provider_for_each_id_is_closed_after_success(
 
     monkeypatch.setattr(evalpin.providers, "build_provider", build)
     result = go(config, [])
-    assert result.calls == 4
+    assert ", 4 calls, " in result
     assert len(built) == 1
     assert built[0].closed == 1
 
@@ -615,8 +616,8 @@ def test_a_garbage_recording_is_recorded_again(tmp_path: Path) -> None:
     go(config, [])
     path = recording_path(tmp_path, "s1", "c1")
     path.write_bytes(b"\xff\xfe\x00garbage")
-    assert go(config, []).calls == 1
-    assert go(config, []).calls == 0
+    assert ", 1 call, " in go(config, [])
+    assert ", 0 calls, " in go(config, [])
     assert isinstance(classify(path, read_recording(path).request_key), Fresh)
 
 
