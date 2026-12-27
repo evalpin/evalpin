@@ -75,7 +75,7 @@ def config_lines(tmp_path: Path, graders: str) -> list[str]:
     with pytest.raises(ConfigError) as info:
         load_config(path)
     assert info.value.exit_code == 2
-    return [line.removeprefix(f"error: {path}: ") for line in info.value.lines()]
+    return [line.removeprefix(f"error: {path.as_posix()}: ") for line in info.value.lines()]
 
 
 @pytest.fixture
@@ -316,7 +316,8 @@ def test_a_process_that_breaks_never_gives_a_score(
     child = tmp_path / "child.py"
     child.write_text(f"import os, sys, time\nsys.stdin.read()\n{code}\n", encoding="utf-8")
     monkeypatch.setattr(regex_process, "_CHILD", child)
-    monkeypatch.setattr(regex_process, "CLOCK_S", 1 if "sleep" in code else 60)
+    for name in ("CLOCK_S", "CLOCK_ONLY_S"):
+        monkeypatch.setattr(regex_process, name, 1 if "sleep" in code else 60)
     with pytest.raises(UsageError) as info:
         score("a", "a")
     assert info.value.what.removesuffix(' at case "q-1"') == problem

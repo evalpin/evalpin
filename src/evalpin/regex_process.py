@@ -19,7 +19,7 @@ TOTAL_S: Final = 60  # CPU time for one process
 CLOCK_S: Final = 180  # a process that waits uses no CPU time
 CLOCK_ONLY_S: Final = 60  # the only limit on a system with no limit for CPU time
 GRACE_S: Final = 5  # the parent stops the process first, because it knows the case
-# Windows has no limit for the CPU time or the memory of a process.
+# Windows does not have the functions that set the limits for CPU time and memory.
 HAS_LIMITS: Final = hasattr(signal, "setitimer")
 # Python cannot start without them: the folder of a shared libpython, and the folder of Windows.
 PASSED_ON: Final = ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "SYSTEMROOT")

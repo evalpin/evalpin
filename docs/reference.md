@@ -244,6 +244,7 @@ the table are about the report, so they are only in the output, after the result
 | `notice: recordings changed from the base: <list>` | The number and the names of the modified and deleted recordings, and the number of added ones. The report has a section for them. |
 | `notice: the replies on the base are not known (<number>): <names>` | evalpin cannot read these recordings on the base branch, so it cannot compare the replies. |
 | `notice: the replies on the base are not known: <reason>` | `git` cannot read the recordings of the base branch. |
+| `notice: <suite>/<grader>: the replies on the base are not compared: <reason>` | The pattern of a [`regex`](#graders) grader went above a limit on these replies. This grader has no part in the comparison. The result does not change. |
 | ``notice: <suite>/<grader>: the judge is a `fake` provider, and not a model`` | The suite uses a live provider, but the grades of this [`llm-rubric`](#llm-rubric) grader are scripted. |
 | `notice: removed: <name>` | The base score file has this suite or grader, and the config does not. |
 | `notice: <number> of <number> suites checked; not checked (<number>): <names>` | You used `--suite`. |
@@ -733,7 +734,7 @@ with these limits:
 - 180 seconds of clock time
 - 1 GiB of memory. macOS can ignore this limit.
 
-Windows has no such limits for a process. There, the process has only one limit: 60 seconds of clock time.
+evalpin sets no such limits on Windows. There, the process has only one limit: 60 seconds of clock time.
 
 A pattern that is not valid or goes above a limit is exit 2. It never gives a score. A pattern that is near a
 limit can pass on one computer and fail on a different one, so use a simple pattern.

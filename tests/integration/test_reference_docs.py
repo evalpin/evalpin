@@ -18,8 +18,14 @@ from typing import Any, Final, NoReturn
 import pytest
 from pydantic import BaseModel
 
-from evalpin import cli, config, json_report, recordings, render, scorefile
-from evalpin.errors import INTERRUPTED_EXIT_CODE, BaseRefError, ConfigError, ExitCode
+from evalpin import baseref, cli, config, json_report, recordings, render, scorefile
+from evalpin.errors import (
+    INTERRUPTED_EXIT_CODE,
+    BaseRefError,
+    ConfigError,
+    ExitCode,
+    UsageError,
+)
 from evalpin.graders import GRADERS, LlmRubricGrader, build_grader
 from evalpin.keys import build_key_material, canonical_bytes, grader_fingerprint, request_key
 from evalpin.render import make_environment, render_suite
@@ -372,6 +378,23 @@ def test_each_notice_is_on_the_page_and_each_row_is_real(
     def no_git(*_args: object) -> NoReturn:
         raise BaseRefError("git cat-file failed with exit code 128")
 
+    real = baseref.read_base_files
+
+    def other_replies(*args: Any) -> dict[str, bytes]:
+        found = {}
+        for name, content in real(*args).items():
+            data = json.loads(content)
+            data["response"]["text"] += " and more"
+            found[name] = json.dumps(data).encode()
+        return found
+
+    def too_slow(*_args: object) -> NoReturn:
+        raise UsageError("the pattern needs more than 2 s of CPU time")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("evalpin.baseref.read_base_files", other_replies)
+        patch.setattr("evalpin.run_check.score_replies", too_slow)
+        check()
     monkeypatch.setattr("evalpin.baseref.read_base_files", lambda *_args: {})
     check()
     monkeypatch.setattr("evalpin.baseref.read_base_files", no_git)

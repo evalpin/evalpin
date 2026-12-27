@@ -2,8 +2,8 @@
 
 The kernel ends this process when a pattern uses too much time. A limit inside the process does not
 work: the ``re`` engine looks for signals only one time in some thousand steps, and one step can
-read the complete text. Windows has no such limits, so the parent ends the process there. This file
-uses only the standard library, because it runs with ``-I -S``.
+read the complete text. evalpin sets no such limit on Windows, and there the parent ends the process.
+This file uses only the standard library, because it runs with ``-I -S``.
 """
 
 import contextlib
