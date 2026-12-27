@@ -1,6 +1,6 @@
 # ADR-0013: Documentation tool: Markdown now, Sphinx later
 
-- Status: Accepted. The Markdown pages are in use. The docs site is planned.
+- Status: Accepted
 - Date: 2026-12-13
 - Corrected: 2026-12-20, see [State on 2026-12-20](#state-on-2026-12-20)
 
@@ -54,7 +54,10 @@ Bad:
 - The README and the three pages are in the repository. Tests compare the three pages with the code and examine the
   links between them. CI also runs the commands of the README.
 - The folder `docs/adr/` has these records. No test examines them.
-- The docs site is planned ([#38](https://github.com/evalpin/evalpin/issues/38)).
+- Added on 2026-12-26: CI builds the docs site from the same Markdown pages, and a broken link fails the build. The
+  publication is planned ([#38](https://github.com/evalpin/evalpin/issues/38)).
+- Added on 2026-12-26: we examined the versions again, as decision 5 says. Sphinx 9.2.0 and Furo 2025.12.19 work
+  together. Sphinx 9.2.0 needs Python 3.13.
 
 ## Sources
 
