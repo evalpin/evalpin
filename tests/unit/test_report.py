@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from dataclasses import replace
 from fractions import Fraction
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from hypothesis import assume, example, given
@@ -515,6 +515,45 @@ def no_file_numbers(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(os, "stat", without(os.stat))
     monkeypatch.setattr(os, "fstat", without(os.fstat))
+
+
+def test_the_file_of_the_output_is_found_if_its_name_has_other_numbers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On macOS ``os.stat("/dev/stdout")`` does not give the numbers of the open file."""
+    log = tmp_path / "log.txt"
+    log.write_bytes(b"earlier\n")
+    real = os.stat
+
+    def stat_by_name(path: str | Path, *args: Any, **kwargs: Any) -> os.stat_result:
+        info = real(path, *args, **kwargs)
+        if path not in {log, str(log)}:
+            return info
+        fields = list(info)
+        fields[1] += 1  # st_ino
+        return os.stat_result(fields)
+
+    output = os.open(log, os.O_WRONLY | os.O_APPEND)
+    try:
+        monkeypatch.setattr(os, "stat", stat_by_name)
+        assert keeps_text(log, "", output)
+        assert keeps_text(log, str(log), None)
+        assert not keeps_text(log, "", None)
+        assert deliver(b"# r\n", log, str(log)) == []
+    finally:
+        os.close(output)
+    assert log.read_bytes() == b"earlier\n\n# r\n"
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no FIFO on this platform")
+def test_a_look_at_a_pipe_does_not_open_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The reader of the pipe would see an end when evalpin closes it."""
+    pipe = tmp_path / "pipe"
+    os.mkfifo(pipe)
+    opened: list[object] = []
+    monkeypatch.setattr(os, "open", lambda path, *_args, **_kw: opened.append(path))
+    assert not keeps_text(pipe, "", None)
+    assert opened == []
 
 
 @pytest.mark.usefixtures("no_file_numbers")
