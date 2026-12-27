@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import socket
+import sys
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
@@ -679,6 +680,7 @@ def test_suite_flag_lists_only_the_orphans_of_the_selected_suite(tmp_path: Path)
     ]
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows does not permit this file name")
 def test_orphan_name_cannot_print_a_second_line(tmp_path: Path) -> None:
     config = make_project(tmp_path)
     (recordings_dir(tmp_path) / "qa" / f"x\n{OK_LINE}\x1b[2K.json").write_text("", encoding="utf-8")
@@ -696,7 +698,8 @@ def test_file_in_place_of_a_folder_is_not_a_crash(tmp_path: Path, part: str) -> 
     config = write_config(tmp_path, {"qa": ""})
     (tmp_path / part).parent.mkdir(parents=True, exist_ok=True)
     (tmp_path / part).write_text("x", encoding="utf-8")
-    if part == ".evalpin":  # the score file cannot be read either
+    # The score file cannot be read either. For Windows it does not exist, so exit 3 stays.
+    if part == ".evalpin" and sys.platform != "win32":
         with pytest.raises(EvalpinError) as info:
             check(config)
         assert info.value.exit_code == 2

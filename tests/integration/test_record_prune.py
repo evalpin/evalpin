@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -310,7 +311,10 @@ def test_a_folder_that_becomes_a_link_during_the_run_is_not_followed(
     assert sorted(path.name for path in outside.iterdir()) == ["a.json", "b.json"]
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root can write to a read-only folder")
+@pytest.mark.skipif(
+    sys.platform == "win32" or os.geteuid() == 0,
+    reason="root and Windows can write to a read-only folder",
+)
 def test_a_file_that_cannot_be_deleted_is_exit_2_with_one_line(
     project: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
