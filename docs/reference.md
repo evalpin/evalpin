@@ -941,10 +941,10 @@ The judge does not see `pass_at`. So a change of `pass_at` makes no recording st
 `evalpin record` to write the new scores. But it changes the fingerprint, so `max_drop` does not apply in that pull
 request. The warning about the changed grader shows the old and the new value, also if a different part of the grader
 changed too: `grader changed (params; pass_at: was 4, now 2)`. With a new scale, it shows both limits as
-`was 4 of 5, now 4 of 10`. evalpin finds the old value with the recordings of the grades on the base branch. If no
-recording fits, the warning says that the old value is not known. But if the pull request removes `pass_at` and changes a
-different part, and no recording fits, no text shows the removal. This can make the gate weaker too: the grade 3 of 5
-gives 0 with `pass_at: 4`, and 0.5 without it.
+`was 4 of 5, now 4 of 10`. If a different part changed, evalpin finds the old value with one recorded grade on the
+base branch. If this grade is missing or does not fit, the warning says that the old value is not known. But if the pull
+request also removes `pass_at`, no text shows the removal then. This can make the gate weaker too: the grade 3 of 5 gives
+0 with `pass_at: 4`, and 0.5 without it.
 
 Update evalpin in CI before you use `pass_at`. A version that does not know it stops with exit 2.
 
