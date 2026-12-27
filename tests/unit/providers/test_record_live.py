@@ -1,4 +1,4 @@
-"""Tests of the hard spend cap in the record pipeline, with the local fake HTTP server (EG-036).
+"""Tests of the hard spend cap in the record pipeline, with the local fake HTTP server (#23).
 
 Every request goes to 127.0.0.1. Keys here are fake.
 """
@@ -765,7 +765,7 @@ def capture_bodies(monkeypatch: pytest.MonkeyPatch) -> list[bytes]:
 
 
 def test_the_sent_text_is_the_hashed_text(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Two configs with one request key send the same bytes: the normalized form of 02 section 8.1."""
+    """Two configs with one request key send the same bytes: the normalized form."""
     bodies = capture_bodies(monkeypatch)
     raw: dict[str, Any] = {
         "model": "mode\u0301le",

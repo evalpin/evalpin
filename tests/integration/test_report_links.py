@@ -34,6 +34,8 @@ suites:
       - {id: exact-answer, type: exact, gate: {min: 0.5}}
 """
 NOTES = b"my only notes\n"
+# With no config, the error can replace this file. So only the rule for links protects it.
+EARLIER_REPORT = b"## evalpin check: exit 0 OK\n"
 NAME = "evalpin-report.md"
 TITLE = "## evalpin check: exit 0 OK"
 RESULT = "result: exit 0 OK"
@@ -98,6 +100,12 @@ def refused(result: subprocess.CompletedProcess[str], path: str, link: str) -> N
 # --- links that are refused ---
 
 
+def test_a_link_at_the_path_of_the_json_report_is_refused(repo: Path, tmp_path: Path) -> None:
+    (repo / "out.json").symlink_to("../notes.txt")
+    refused(evalpin(repo, "check", "--report-json", "out.json"), "out.json", "out.json")
+    assert (tmp_path / "notes.txt").read_bytes() == NOTES
+
+
 def test_a_link_at_the_path_is_refused(repo: Path, tmp_path: Path) -> None:
     (repo / NAME).symlink_to("../notes.txt")
     refused(evalpin(repo, "check", "--report-md", NAME), NAME, NAME)
@@ -111,9 +119,10 @@ def test_a_link_to_a_file_that_does_not_exist_is_refused(repo: Path, tmp_path: P
 
 
 def test_a_link_inside_the_project_is_refused_too(repo: Path) -> None:
-    (repo / NAME).symlink_to("evalpin.yaml")
+    (repo / "notes.txt").write_bytes(NOTES)
+    (repo / NAME).symlink_to("notes.txt")
     refused(evalpin(repo, "check", "--report-md", NAME), NAME, NAME)
-    assert (repo / "evalpin.yaml").read_text(encoding="utf-8") == CONFIG
+    assert (repo / "notes.txt").read_bytes() == NOTES
 
 
 @pytest.mark.parametrize(("folder", "link"), [("out", "out"), ("a/out", "a/out"), ("out/a", "out")])
@@ -202,12 +211,13 @@ def test_the_proc_name_of_the_current_folder_does_not_open_it(repo: Path, tmp_pa
 def test_a_run_that_stops_with_an_error_does_not_write_through_a_link(
     repo: Path, tmp_path: Path
 ) -> None:
+    (tmp_path / "notes.txt").write_bytes(EARLIER_REPORT)
     (repo / NAME).symlink_to("../notes.txt")
     (repo / "evalpin.yaml").write_text("version: 2\n", encoding="utf-8")
     result = evalpin(repo, "check", "--report-md", NAME)
     assert result.returncode == 2
     assert "evalpin.yaml" in result.stderr
-    assert (tmp_path / "notes.txt").read_bytes() == NOTES
+    assert (tmp_path / "notes.txt").read_bytes() == EARLIER_REPORT
 
 
 def test_a_job_summary_that_is_a_link_in_the_project_is_a_warning(
@@ -285,6 +295,7 @@ def test_the_checkout_is_protected_in_each_state_of_the_config_folder(
     for part in ("evalpin.yaml", "prompt.yaml", "cases.jsonl", ".evalpin"):
         (repo / part).rename(project / part)
     change(project)
+    (tmp_path / "notes.txt").write_bytes(EARLIER_REPORT)
     (repo / at).symlink_to(target)
     path, link = str(repo / name), str(repo / at)
     argv = ["check", "--config", str(project / "evalpin.yaml")]
@@ -302,7 +313,7 @@ def test_the_checkout_is_protected_in_each_state_of_the_config_folder(
         else:
             assert (result.returncode, result.stdout) == (2, "")
             assert "evalpin.yaml" in result.stderr
-    assert (tmp_path / "notes.txt").read_bytes() == NOTES
+    assert (tmp_path / "notes.txt").read_bytes() == EARLIER_REPORT
 
 
 def test_a_submodule_does_not_open_the_repository_above_it(repo: Path, tmp_path: Path) -> None:
@@ -322,11 +333,12 @@ def test_a_worktree_is_a_checkout_too(repo: Path, tmp_path: Path) -> None:
     """In a worktree, ``.git`` is a file. The pull request deleted the config folder."""
     (repo / ".git").rmdir()
     (repo / ".git").write_text("gitdir: ../main/.git/worktrees/repo\n", encoding="utf-8")
+    (tmp_path / "notes.txt").write_bytes(EARLIER_REPORT)
     (repo / NAME).symlink_to("../notes.txt")
     config, path = str(repo / "evals/evalpin.yaml"), str(repo / NAME)
     result = evalpin(tmp_path / "elsewhere", "check", "--config", config, "--report-md", path)
     assert (result.returncode, result.stdout) == (2, "")
-    assert (tmp_path / "notes.txt").read_bytes() == NOTES
+    assert (tmp_path / "notes.txt").read_bytes() == EARLIER_REPORT
 
 
 @pytest.mark.parametrize("prefix", ["", "/"])

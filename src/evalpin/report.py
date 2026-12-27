@@ -41,6 +41,7 @@ from evalpin.stale import change_lines, crop
 
 SUMMARY_VARIABLE: Final = "GITHUB_STEP_SUMMARY"
 # GitHub refuses a job summary of more than 1 MiB for one step.
+TITLE: Final = "## evalpin check: "  # each report starts with it
 MAX_BYTES: Final = 500 * 1024
 # The sections of a report that is too long share this. The rest is for the titles and the fixed
 # text. No section can use all of it: many stale recordings must not hide the changed recordings.
@@ -86,7 +87,8 @@ def code_block(lines: Sequence[str]) -> str:
     return f"{fence}text\n{text}\n{fence}"
 
 
-def _result_text(item: GatedMetric) -> str:
+def result_reasons(item: GatedMetric) -> list[str]:
+    """Return why the metric fails, or why it is not compared with the base branch."""
     reasons = []
     if item.below_min:
         reasons.append("below min")
@@ -97,6 +99,11 @@ def _result_text(item: GatedMetric) -> str:
         item.not_compared is not NotCompared.NO_BASE_REF or item.max_drop_skipped
     ):
         reasons.append(str(item.not_compared))
+    return reasons
+
+
+def _result_text(item: GatedMetric) -> str:
+    reasons = result_reasons(item)
     word = f"**{item.result}**" if item.result == "FAIL" else item.result
     return f"{word} ({', '.join(reasons)})" if reasons else word
 
@@ -143,9 +150,13 @@ def _stale_blocks(result: CheckResult) -> list[str]:
     return blocks
 
 
+def status_word(status: str) -> str:
+    """Return the word for a status letter of git."""
+    return _STATUS_WORDS.get(status, "changed")
+
+
 def _changed_line(change: ChangedRecording) -> str:
-    word = _STATUS_WORDS.get(change.status, "changed")
-    return f"- {word}: {code_span(crop(change.path))}"
+    return f"- {status_word(change.status)}: {code_span(crop(change.path))}"
 
 
 def _size(block: str) -> int:
@@ -210,7 +221,7 @@ def _render(result: CheckResult, lists: Mapping[str, Sequence[str]], limit: int 
         "| Result | Metric | Score | Base | Change | Needs | min | max_drop |\n"
         "|---|---|---|---|---|---|---|---|\n"
     )
-    parts = [f"## evalpin check: {result_text(result)}"]
+    parts = [f"{TITLE}{result_text(result)}"]
     if (step := next_step(result)) is not None:
         parts.append(f"**Next:** {step}")
     parts.append(header + section("metrics", None))
@@ -257,12 +268,17 @@ def render(result: CheckResult) -> bytes:
     return _to_bytes(_render(result, lists, _section_limit(sizes, _LISTS_BYTES)))
 
 
+def error_facts(exc: Exception) -> tuple[errors.ExitCode, list[str]]:
+    """Return the exit code and the error lines of a run that stopped with an error."""
+    if isinstance(exc, errors.EvalpinError) and exc.exit_code != errors.ExitCode.INTERNAL_ERROR:
+        return exc.exit_code, errors.error_lines(exc)
+    return errors.ExitCode.INTERNAL_ERROR, [errors.internal_error_line(exc)]
+
+
 def render_error(exc: Exception) -> bytes:
     """Return the report of a run that stopped with an error: the code and the error lines."""
-    code, lines = errors.ExitCode.INTERNAL_ERROR, [errors.internal_error_line(exc)]
-    if isinstance(exc, errors.EvalpinError) and exc.exit_code != code:
-        code, lines = exc.exit_code, errors.error_lines(exc)
-    title = f"## evalpin check: exit {int(code)} {code.name}"
+    code, lines = error_facts(exc)
+    title = f"{TITLE}exit {int(code)} {code.name}"
     data = _to_bytes(f"{title}\n\n{code_block(lines)}\n")
     if len(data) <= MAX_BYTES:
         return data
@@ -300,6 +316,27 @@ def _is_file(fd: int, path: str) -> bool:
         return False
 
 
+def write_file(data: bytes, path: Path, project: Path, summary: str = "") -> bool:
+    """Write a report file. Return True if it is the job summary, and then append to it.
+
+    A file that cannot be written is exit 2, because the user asked for it.
+    """
+    fix = "Use a path in a folder that exists and that you can write to."
+    try:
+        with _opened(path, project) as fd:
+            same = _is_file(fd, summary)
+            (_append if same else _replace)(fd, data)
+            return same
+    except OSError as exc:
+        if isinstance(exc, paths.RefusedOutputError):
+            fix = exc.fix
+        raise errors.UsageError(
+            f"cannot write the report {one_line(str(path))}",
+            why=one_line(exc.strerror or type(exc).__name__),
+            fix=fix,
+        ) from None
+
+
 def deliver(data: bytes, report_md: Path | None, summary: str, project: Path = Path()) -> list[str]:
     """Write the report file and append to the job summary. Return the warnings to print.
 
@@ -312,21 +349,7 @@ def deliver(data: bytes, report_md: Path | None, summary: str, project: Path = P
     No write goes through a symbolic link that a pull request can add. ``project`` is the folder
     of the config. See ``paths.open_output``.
     """
-    same = False
-    if report_md is not None:
-        fix = "Use a path in a folder that exists and that you can write to."
-        try:
-            with _opened(report_md, project) as fd:
-                same = _is_file(fd, summary)
-                (_append if same else _replace)(fd, data)
-        except OSError as exc:
-            if isinstance(exc, paths.RefusedOutputError):
-                fix = exc.fix
-            raise errors.UsageError(
-                f"cannot write the report {one_line(str(report_md))}",
-                why=one_line(exc.strerror or type(exc).__name__),
-                fix=fix,
-            ) from None
+    same = report_md is not None and write_file(data, report_md, project, summary)
     if not summary or same:
         return []
     try:

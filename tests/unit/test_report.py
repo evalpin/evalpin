@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+from dataclasses import replace
 from fractions import Fraction
 from typing import TYPE_CHECKING
 
@@ -316,9 +317,14 @@ def test_hostile_text_in_every_field_stays_literal(text: str) -> None:
 
 def test_each_value_is_cut_to_200_characters() -> None:
     text = render(
-        report(missing=["x" * 5000], changed=[ChangedRecording("A", "y" * 5000)])
+        report(
+            missing=["x" * 5000],
+            changed=[ChangedRecording("A", "y" * 5000)],
+            # The reason can have a key of the file, for example for a key that is there twice.
+            stale=[StaleRecording("qa/q-1", "z" * 5000, ())],
+        )
     ).decode()
-    for char in "xy":
+    for char in "xyz":
         assert 100 < text.count(char * 50) * 50 <= 200
     assert "...`" in text
 
@@ -327,6 +333,12 @@ def test_a_secret_is_redacted() -> None:
     errors.register_secret("my-canary")
     assert b"my-canary" not in render(report(notes=["my-canary"]))
     assert b"my-canary" not in render_error(errors.UsageError("bad my-canary"))
+
+
+def test_the_report_has_the_warnings_before_the_notices() -> None:
+    notes = (Note(NoteKind.NOTICE, "a"), Note(NoteKind.WARNING, "b"), Note(NoteKind.NOTICE, "c"))
+    text = render(replace(report(), notes=notes)).decode("utf-8")
+    assert "- `warning: b`\n- `notice: a`\n- `notice: c`\n" in text
 
 
 # --- the size limit ---

@@ -132,7 +132,9 @@ def test_a_file_that_is_not_a_recording_stays_with_a_warning(
         "empty.json": b"",
         "half.json": good[: len(good) // 2],
         "future.json": good.replace(b'"format_version": 1', b'"format_version": 2'),
-        "C.json": good,  # evalpin writes no capital letter
+        # evalpin writes no capital letter. No file has this name in small letters: macOS would
+        # take the two names for the same file.
+        "X.json": good,
         "a b.json": good,
         "a\nresult: exit 0 OK.json": good,
         "readme.md": b"text",
@@ -141,26 +143,45 @@ def test_a_file_that_is_not_a_recording_stays_with_a_warning(
     }
     for name, data in stay.items():
         (folder / name).write_bytes(data)
-    capital = project / DATA / "One"
+    capital = project / DATA / "Big"
     capital.mkdir()
     (capital / "a.json").write_bytes(good)
     (project / ".evalpin/.scores.json.0123456789abcdef.tmp").write_bytes(b"half")
     assert cli.main(["record", "--prune"]) == 0
-    assert files(project) == KEPT | {f"one/{name}" for name in stay} | {"One/a.json"}
+    assert files(project) == KEPT | {f"one/{name}" for name in stay} | {"Big/a.json"}
     assert (project / ".evalpin/.scores.json.0123456789abcdef.tmp").exists()
     lines = capsys.readouterr().out.splitlines()
     first, second = (line for line in lines if line.startswith("warning: "))
     assert first.startswith(
         "warning: not deleted, because they are not the recording of a case (8): "
     )
-    for name in ("notes", "empty", "half", "future", "C", "a b"):
+    for name in ("notes", "empty", "half", "future", "X", "a b"):
         assert f"{DATA}/one/{name}.json" in first
-    assert f"{DATA}/One/a.json" in first
+    assert f"{DATA}/Big/a.json" in first
     assert second == (
         "warning: temporary files. If no other run is active, delete them (2): "
         f"{DATA}/one/.a.json.0123456789abcdef.tmp, .evalpin/.scores.json.0123456789abcdef.tmp"
     )
     assert sum(line.startswith("result: ") for line in lines) == 1
+
+
+@pytest.mark.parametrize(
+    ("old", "new"), [("one/a.json", "one/A.json"), ("one", "One")], ids=["file", "folder"]
+)
+def test_a_recording_with_a_capital_letter_in_its_name_is_not_deleted(
+    project: Path, old: str, new: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """macOS ignores this letter. So there the file is the recording of the case, and in use."""
+    data = project / DATA
+    before = (data / "one/a.json").read_bytes()
+    (data / old).rename(data / new)
+    renamed = data / ("one/A.json" if old == "one/a.json" else "One/a.json")
+    assert cli.main(["record", "--prune"]) == 0
+    assert renamed.read_bytes() == before
+    name = renamed.relative_to(project).as_posix()
+    out = capsys.readouterr().out
+    assert name in out.split("they are not the recording of a case", 1)[1].splitlines()[0]
+    assert cli.main(["check"]) in (0, 1)  # each recording is there. The replies are wrong
 
 
 @pytest.mark.parametrize("folder", ["one", "old"])

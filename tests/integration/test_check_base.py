@@ -1,7 +1,6 @@
 """Tests of ``check`` against a base branch, with real git repositories (#19).
 
-The expected lines, rows, and exit codes come from 02 sections 5.3, 5.4, 9.3, and 9.4, written
-by hand. No test opens a socket.
+The expected lines, rows, and exit codes are written by hand. No test opens a socket.
 """
 
 from __future__ import annotations
