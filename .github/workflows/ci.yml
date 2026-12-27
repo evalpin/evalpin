@@ -1,4 +1,4 @@
-# CI for every pull request and every push to main (05 sections 3, 4, and 6).
+# CI for every pull request and every push to main.
 # Required checks: ci-result and dco. Required jobs have no path filter.
 name: ci
 
@@ -80,7 +80,7 @@ jobs:
       - name: Unit tests
         if: matrix.python != '3.13'
         run: uv run pytest tests/unit
-      - name: Unit tests with the coverage gate (04 section 23)
+      - name: Unit tests with the coverage gate
         if: matrix.python == '3.13'
         run: |
           uv run pytest tests/unit --cov --cov-branch --cov-fail-under=90

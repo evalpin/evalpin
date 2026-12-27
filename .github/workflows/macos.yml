@@ -1,9 +1,19 @@
 # The tests of ci.yml on macOS. They are not required checks: GitHub does not always have a free macOS
 # runner, and a missing runner must not block a pull request. The steps are the same as in ci.yml.
+# A pull request that changes none of these paths does not run them. Each push to main does.
 name: macos
 
 on:
   pull_request:
+    paths:
+      - src/**
+      - tests/**
+      - scripts/** # the integration tests run the files of these three too
+      - examples/**
+      - action.yml
+      - pyproject.toml
+      - uv.lock
+      - .github/workflows/macos.yml
   push:
     branches: [main]
   workflow_dispatch:
