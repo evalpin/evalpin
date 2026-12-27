@@ -33,12 +33,12 @@ jobs:
           save-cache: false
       - run: uv sync --locked --group mutation
       - name: Run mutmut for at most 2 hours
-        # Exit code 124: the time is over. The report then says how many faults were not tried.
+        # Exit code 124 or 137: the time is over. The report then says how many faults were not tried.
         run: |
           code=0
           timeout --signal=INT --kill-after=60 "${LIMIT:-120m}" uv run --no-sync mutmut run > mutmut.log 2>&1 || code=$?
           tr '\r' '\n' < mutmut.log | grep -v 'Generating mutants$' | tail -n 40
-          [ "$code" -eq 0 ] || [ "$code" -eq 124 ]
+          case "$code" in 0 | 124 | 137) ;; *) exit "$code" ;; esac
       - name: Make the report
         run: |
           mkdir report
