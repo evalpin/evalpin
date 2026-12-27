@@ -727,8 +727,6 @@ def _check_suite(
 
 def _pattern_problem(pattern: str) -> str | None:
     """Return the problem of a pattern that is clear before the compile."""
-    if not regex_process.is_supported():
-        return "evalpin cannot limit the time of a pattern on this system. Use Linux or macOS."
     if not pattern:
         return "the pattern is empty, so it is in every reply. Write the pattern to find."
     if len(pattern) > MAX_PATTERN_LENGTH:

@@ -496,7 +496,6 @@ suites:
         options:
           pattern: '[0-9]+'
           mode: fullmatch
-          flags: [ignorecase]
         gate:
           min: 0.9
           max_drop: 0.05
@@ -718,8 +717,8 @@ counts in both texts.
 <!-- fields: RegexOptions -->
 | Option | Default | Effect |
 |--------|---------|--------|
-| `pattern` | None. You must write it. | A regular expression with the [syntax of Python](https://docs.python.org/3/library/re.html). It has 1 to 200 characters. In YAML, put it in single quotes. |
-| `mode` | `search` | `search` finds the pattern in each part of the reply. With `fullmatch`, the pattern must match the complete reply. |
+| `pattern` | None. You must write it. | A regular expression with the [syntax of Python](https://docs.python.org/3/library/re.html). It has 1 to 200 characters. Its syntax depends on your version of Python. In YAML, put it in single quotes. |
+| `mode` | `search` | `search` finds the pattern anywhere in the reply. With `fullmatch`, the pattern must match the complete reply. |
 | `flags` | `[]` | A list of `ignorecase`, `multiline`, and `dotall`. |
 
 Some patterns are very slow, for example `(a+)+$`. So evalpin runs each `regex` grader in a separate process
@@ -730,10 +729,13 @@ with these limits:
 - 180 seconds of clock time
 - 1 GiB of memory. macOS can ignore this limit.
 
+Windows has no such limits for a process. There, the process has only one limit: 60 seconds of clock time.
+
 A pattern that is not valid or goes above a limit is exit 2. It never gives a score. A pattern that is near a
 limit can pass on one computer and fail on a different one, so use a simple pattern.
 
-evalpin cannot stop a slow pattern on Windows. There, a config with a `regex` grader is exit 2.
+`check` also compares the replies that changed with the replies on the base branch. If a pattern goes above a
+limit there, `check` prints a notice. The result does not change.
 
 ### llm-rubric
 

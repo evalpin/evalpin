@@ -12,8 +12,10 @@ from pathlib import Path
 
 import pytest
 
-pytestmark = pytest.mark.skipif(
-    not hasattr(signal, "setitimer"), reason="evalpin refuses a regex grader on this system"
+from evalpin import cli, regex_process
+
+needs_limits = pytest.mark.skipif(
+    not regex_process.HAS_LIMITS, reason="this system has no limit for CPU time"
 )
 
 CONFIG = """\
@@ -101,6 +103,66 @@ def test_the_comparison_with_the_base_leaves_out_a_judge(project: Path) -> None:
     assert "3 now wrong" in result.stdout
 
 
+def commit_base(project: Path) -> None:
+    for args in (["init", "-q", "-b", "main"], ["add", "."], ["commit", "-qm", "base"]):
+        assert run(project, "git", *IDENTITY, *args).returncode == 0
+
+
+def record_again(project: Path, reply: str, pattern: str) -> None:
+    write(project, reply, pattern)
+    for path in (project / ".evalpin" / "recordings").rglob("*.json"):
+        path.unlink()
+    assert evalpin(project, "record").returncode == 0
+
+
+@needs_limits
+@pytest.mark.parametrize(("reply", "code"), [("aaa", 0), ("c", 1)])
+def test_a_slow_reply_on_the_base_is_a_notice_and_the_gate_decides(
+    project: Path, reply: str, code: int
+) -> None:
+    record_again(project, "a" * 40 + "b", "b")
+    commit_base(project)
+    record_again(project, reply, "(a+)+$")  # fast for the new replies, slow for the old ones
+    result = evalpin(project, "check", "--base-ref", "main")
+    assert (result.returncode, result.stderr) == (code, "")
+    assert "3 replies changed from main" in result.stdout
+    lines = [line for line in result.stdout.splitlines() if "not compared" in line]
+    assert lines == [
+        "notice: qa/g: the replies on the base are not compared: the pattern needs more than 2 s of "
+        'CPU time at case "q-0"'
+    ]
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_the_comparison_runs_the_pattern_only_on_the_old_replies(
+    project: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    missing: bool,
+) -> None:
+    """A suite with a missing recording has no scores. Then its new replies need a run too."""
+    commit_base(project)
+    record_again(project, "no number", "[0-9]+")
+    if missing:
+        (project / ".evalpin" / "recordings" / "qa" / "q-2.json").unlink()
+    texts: list[list[str]] = []
+    real = regex_process.matches
+
+    def matches(pattern: str, flags: list[str], replies: list[str], *, full: bool) -> list[bool]:
+        texts.append(replies)
+        return real(pattern, flags, replies, full=full)
+
+    monkeypatch.setattr("evalpin.graders.deterministic.matches", matches)
+    monkeypatch.chdir(project)
+    code = cli.main(["check", "--base-ref", "main"])
+    out = capsys.readouterr().out
+    count = 2 if missing else 3
+    assert code == (3 if missing else 1)
+    assert f"{count} replies changed from main: {count} now wrong" in out
+    assert sorted(texts) == [["no number"] * count, ["order 12"] * count]
+
+
+@needs_limits
 def test_a_slow_pattern_is_exit_2_with_one_line(project: Path) -> None:
     write(project, "a" * 40 + "b", "(a+)+$")
     result = evalpin(project, "record")
@@ -118,13 +180,27 @@ def children(pid: int) -> list[int]:
     return [int(child) for child in text.split()]
 
 
+def is_running(pid: int) -> bool:
+    """Return whether the process exists and is not dead already."""
+    try:
+        text = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+    except OSError:
+        return False
+    return text.rpartition(")")[2].split()[0] not in {"Z", "X"}
+
+
 @pytest.mark.skipif(not Path("/proc/self/task").exists(), reason="needs /proc")
 def test_ctrl_c_ends_the_process_of_the_pattern(project: Path) -> None:
     """The child ignores Ctrl-C in the engine, so the parent must stop it."""
     write(project, "a" * 40 + "b", "(a+)+$")
+    # With the normal limit the child ends after 2 s, also if nobody stops it.
+    script = (
+        "import sys; from evalpin import cli, regex_process;"
+        "regex_process.EACH_S = regex_process.TOTAL_S = 60; sys.exit(cli.main(['check']))"
+    )
     evalpin(project, "record")  # it writes the recordings, and then the score stops
-    with subprocess.Popen(
-        [sys.executable, "-m", "evalpin", "check"],
+    with subprocess.Popen(  # noqa: S603 - a fixed command
+        [sys.executable, "-c", script],
         cwd=project,
         env=CLEAN,
         stdout=subprocess.PIPE,
@@ -142,4 +218,7 @@ def test_ctrl_c_ends_the_process_of_the_pattern(project: Path) -> None:
         parent.send_signal(signal.SIGINT)
         _, error = parent.communicate(timeout=30)
     assert (parent.returncode, "Traceback" in error) == (130, False)
-    assert not Path(f"/proc/{child}").exists()
+    deadline = time.monotonic() + 10
+    while is_running(child) and time.monotonic() < deadline:  # the system needs some time
+        time.sleep(0.02)
+    assert not is_running(child)

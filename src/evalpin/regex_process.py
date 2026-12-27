@@ -1,10 +1,11 @@
 """Run regular expressions in a child process with limits for time and memory (#93).
 
 A pattern and a reply can come from a fork, and a small pattern can run for years. The child
-process has no environment, so it never sees an API key.
+process gets only the variables of ``PASSED_ON``, so it never sees an API key.
 """
 
 import json
+import os
 import re
 import signal
 import subprocess
@@ -16,6 +17,12 @@ from typing import Final
 EACH_S: Final = 2  # CPU time for one pattern or one match
 TOTAL_S: Final = 60  # CPU time for one process
 CLOCK_S: Final = 180  # a process that waits uses no CPU time
+CLOCK_ONLY_S: Final = 60  # the only limit on a system with no limit for CPU time
+GRACE_S: Final = 5  # the parent stops the process first, because it knows the case
+# Windows has no limit for the CPU time or the memory of a process.
+HAS_LIMITS: Final = hasattr(signal, "setitimer")
+# Python cannot start without them: the folder of a shared libpython, and the folder of Windows.
+PASSED_ON: Final = ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "SYSTEMROOT")
 MEMORY_BYTES: Final = 1024**3
 _NO_MEMORY: Final = 9  # NO_MEMORY of regex_child.py
 _CHILD: Final = Path(__file__).with_name("regex_child.py")
@@ -32,15 +39,10 @@ class RegexStoppedError(Exception):
         self.done = done
 
 
-def is_supported() -> bool:
-    """Return whether this system can stop a slow pattern. Windows cannot."""
-    return hasattr(signal, "setitimer")
-
-
 def _stop_reason(code: int) -> str:
-    if code == -signal.SIGPROF:
+    if HAS_LIMITS and code == -signal.SIGPROF:
         return f"the pattern needs more than {EACH_S} s of CPU time"
-    if code == -signal.SIGXCPU:
+    if HAS_LIMITS and code == -signal.SIGXCPU:
         return f"the pattern needs more than {TOTAL_S} s of CPU time for all replies"
     if code == _NO_MEMORY:
         return f"the pattern needs more than {MEMORY_BYTES // 1024**3} GiB of memory"
@@ -59,13 +61,15 @@ def _answers(output: bytes) -> list[object]:
 
 
 def _run(patterns: Sequence[tuple[str, int]], texts: Sequence[str], *, full: bool) -> list[object]:
+    clock = CLOCK_S if HAS_LIMITS else CLOCK_ONLY_S
     job = {
         "patterns": patterns,
         "texts": texts,
         "fullmatch": full,
-        "each_s": EACH_S,
-        "total_s": TOTAL_S,
-        "memory": MEMORY_BYTES,
+        "cpu": {"each_s": EACH_S, "total_s": TOTAL_S, "memory": MEMORY_BYTES}
+        if HAS_LIMITS
+        else None,
+        "clock_s": clock + GRACE_S,
     }
     try:
         result = subprocess.run(  # noqa: S603 - a fixed command; the pattern goes to stdin
@@ -74,12 +78,12 @@ def _run(patterns: Sequence[tuple[str, int]], texts: Sequence[str], *, full: boo
             capture_output=True,
             check=False,
             close_fds=True,
-            env={},
-            timeout=CLOCK_S,
+            env={name: os.environ[name] for name in PASSED_ON if name in os.environ},
+            timeout=clock,
         )
-    except subprocess.TimeoutExpired:
-        problem = f"the process of the pattern did not end in {CLOCK_S} s"
-        raise RegexStoppedError(problem, 0) from None
+    except subprocess.TimeoutExpired as exc:
+        problem = f"the process of the pattern did not end in {clock} s"
+        raise RegexStoppedError(problem, len(_answers(exc.stdout or b""))) from None
     except OSError as exc:
         reason = exc.strerror or type(exc).__name__
         problem = f"the process of the pattern cannot start ({reason})"

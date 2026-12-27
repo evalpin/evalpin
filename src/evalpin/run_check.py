@@ -394,7 +394,7 @@ def _reply_changes(
     """Compare each reply with the reply on the base. The graders and cases of this run score both.
 
     This is information, and it has no effect on the gate. So a base recording that cannot be read
-    is a notice, and not an error.
+    or scored is a notice, and not an error.
     """
     if base.commit is None:
         return (), []
@@ -420,15 +420,24 @@ def _reply_changes(
             continue
         if before != after:
             changed.append((prepared, before, after))
-    changes = _score_changes(changed)
+    changes, notes = _score_changes(changed, evaluation.metrics)
     order = list(Move)
     changes.sort(key=lambda change: order.index(change.move))
-    notes = [_notice(f"the replies on the base are not known {path_list(unknown)}")]
-    return tuple(changes), notes if unknown else []
+    if unknown:
+        notes.append(_notice(f"the replies on the base are not known {path_list(unknown)}"))
+    return tuple(changes), notes
 
 
-def _score_changes(changed: Sequence[_ChangedReply]) -> list[ReplyChange]:
-    """Score each reply before and after the change. A grader gets all replies of its suite once."""
+def _score_changes(
+    changed: Sequence[_ChangedReply], metrics: Sequence[MetricScore]
+) -> tuple[list[ReplyChange], list[Note]]:
+    """Compare the score of each reply before and after the change.
+
+    A grader that stops at a limit gives a notice, and it has no part in the comparison. A suite
+    with a stale recording is not in ``metrics``, so its new replies get their scores here.
+    """
+    known = {(metric.suite, metric.grader_id): dict(metric.case_scores) for metric in metrics}
+    notes: list[Note] = []
     suites: dict[str, list[_ChangedReply]] = {}
     for item in changed:
         suites.setdefault(item[0].suite.name, []).append(item)
@@ -436,22 +445,32 @@ def _score_changes(changed: Sequence[_ChangedReply]) -> list[ReplyChange]:
     for name, items in suites.items():
         lost: list[list[str]] = [[] for _ in items]
         better = [False] * len(items)
-        replies = [(prepared.case, before) for prepared, before, _ in items]
-        replies += [(prepared.case, after) for prepared, _, after in items]
         for config in items[0][0].suite.graders:
             if isinstance(config, LlmRubricGraderConfig):
                 continue  # the grade of the old reply is not known here
-            scores = score_replies(name, build_grader(config), replies)
-            for i, (old, new) in enumerate(
-                zip(scores[: len(items)], scores[len(items) :], strict=True)
-            ):
+            grader, scores = build_grader(config), known.get((name, config.id))
+            try:
+                before_scores = score_replies(name, grader, [(p.case, old) for p, old, _ in items])
+                if scores is None:
+                    after_scores = score_replies(
+                        name, grader, [(p.case, new) for p, _, new in items]
+                    )
+                else:
+                    after_scores = [scores[p.case.id] for p, _, _ in items]
+            except UsageError as exc:
+                where = f"{name}/{config.id}"
+                notes.append(
+                    _notice(f"{where}: the replies on the base are not compared: {exc.what}")
+                )
+                continue
+            for i, (old, new) in enumerate(zip(before_scores, after_scores, strict=True)):
                 better[i] = better[i] or new > old
                 if new < old:
                     lost[i].append(config.id)
         for (prepared, before, after), worse, up in zip(items, lost, better, strict=True):
             move = Move.WORSE if worse else Move.BETTER if up else Move.OTHER
             result.append(ReplyChange(prepared.label, move, before, after, tuple(worse)))
-    return result
+    return result, notes
 
 
 def _stale_recording(prepared: PreparedCase | PreparedGrade, status: Stale) -> StaleRecording:

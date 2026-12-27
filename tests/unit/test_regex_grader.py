@@ -22,8 +22,8 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
 
-pytestmark = pytest.mark.skipif(
-    not hasattr(signal, "setitimer"), reason="evalpin refuses a regex grader on this system"
+needs_limits = pytest.mark.skipif(
+    not regex_process.HAS_LIMITS, reason="this system has no limit for CPU time"
 )
 
 CONFIG = """\
@@ -81,6 +81,7 @@ def config_lines(tmp_path: Path, graders: str) -> list[str]:
 @pytest.fixture
 def short_limit(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(regex_process, "EACH_S", 0.3)
+    monkeypatch.setattr(regex_process, "TOTAL_S", 5)
 
 
 # --- scores ---
@@ -122,7 +123,8 @@ def test_a_metric_starts_one_process_for_all_replies(monkeypatch: pytest.MonkeyP
     outputs = {item.id: "yes" if n % 4 else "no" for n, item in enumerate(cases)}
     metric = score_metric("qa", grader("yes"), cases, outputs)
     assert (metric.score_e4, metric.case_count) == (7500, 200)
-    assert calls == [{}]
+    assert len(calls) == 1
+    assert set(calls[0]) <= set(regex_process.PASSED_ON)
 
 
 def test_the_fingerprint_has_all_options_and_ignores_the_order_of_the_flags() -> None:
@@ -183,6 +185,7 @@ def test_a_config_with_no_regex_grader_starts_no_process(
 # --- limits ---
 
 
+@needs_limits
 @pytest.mark.usefixtures("short_limit")
 @pytest.mark.parametrize(("pattern", "reply"), SLOW, ids=range(len(SLOW)))
 def test_a_slow_pattern_stops_at_the_limit_and_names_the_case(pattern: str, reply: str) -> None:
@@ -197,8 +200,16 @@ def test_a_slow_pattern_stops_at_the_limit_and_names_the_case(pattern: str, repl
     ]
 
 
-def test_the_limit_works_if_the_parent_ignores_the_signal(short_limit: None) -> None:
-    del short_limit
+@needs_limits
+@pytest.mark.usefixtures("short_limit")
+def test_the_limit_works_if_the_parent_ignores_or_blocks_the_signal() -> None:
+    signals = {signal.SIGPROF}
+    mask = signal.pthread_sigmask(signal.SIG_BLOCK, signals)
+    try:
+        with pytest.raises(UsageError, match=r"more than 0\.3 s"):
+            score(*SLOW[0])
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, mask)
     old = signal.signal(signal.SIGPROF, signal.SIG_IGN)
     try:
         with pytest.raises(UsageError, match=r"more than 0\.3 s"):
@@ -207,6 +218,7 @@ def test_the_limit_works_if_the_parent_ignores_the_signal(short_limit: None) -> 
         signal.signal(signal.SIGPROF, old)
 
 
+@needs_limits
 def test_all_replies_together_have_a_limit(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(regex_process, "TOTAL_S", 1)
     # Each match needs much less than 2 s.
@@ -215,6 +227,7 @@ def test_all_replies_together_have_a_limit(monkeypatch: pytest.MonkeyPatch) -> N
         grader(r"a*a*b").scores(replies)
 
 
+@needs_limits
 def test_a_pattern_that_needs_too_much_memory_is_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(regex_process, "MEMORY_BYTES", 256 * 1024**2)
     with pytest.raises(UsageError, match='GiB of memory at case "q-1"'):
@@ -235,6 +248,43 @@ def test_nested_counts_compile_fast(pattern: str) -> None:
     assert time.monotonic() - start < 2
 
 
+# --- a system with no limit for CPU time (Windows) ---
+
+
+@pytest.fixture
+def clock_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(regex_process, "HAS_LIMITS", False)
+    monkeypatch.setattr(regex_process, "CLOCK_ONLY_S", 2)
+
+
+@pytest.mark.usefixtures("clock_only")
+def test_the_clock_stops_a_slow_pattern_and_names_the_case(tmp_path: Path) -> None:
+    load_config(write_config(tmp_path, "{id: g, type: regex, options: {pattern: '(a+)+$'}}"))
+    replies = {"q-1": "a", "q-2": "a" * 40 + "b", "q-3": "a"}
+    with pytest.raises(UsageError) as info:
+        score_metric("qa", grader("(a+)+$"), [case(n) for n in (1, 2, 3)], replies)
+    assert info.value.lines() == [
+        'error: qa/g: the process of the pattern did not end in 2 s at case "q-2". '
+        "Use a simpler pattern."
+    ]
+
+
+@pytest.mark.usefixtures("clock_only")
+def test_the_process_ends_also_if_the_parent_is_gone(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The ``re`` engine lets no other Python code run. The guard of the child needs none."""
+    real = subprocess.run
+    monkeypatch.setattr(regex_process, "GRACE_S", 0)
+
+    def no_limit_in_the_parent(*args: Any, **kwargs: Any) -> Any:
+        return real(*args, **{**kwargs, "timeout": 30})
+
+    monkeypatch.setattr(subprocess, "run", no_limit_in_the_parent)
+    start = time.monotonic()
+    with pytest.raises(UsageError, match='stopped with exit code 1 at case "q-1"'):
+        score("(a+)+$", "a" * 40 + "b")
+    assert time.monotonic() - start < 20
+
+
 # --- a process that breaks ---
 
 STOPPED = "the process of the pattern "
@@ -244,9 +294,10 @@ STOPPED = "the process of the pattern "
     ("code", "problem"),
     [
         ("sys.exit(3)", STOPPED + "stopped with exit code 3"),
-        (
+        pytest.param(
             "print('null\\ntrue', flush=True); os.kill(os.getpid(), 11)",
             STOPPED + "stopped with signal 11",
+            marks=needs_limits,  # Windows has no signals
         ),
         ("print('null\\nxx')", STOPPED + "gave a bad answer"),
         ("print('null\\n1')", STOPPED + "gave a bad answer"),
@@ -273,7 +324,7 @@ def test_a_process_that_breaks_never_gives_a_score(
 
 def test_a_process_that_cannot_start_is_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sys, "executable", "/no/such/python")
-    with pytest.raises(UsageError, match=r"cannot start \(No such file or directory\)"):
+    with pytest.raises(UsageError, match=r"cannot start \("):
         score("a", "a")
 
 
@@ -290,11 +341,33 @@ def test_the_process_does_not_see_the_environment(
     monkeypatch.setattr(regex_process, "_CHILD", child)
     monkeypatch.setenv("OPENAI_API_KEY", "a-made-up-value")
     assert score("a", "a") == 1
-    assert set(seen.read_text("utf-8").split()) <= {"LC_CTYPE"}  # Python itself can set this one
+    names = set(seen.read_text("utf-8").split())
+    assert "OPENAI_API_KEY" not in names
+    if sys.platform != "win32":  # Python itself can set LC_CTYPE
+        assert names <= {"LC_CTYPE", *regex_process.PASSED_ON}
+
+
+def test_the_process_gets_the_path_of_the_python_library(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A Python with a shared library in a different folder cannot start with no such path."""
+    given: list[dict[str, str]] = []
+    real = subprocess.run
+
+    def run(*args: Any, **kwargs: Any) -> Any:
+        given.append(kwargs["env"])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/opt/python/lib")
+    monkeypatch.setenv("OPENAI_API_KEY", "a-made-up-value")
+    assert score("a", "a") == 1
+    assert given[0]["LD_LIBRARY_PATH"] == "/opt/python/lib"
+    assert "OPENAI_API_KEY" not in given[0]
 
 
 @pytest.fixture(autouse=True)
 def _no_process_stays() -> Iterator[None]:
     yield
+    if sys.platform == "win32":
+        return
     with pytest.raises(ChildProcessError):  # there is no child, also no dead one
         os.waitpid(-1, os.WNOHANG)

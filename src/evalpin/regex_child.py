@@ -2,15 +2,19 @@
 
 The kernel ends this process when a pattern uses too much time. A limit inside the process does not
 work: the ``re`` engine looks for signals only one time in some thousand steps, and one step can
-read the complete text. This file uses only the standard library, because it runs with ``-I -S``.
+read the complete text. Windows has no such limits, so the parent ends the process there. This file
+uses only the standard library, because it runs with ``-I -S``.
 """
 
 import contextlib
+import faulthandler
 import json
 import re
-import resource
 import signal
 import sys
+
+if sys.platform != "win32":
+    import resource
 
 NO_MEMORY = 9
 
@@ -20,6 +24,16 @@ def _limit(kind: int, value: int) -> None:
     _, hard = resource.getrlimit(kind)
     soft = value if hard == resource.RLIM_INFINITY else min(value, hard)
     resource.setrlimit(kind, (soft, hard))
+
+
+def _set_limits(total_s: int, memory: int) -> None:
+    for number in (signal.SIGPROF, signal.SIGXCPU):  # a parent can ignore or block them
+        signal.signal(number, signal.SIG_DFL)
+    signal.pthread_sigmask(signal.SIG_SETMASK, [])
+    _limit(resource.RLIMIT_CORE, 0)
+    _limit(resource.RLIMIT_CPU, total_s)
+    with contextlib.suppress(OSError, ValueError):  # macOS can refuse this limit
+        _limit(resource.RLIMIT_AS, memory)
 
 
 def _answer(value: object) -> None:
@@ -33,17 +47,17 @@ def main() -> None:
     The answer for a pattern is ``null`` or the text of its error. The answer for a text is
     ``true`` or ``false``. The texts belong to the last pattern.
     """
-    for number in (signal.SIGPROF, signal.SIGXCPU):  # a parent can ignore or block them
-        signal.signal(number, signal.SIG_DFL)
-    signal.pthread_sigmask(signal.SIG_SETMASK, [])
     job = json.load(sys.stdin)
-    _limit(resource.RLIMIT_CORE, 0)
-    _limit(resource.RLIMIT_CPU, job["total_s"])
-    with contextlib.suppress(OSError, ValueError):  # macOS can refuse this limit
-        _limit(resource.RLIMIT_AS, job["memory"])
+    cpu = job["cpu"]
+    if cpu is None:
+        # For a parent that is gone. The guard is a thread in C, so the engine cannot stop it.
+        faulthandler.dump_traceback_later(job["clock_s"], exit=True)
+    else:
+        _set_limits(cpu["total_s"], cpu["memory"])
     found = None
     for pattern, flags in job["patterns"]:
-        signal.setitimer(signal.ITIMER_PROF, job["each_s"])
+        if cpu is not None:
+            signal.setitimer(signal.ITIMER_PROF, cpu["each_s"])
         try:
             compiled = re.compile(pattern, flags)
         except (re.error, OverflowError, RecursionError, ValueError) as exc:
@@ -52,7 +66,8 @@ def main() -> None:
             found = compiled.fullmatch if job["fullmatch"] else compiled.search
             _answer(None)
     for text in job["texts"]:
-        signal.setitimer(signal.ITIMER_PROF, job["each_s"])
+        if cpu is not None:
+            signal.setitimer(signal.ITIMER_PROF, cpu["each_s"])
         _answer(found is not None and found(text) is not None)
 
 
