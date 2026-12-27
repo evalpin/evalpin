@@ -302,14 +302,22 @@ def _suite_of(label: str) -> str:
 
 
 def case_names(labels: Sequence[str], sizes: Mapping[str, int], limit: int = MAX_NAMES) -> str:
-    """Return a short name for the cases: ``all 12 cases of triage`` or ``tone/t-1, t-2``."""
+    """Return a short name for the recordings.
+
+    For example ``all 12 cases of triage``, ``all 12 grades of triage/tone``, or ``tone/t-1, t-2``.
+    """
+    found: dict[tuple[str, str], list[str]] = {}
+    for label in labels:
+        suite, _, name = label.partition("/")
+        found.setdefault((suite, name.partition(".")[2]), []).append(name)
     parts: list[str] = []
-    for suite, found in groupby(labels, key=_suite_of):
-        ids = [label.partition("/")[2] for label in found]
-        if len(ids) > 1 and len(ids) == sizes.get(suite):
-            parts.append(f"all {len(ids)} cases of {suite}")
+    for (suite, grader), names in found.items():
+        if len(names) == 1 or len(names) != sizes.get(suite):
+            parts.append(f"{suite}/{_first_names(names, limit)}")
+        elif grader:
+            parts.append(f"all {len(names)} grades of {suite}/{grader}")
         else:
-            parts.append(f"{suite}/{_first_names(ids, limit)}")
+            parts.append(f"all {len(names)} cases of {suite}")
     return "; ".join(parts)
 
 
