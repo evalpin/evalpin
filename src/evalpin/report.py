@@ -24,6 +24,7 @@ from evalpin.check_result import BadGrade, CheckResult, GradeChange, Move, Reply
 from evalpin.check_text import (
     GRADE_HINT,
     MAX_REASON,
+    WEAKER_HINT,
     case_names,
     grade_move,
     grade_text,
@@ -36,6 +37,8 @@ from evalpin.check_text import (
     result_text,
     stale_groups,
     step_text,
+    weaker_text,
+    weaker_title,
 )
 from evalpin.config import one_line
 from evalpin.scoring import (
@@ -232,6 +235,10 @@ def _section_limit(sizes: Sequence[int], total: int) -> int:
 def _lists(result: CheckResult) -> dict[str, list[str]]:
     """Return the blocks of each section. The key is the name in the line of a cut."""
     return {
+        "weaker gates": [
+            f"- {code_span(item.label)}: {code_span(weaker_text(item))}"
+            for item in result.weaker or ()
+        ],
         "metrics": [_row(item, with_max=result.has_max) for item in result.metrics],
         "wrong replies": [_wrong_line(item) for item in result.wrong_replies],
         "grades of a judge that fails": [_low_line(item) for item in result.bad_grades],
@@ -256,6 +263,10 @@ def _render(result: CheckResult, lists: Mapping[str, Sequence[str]], limit: int 
     parts = [f"{TITLE}{result_text(result)}"]
     if (step := next_step(result)) is not None:
         parts.append(f"**Next:** {step}")
+    if title := weaker_title(result):
+        count = len(result.weaker or ())
+        parts += [f"### Gate weakened ({count})", f"{code_span(title)}. {WEAKER_HINT}"]
+        parts.append(section("weaker gates", None))
     parts.append(header + section("metrics", None))
     if wrong := lists["wrong replies"]:
         parts += [f"### Wrong replies ({len(wrong)})", section("wrong replies")]

@@ -125,8 +125,8 @@ mistakes. It does not stop a person who wants to deceive the reviewer.
 - **It does not prove that the gate is as strict as before.** `check` reads the gate from the pull request.
   A pull request can lower `min`, raise `max_drop` or `max`, or remove a gate, a grader, a suite, or a case.
   It can also make a grader less strict, change an `expected` value, or add easy cases. `check` still
-  passes. It prints a line for [most of the changes of cases](#what-a-reviewer-must-read).
-  [Issue #59](https://github.com/evalpin/evalpin/issues/59) plans a "Gate weakened" section.
+  passes. It shows weaker limits and removed parts in the section
+  ["Gate weakened"](reference.md#gate-weakened). A reviewer must read this section.
 - **It does not prove that `max_drop` ran.** `max_drop` needs a base score of the same grader. If there is
   none, for example after a new name or a changed option, `check` does not apply it. A notice or a
   warning shows this.

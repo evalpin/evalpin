@@ -28,6 +28,8 @@ from evalpin.check_result import (
     ReplyChange,
     StaleRecording,
     SuiteResult,
+    WeakerGate,
+    WeakerKind,
 )
 from evalpin.check_styled import headline, log_lines, pick_form, state_of, terminal_lines
 from evalpin.check_text import plain_lines
@@ -136,7 +138,16 @@ LOW: Final = replace(
 )
 ABOVE: Final = replace(EMPTY, suites=(suite("qa", 5000, GateUnits(max_e4=0), 2500),))
 BAND: Final = replace(EMPTY, suites=(suite("qa", 5000, GateUnits(1000, 9500, 6000), 5000),))
+WEAKER: Final = replace(
+    PASS,
+    weaker=(
+        WeakerGate(WeakerKind.MIN, "qa", "tone", 5000, 4000),
+        WeakerGate(WeakerKind.SUITE, "o" * 40),
+        WeakerGate(WeakerKind.CASES, "qa", None, 40, 1, tuple(f"case-{n:02d}" for n in range(39))),
+    ),
+)
 ALL: Final = {
+    "weaker": WEAKER,
     "above max": ABOVE,
     "min and max": BAND,
     "regraded": REGRADED,
@@ -423,6 +434,22 @@ def test_the_grades_above_max_depend_on_the_other_limits(
     assert "Rude." not in only_max
     assert " grades" not in text(GateUnits(min_e4=0, max_e4=1000))  # no single one is bad
     assert "3 low grades" in text(GateUnits(min_e4=9000))
+
+
+def test_a_weaker_gate_is_directly_below_the_first_line() -> None:
+    title = f"Gate weakened from {PASS.base_ref}: 3 changes"
+    rows = plain(terminal_lines(WEAKER, 100))
+    at = next(i for i, row in enumerate(rows) if title in row)
+    assert not any("tone" in row for row in rows[:at])
+    assert rows[at].split() == ["weaker", *title.split()]
+    assert rows[at + 1].strip() == "qa/tone: min is lower: was 0.5000, now 0.4000"
+    assert rows[at + 2].strip() == f"{'o' * 40}: the suite is removed"
+    assert "and 19 more" in screen(WEAKER)
+    rows = plain(log_lines(WEAKER))
+    at = rows.index(f" WEAKER  {title}")
+    assert at < 4
+    assert rows[at + 1] == "    qa/tone: min is lower: was 0.5000, now 0.4000"
+    assert rows[at + 4] == "    A reviewer must accept this. It has no effect on the exit code."
 
 
 def test_the_log_has_a_column_for_max_only_if_a_gate_has_it() -> None:

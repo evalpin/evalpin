@@ -643,7 +643,7 @@ def test_a_suite_with_a_new_name_has_nothing_to_compare(repo: Callable[..., Repo
         "2 grades are different from origin/main",
         "2 grades have nothing to compare",
     ]
-    assert "notice: removed: qa" in lines
+    assert "       qa: the suite is removed" in lines
 
 
 def test_the_suite_in_a_folder_is_compared_too(repo: Callable[..., Repo]) -> None:

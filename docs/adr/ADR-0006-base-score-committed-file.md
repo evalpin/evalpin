@@ -73,8 +73,8 @@ Bad:
   - A different name with more than one meaning is exit 2.
   - `check` does not let git use the network. A partial clone with a missing file is exit 2.
 - `check` also prints a warning for a different number of cases, and a notice for a changed cases file.
-- The report has no list of weaker gates. It is planned
-  ([#59](https://github.com/evalpin/evalpin/issues/59)).
+- `check` compares the gates and the number of cases with the base score file. The output and the reports
+  have a list of what is weaker ([#59](https://github.com/evalpin/evalpin/issues/59)).
 
 ## Sources
 

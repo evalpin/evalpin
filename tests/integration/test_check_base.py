@@ -345,7 +345,7 @@ def test_no_base_ref_has_a_notice_and_runs_no_git(
     ]
 
 
-def test_removed_suite_and_metric_have_a_notice(tmp_path: Path) -> None:
+def test_removed_suite_and_metric_with_no_gate_have_a_notice(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     two = suite("", "a")[:-1] + ", " + suite("", "b")[1:]
     write_project(repo, {"qa": two, "tone": suite("")})
@@ -371,7 +371,7 @@ def test_suite_flag_compares_only_the_selected_suite(tmp_path: Path) -> None:
     findings, lines = check(config, "tone")
     assert exit_code(findings) == 0
     assert [line for line in lines if "qa" in line or "old" in line] == [
-        "notice: removed: old",
+        "       old: the suite is removed",
         "notice: 1 of 2 suites checked; not checked (1): qa",
     ]
     assert exit_code(check(config)[0]) == 1

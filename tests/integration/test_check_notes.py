@@ -17,7 +17,7 @@ import pytest
 
 from evalpin.config import load_project
 from evalpin.errors import exit_code
-from evalpin.run_check import read_base, run_check
+from evalpin.run_check import collect, read_base, run_check
 from evalpin.run_record import run_record
 
 FOUR = {"q-1": "ok", "q-2": "ok", "q-3": "no", "q-4": "no"}
@@ -276,10 +276,9 @@ def test_removed_suite_shows_with_the_flag_and_a_suite_left_out_is_not_removed(r
     commit(repo, "base with three suites")
     git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
     write_config(repo, {"qa": "cases/qa.jsonl", "b": "cases/qa.jsonl"})
-    assert check(repo, "qa") == (
-        0,
-        ["notice: removed: old", "notice: 1 of 2 suites checked; not checked (1): b"],
-    )
+    assert check(repo, "qa") == (0, ["notice: 1 of 2 suites checked; not checked (1): b"])
+    result = collect(load_project(repo / "evalpin.yaml", suites=["qa"]), ["qa"], "origin/main")
+    assert [item.label for item in result.weaker or ()] == ["old"]
 
 
 # --- the order of the changed recordings ---
