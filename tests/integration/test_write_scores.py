@@ -103,13 +103,16 @@ def test_a_change_of_a_grader_or_a_gate_needs_the_flag_one_time(
 
     code, lines = project.run("check", "--write-scores")
     assert (code, WRITTEN in lines, lines[-1]) == (0, True, "result: exit 0 OK")
-    assert not any(line.startswith(("STALE", "next:")) for line in lines)
+    assert [line for line in lines if line.startswith(("STALE", "next:"))] == [
+        "next: Commit .evalpin/scores.json."
+    ]
     assert project.metric("a")[field] == value
 
     after = project.file.read_bytes()
     assert project.run("check")[0] == 0
     code, lines = project.run("check", "--write-scores")
     assert (code, WRITTEN in lines) == (0, False)
+    assert not any(line.startswith("next:") for line in lines)
     assert project.file.read_bytes() == after
 
 

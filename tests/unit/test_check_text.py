@@ -25,7 +25,6 @@ from evalpin.check_result import (
     SuiteResult,
 )
 from evalpin.check_text import (
-    GATE_HINT,
     MAX_NAMES,
     case_names,
     changed_text,
@@ -112,7 +111,8 @@ def test_a_failed_metric_has_its_limits_the_failed_rules_and_the_wrong_replies()
         "       1 of 4 replies is wrong:",
         '         c-2  expected "yes"  got "no"',
         "",
-        f"next: {GATE_HINT}",
+        "next: Correct the prompt, the model settings, or a wrong `expected` text. "
+        "Then run `evalpin record`, and commit the files in .evalpin/.",
         "",
         "result: exit 1 GATE_FAILED (1 below min, 1 over max_drop)",
     ]

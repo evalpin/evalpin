@@ -134,9 +134,35 @@ def test_no_change_gives_no_note(repo: Path) -> None:
     assert check(repo) == (0, [])
 
 
-def test_removed_cases_show_both_numbers(repo: Path) -> None:
+def test_removed_cases_are_only_in_the_section_gate_weakened(repo: Path) -> None:
     write_cases(repo / "cases/qa.jsonl", {"q-1": "ok", "q-2": "ok"})
     for name in ("q-3", "q-4"):  # so no orphan notice helps the reviewer
+        (repo / f".evalpin/recordings/qa/{name}.json").unlink()
+    record(repo)
+    assert check(repo) == (0, [CASES_CHANGED])
+    lines: list[str] = []
+    config = repo / "evalpin.yaml"
+    run_check(
+        config=config,
+        suites=(),
+        base_ref="origin/main",
+        report_md=None,
+        emit=lines.append,
+        environ={},
+    )
+    assert "       qa: 2 of 4 cases are removed: q-3, q-4" in lines
+
+
+def test_removed_cases_with_no_gate_show_both_numbers(repo: Path) -> None:
+    """The section is only about gates, so the warning stays."""
+    config = repo / "evalpin.yaml"
+    text = config.read_text(encoding="utf-8")
+    config.write_text(text.replace(", gate: {min: 0.1, max_drop: 0.05}", ""), encoding="utf-8")
+    record(repo)
+    commit(repo, "no gate")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    write_cases(repo / "cases/qa.jsonl", {"q-1": "ok", "q-2": "ok"})
+    for name in ("q-3", "q-4"):
         (repo / f".evalpin/recordings/qa/{name}.json").unlink()
     record(repo)
     assert check(repo) == (

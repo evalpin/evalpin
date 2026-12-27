@@ -70,7 +70,7 @@ The output has these parts, in this order:
    [Changed grades](#changed-grades).
 6. The suites with no scores, because one of their recordings is stale or missing.
 7. The [notices and warnings](#notices-and-warnings), and the changed recordings.
-8. The next step after `next:`, if the check fails.
+8. The next step after `next:`, if the check fails or if `--write-scores` writes a new score file.
 9. The result, for example `result: exit 0 OK`. The codes are in [Exit codes](#exit-codes).
 
 A script can use the exit code, the line that starts with `result:`, and the
@@ -108,7 +108,8 @@ can be a part of the change, and then the change is different in each case. More
 suite with the same changed fields become one block with one example.
 
 A wrong reply is a reply with the score 0. If `max` is the only limit in the gate, it is a reply with a score
-above 0. The output shows a maximum of 60 characters of each text.
+above 0. For a [`regex`](#graders) grader, the line says `does not match the pattern` or `matches the pattern`, and
+not the `expected` text. The output shows a maximum of 60 characters of each text.
 
 Errors go to stderr. All other lines go to stdout.
 
@@ -281,7 +282,7 @@ the table are about the report, so they are only in the output, after the result
 | `warning: <suite>/<grader>: the grader and <number> replies changed together; no comparison shows if the replies are worse` | Change the judge and the prompt in two pull requests. |
 | `warning: <suite>/<grader>: the grades come from <number> models: <names>` | The model names are those of the provider. The `model` of the judge can be an alias, and the provider can move it. |
 | `warning: <suite>/<grader>: <number> grades come from a different model than on the base: was <name>, now <name>` | The scores are perhaps not comparable. |
-| `warning: <suite>/<grader>: the number of cases changed: base <number>, now <number>` | The change added or removed cases. This alone can change the score. |
+| `warning: <suite>/<grader>: the number of cases changed: base <number>, now <number>` | The change added or removed cases. This alone can change the score. If [Gate weakened](#gate-weakened) shows removed cases of the suite, this line is not there. |
 | `notice: cases file changed: <path>` | The file is different from the base branch. Look for removed cases and changed `expected` values. |
 | `notice: recordings changed from the base: <list>` | The number and the names of the modified and deleted recordings, and the number of added ones. The report has a section for them. |
 | `notice: the replies on the base are not known (<number>): <names>` | evalpin cannot read these recordings on the base branch, so it cannot compare the replies. |

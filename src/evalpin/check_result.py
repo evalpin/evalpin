@@ -73,11 +73,17 @@ class ReplyChange:
 
 @dataclass(frozen=True, slots=True)
 class WrongReply:
-    """A wrong reply of a metric that fails. ``now_wrong``: it was right on the base."""
+    """A wrong reply of a metric that fails. ``now_wrong``: it was right on the base.
+
+    ``expected`` is ``None`` if no grader that compares with it failed. ``rules`` says what is wrong
+    for a ``regex`` grader.
+    """
 
     label: str
     reply: Reply
     now_wrong: bool
+    expected: str | None = None
+    rules: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -206,7 +212,7 @@ class SuiteResult:
 
     ``replies`` maps each case id to its reply. A case with no fresh recording is not in it.
     ``judges`` is the number of graders that have a recording for each case. ``grades`` maps the id
-    of such a grader to the grade of each case.
+    of such a grader to the grade of each case. ``patterns`` has the ids of the ``regex`` graders.
     """
 
     name: str
@@ -215,6 +221,13 @@ class SuiteResult:
     replies: Mapping[str, Reply]
     judges: int = 0
     grades: Mapping[str, Mapping[str, JudgeGrade]] = field(default_factory=dict)
+    patterns: frozenset[str] = frozenset()
+
+    def rule(self, item: GatedMetric) -> str | None:
+        """Return what is wrong with a wrong reply of a ``regex`` grader. It uses no expected text."""
+        if item.metric.grader_id not in self.patterns:
+            return None
+        return "matches the pattern" if item.lower_is_better else "does not match the pattern"
 
     @property
     def recording_count(self) -> int:
@@ -338,11 +351,17 @@ class CheckResult:
             for item in suite.scored:
                 if item.result != "FAIL" or item.metric.grader_id in suite.grades:
                     continue  # a judge has ``bad_grades``
-                lost = self.lost_cases(item)
+                lost, rule = self.lost_cases(item), suite.rule(item)
                 for case_id in self.wrong_cases(item):
-                    label = f"{suite.name}/{case_id}"
-                    now_wrong = case_id in lost or (label in found and found[label].now_wrong)
-                    found[label] = WrongReply(label, suite.replies[case_id], now_wrong)
+                    label, reply = f"{suite.name}/{case_id}", suite.replies[case_id]
+                    old = found.get(label, WrongReply(label, reply, now_wrong=False))
+                    found[label] = WrongReply(
+                        label,
+                        reply,
+                        old.now_wrong or case_id in lost,
+                        old.expected if rule else reply.expected,
+                        tuple(dict.fromkeys((*old.rules, rule))) if rule else old.rules,
+                    )
         return tuple(sorted(found.values(), key=lambda item: not item.now_wrong))
 
     @property
