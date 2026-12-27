@@ -40,6 +40,8 @@ MAX_BYTES: Final = 16 * MIB
 MAX_REQUEST_BYTES: Final = 7 * MIB
 EDITED_BY_HAND: Final = "file edited by hand"
 REQUEST_CHANGED: Final = "request changed"
+# The start of the reason. The problem of the answer comes after ": ".
+NO_VALID_GRADE: Final = "no valid grade"
 KEY_VERSION_CHANGED: Final = "key_version changed; all recordings are stale; see CHANGELOG"
 _LONE_SURROGATE: Final = re.compile("[\ud800-\udfff]")
 
@@ -319,8 +321,8 @@ def classify(path: Path, expected_key: str) -> Status:
     return Fresh(recording)
 
 
-def find_orphans(suite_dir: Path, case_ids: Collection[str]) -> tuple[Path, ...]:
-    """Return the recording files in ``suite_dir`` whose case id is not in ``case_ids``.
+def find_orphans(suite_dir: Path, used: Collection[str]) -> tuple[Path, ...]:
+    """Return the recording files in ``suite_dir`` whose name (without ``.json``) is not in ``used``.
 
     A symbolic link in the path raises ``ConfigError`` (exit 2). A folder that does not exist,
     or a file in the place of a folder of the path, has no orphans.
@@ -337,5 +339,5 @@ def find_orphans(suite_dir: Path, case_ids: Collection[str]) -> tuple[Path, ...]
             ]
     except (FileNotFoundError, NotADirectoryError):
         return ()
-    known = set(case_ids)
+    known = set(used)
     return tuple(suite_dir / name for name in sorted(names) if name[: -len(".json")] not in known)

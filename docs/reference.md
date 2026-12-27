@@ -186,8 +186,9 @@ An object of `suites` has the keys `name`, `case_count`, and `metrics`. An objec
 | `no_gate` | The config has no gate for the metric. |
 | `skipped` | The suite has no score, because one of its recordings is stale or missing. |
 
-An object of `stale` or `missing` has the keys `suite`, `case_id`, `kind`, and `grader_id`. The value of `kind`
-is `completion`, and `grader_id` is `null`. An object of `stale` also has these keys:
+An object of `stale` or `missing` has the keys `suite`, `case_id`, `kind`, and `grader_id`. For the reply of a
+case, `kind` is `completion` and `grader_id` is `null`. For the grade of a judge, `kind` is `grading` and
+`grader_id` is the id of the [`llm-rubric`](#llm-rubric) grader. An object of `stale` also has these keys:
 
 <!-- json: stale -->
 | Key | Value |
@@ -204,6 +205,7 @@ is `completion`, and `grader_id` is `null`. An object of `stale` also has these 
 | `request_changed` | The request is different from the request in the recording. `changes` shows the difference. |
 | `key_version_changed` | A different version of the request key made the recording. |
 | `edited_by_hand` | Somebody changed the recording file. |
+| `no_valid_grade` | The recorded answer of a judge has no valid score. `message` has the cause. |
 | `unreadable` | evalpin cannot read the recording. `message` has the cause. |
 
 A later version of evalpin can add a word, so a reader must accept a `reason` that it does not know.

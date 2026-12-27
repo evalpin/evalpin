@@ -162,7 +162,9 @@ def test_the_object_params_example(tmp_path: Path) -> None:
 
 
 def test_the_fingerprint_example(tmp_path: Path) -> None:
-    grader = build_grader(config.load_project(write_project(tmp_path)).suites[0].suite.graders[0])
+    entry = config.load_project(write_project(tmp_path)).suites[0].suite.graders[0]
+    assert isinstance(entry, config.ExactGraderConfig)
+    grader = build_grader(entry)
     data = json.loads(EXAMPLES["fingerprint"])
     metric = json.loads(EXAMPLES["scores"])["suites"]["math"]["metrics"]["exact-answer"]
     fingerprint = grader_fingerprint(grader.type_name, grader.grader_id, grader.fingerprint_data())

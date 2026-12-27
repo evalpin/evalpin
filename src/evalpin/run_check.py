@@ -25,6 +25,8 @@ from evalpin.check_result import (
 from evalpin.check_text import path_list, plain_lines
 from evalpin.config import (
     Case,
+    FakeProviderConfig,
+    LlmRubricGraderConfig,
     Project,
     ProviderConfig,
     SuiteConfig,
@@ -40,10 +42,12 @@ from evalpin.errors import (
     KeyMaterialError,
     UsageError,
 )
-from evalpin.graders import build_grader
+from evalpin.graders import LlmRubricGrader, build_grader, build_judge
+from evalpin.graders.rubric import Grade, InvalidGradeError
 from evalpin.keys import build_key_material, request_key
 from evalpin.messages import JsonValue, Message
 from evalpin.recordings import (
+    NO_VALID_GRADE,
     REQUEST_CHANGED,
     Fresh,
     Missing,
@@ -63,6 +67,7 @@ from evalpin.scoring import (
     UnscoredMetric,
     apply_gate,
     gate_units,
+    metric_score,
     score_metric,
 )
 from evalpin.stale import Change, find_changes
@@ -97,21 +102,71 @@ class EvaluatedCase:
 
 
 @dataclass(frozen=True, slots=True)
+class PreparedGrade:
+    """The request to the judge for one reply, its key, and the path of its recording."""
+
+    case: PreparedCase
+    config: LlmRubricGraderConfig
+    provider: ProviderConfig
+    grader: LlmRubricGrader
+    reply: str
+    messages: tuple[Message, ...]
+    material: dict[str, JsonValue]
+    request_key: str
+    path: Path
+
+    @property
+    def name(self) -> str:
+        """Return ``<case id>.<grader id>``, the name of the recording."""
+        return grade_name(self.case.case.id, self.config.id)
+
+    @property
+    def label(self) -> str:
+        """Return ``<suite>/<case id>.<grader id>``."""
+        return f"{self.case.suite.name}/{self.name}"
+
+
+@dataclass(frozen=True, slots=True)
+class EvaluatedGrade:
+    """The status of the recording of one grade, and the grade if it is valid.
+
+    ``problem`` says why the recorded answer has no valid score. The status is then stale.
+    """
+
+    prepared: PreparedGrade
+    status: Status
+    grade: Grade | None = None
+    problem: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class Evaluation:
-    """The status of every case, and the metrics of each suite that has only fresh cases."""
+    """The status of every case, and the metrics of each suite that has only fresh recordings.
+
+    ``grades`` has the grades of the judges for each fresh reply. The other replies are not known.
+    """
 
     cases: tuple[EvaluatedCase, ...]
     metrics: tuple[MetricScore, ...]
+    grades: tuple[EvaluatedGrade, ...] = ()
 
     @property
-    def stale(self) -> tuple[tuple[PreparedCase, Stale], ...]:
-        """Return the stale cases in config order."""
-        return tuple((c.prepared, c.status) for c in self.cases if isinstance(c.status, Stale))
+    def _recordings(self) -> tuple[EvaluatedCase | EvaluatedGrade, ...]:
+        return (*self.cases, *self.grades)
 
     @property
-    def missing(self) -> tuple[PreparedCase, ...]:
-        """Return the cases with no recording, in config order."""
-        return tuple(c.prepared for c in self.cases if isinstance(c.status, Missing))
+    def stale(self) -> tuple[tuple[PreparedCase | PreparedGrade, Stale], ...]:
+        """Return the stale recordings: the cases in config order, and then the grades."""
+        return tuple(
+            (item.prepared, item.status)
+            for item in self._recordings
+            if isinstance(item.status, Stale)
+        )
+
+    @property
+    def missing(self) -> tuple[PreparedCase | PreparedGrade, ...]:
+        """Return the cases and the grades with no recording, in the same order."""
+        return tuple(i.prepared for i in self._recordings if isinstance(i.status, Missing))
 
     @property
     def scored_suites(self) -> tuple[str, ...]:
@@ -153,8 +208,49 @@ def prepare(project: Project) -> tuple[PreparedCase, ...]:
     return tuple(prepared)
 
 
+def grade_name(case_id: str, grader_id: str) -> str:
+    """Return the name of the recording of a grade. No id has a dot, so it is never a case id."""
+    return f"{case_id}.{grader_id}"
+
+
+def prepare_grades(project: Project, case: PreparedCase, reply: str) -> list[PreparedGrade]:
+    """Build the request to each judge of the suite for one reply. Read no recording."""
+    prepared: list[PreparedGrade] = []
+    root, suite = project.loaded.root, case.suite
+    for config in suite.judges:
+        provider = project.loaded.config.providers[config.provider]
+        grader = build_judge(config, provider)
+        name = grade_name(case.case.id, config.id)
+        try:
+            messages = grader.messages(case.case, case.messages, reply)
+            material = grader.key_material(messages)
+            key = request_key(material)
+        except KeyMaterialError as exc:
+            raise KeyMaterialError(
+                "the request has no valid key", where=f"{suite.name}/{name}", why=exc.what
+            ) from exc
+        path = paths.recording_path(root, suite.name, name)
+        prepared.append(
+            PreparedGrade(case, config, provider, grader, reply, messages, material, key, path)
+        )
+    return prepared
+
+
+def evaluate_grade(prepared: PreparedGrade) -> EvaluatedGrade:
+    """Compare a grade with its recording, and read the score from the recorded answer."""
+    status = classify(prepared.path, prepared.request_key)
+    if not isinstance(status, Fresh):
+        return EvaluatedGrade(prepared, status)
+    try:
+        grade = prepared.grader.grade(status.recording.response.text, prepared.reply)
+    except InvalidGradeError as exc:
+        stale = Stale(f"{NO_VALID_GRADE}: {exc.problem}", status.recording)
+        return EvaluatedGrade(prepared, stale, problem=exc.problem)
+    return EvaluatedGrade(prepared, status, grade)
+
+
 def evaluate(project: Project) -> Evaluation:
-    """Compare every case with its recording, and score each suite that has only fresh cases.
+    """Compare every case with its recording, and score each suite that has only fresh recordings.
 
     A suite with a stale or missing recording gets no metrics, because partial scores can
     mislead. This function reads recordings and writes nothing.
@@ -168,16 +264,43 @@ def evaluate(project: Project) -> Evaluation:
         if isinstance(item.status, Fresh):
             texts = outputs[item.prepared.suite.name]
             texts[item.prepared.case.id] = item.status.recording.response.text
+    grades = tuple(
+        evaluate_grade(prepared)
+        for item in evaluated
+        if isinstance(item.status, Fresh)
+        for prepared in prepare_grades(project, item.prepared, item.status.recording.response.text)
+    )
     metrics: list[MetricScore] = []
     for files in project.suites:
-        name = files.suite.name
-        if len(outputs[name]) != len(files.cases):
-            continue
-        metrics.extend(
-            score_metric(name, build_grader(grader), files.cases, outputs[name], gate=grader.gate)
-            for grader in files.suite.graders
-        )
-    return Evaluation(cases=evaluated, metrics=tuple(metrics))
+        metrics.extend(_suite_metrics(files, outputs[files.suite.name], grades))
+    return Evaluation(cases=evaluated, metrics=tuple(metrics), grades=grades)
+
+
+def _suite_metrics(
+    files: SuiteFiles, outputs: Mapping[str, str], grades: Sequence[EvaluatedGrade]
+) -> list[MetricScore]:
+    """Score a suite. The list is empty if a reply or a grade of the suite is not there."""
+    suite = files.suite
+    own = [item for item in grades if item.prepared.case.suite.name == suite.name]
+    if len(outputs) != len(files.cases) or any(item.grade is None for item in own):
+        return []
+    metrics: list[MetricScore] = []
+    for config in suite.graders:
+        if isinstance(config, LlmRubricGraderConfig):
+            mine = [item for item in own if item.prepared.config.id == config.id]
+            scores = [(item.prepared.case.case.id, item.grade.score) for item in mine if item.grade]
+            metrics.append(metric_score(suite.name, mine[0].prepared.grader, scores, config.gate))
+        else:
+            grader = build_grader(config)
+            metrics.append(score_metric(suite.name, grader, files.cases, outputs, config.gate))
+    return metrics
+
+
+def _recording_names(files: SuiteFiles) -> list[str]:
+    """Return the name of each recording that the suite uses, without ``.json``."""
+    names = [case.id for case in files.cases]
+    names += [grade_name(case.id, j.id) for case in files.cases for j in files.suite.judges]
+    return names
 
 
 @dataclass(frozen=True, slots=True)
@@ -233,9 +356,9 @@ def _used_first(
     """
     folder = os.fsencode(prefix).decode("utf-8", errors="replace")  # as in the changed paths
     used = {
-        f"{folder}{paths.recording_path(Path(), files.suite.name, case.id).as_posix()}"
+        f"{folder}{paths.recording_path(Path(), files.suite.name, name).as_posix()}"
         for files in project.suites
-        for case in files.cases
+        for name in _recording_names(files)
     }
     return tuple(sorted(changed, key=lambda c: (c.path not in used, c.status == "A", c.path)))
 
@@ -301,6 +424,8 @@ def _reply_change(prepared: PreparedCase, before: str, after: str) -> ReplyChang
     lost: list[str] = []
     better = False
     for config in prepared.suite.graders:
+        if isinstance(config, LlmRubricGraderConfig):
+            continue  # the grade of the old reply is not known here
         grader = build_grader(config)
         old = grader.score(prepared.case, before).score
         new = grader.score(prepared.case, after).score
@@ -311,7 +436,7 @@ def _reply_change(prepared: PreparedCase, before: str, after: str) -> ReplyChang
     return ReplyChange(prepared.label, move, before, after, tuple(lost))
 
 
-def _stale_recording(prepared: PreparedCase, status: Stale) -> StaleRecording:
+def _stale_recording(prepared: PreparedCase | PreparedGrade, status: Stale) -> StaleRecording:
     """Return the reason, and for a changed request also the changed fields."""
     changes: tuple[Change, ...] = ()
     if status.reason == REQUEST_CHANGED and status.recording is not None:
@@ -343,6 +468,7 @@ def _suite_results(
                 for grader in files.suite.graders
             ),
             replies[files.suite.name],
+            len(files.suite.judges),
         )
         for files in project.suites
     )
@@ -401,7 +527,7 @@ def orphan_recordings(project: Project, *, all_suites: bool) -> list[Path]:
     orphans = [
         path
         for files in project.suites
-        for path in find_orphans(folder / files.suite.name, {case.id for case in files.cases})
+        for path in find_orphans(folder / files.suite.name, _recording_names(files))
     ]
     if all_suites:
         for removed in removed_suite_dirs(project):
@@ -501,6 +627,18 @@ def _not_checked_notes(project: Project, not_checked: Sequence[str]) -> list[Not
     return [_notice(f"{count}; not checked {path_list(not_checked)}")]
 
 
+def _fake_judge_notes(project: Project) -> list[Note]:
+    """Return a notice for each judge that is no model, if the replies are from a live model."""
+    providers = project.loaded.config.providers
+    return [
+        _notice(f"{files.suite.name}/{judge.id}: the judge is a `fake` provider, and not a model")
+        for files in project.suites
+        if not isinstance(providers[files.suite.provider], FakeProviderConfig)
+        for judge in files.suite.judges
+        if isinstance(providers[judge.provider], FakeProviderConfig)
+    ]
+
+
 def _finish_reason_notes(evaluation: Evaluation) -> list[Note]:
     """Return a notice with the replies that did not end in the normal way, for example a cut one.
 
@@ -583,6 +721,7 @@ def collect(project: Project, suites: Sequence[str], ref: str | None) -> CheckRe
             *reply_notes,
             *(_notice(f"removed: {name}") for name in _removed(project, base)),
             *_not_checked_notes(project, not_checked),
+            *_fake_judge_notes(project),
             *_finish_reason_notes(evaluation),
             *orphan_notes,
         ),

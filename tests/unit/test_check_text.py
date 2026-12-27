@@ -228,6 +228,9 @@ def test_case_names_have_the_suite_one_time_and_a_limit() -> None:
     sizes = {"qa": 2, "tone": 30, "one": 1}
     assert case_names(["qa/a", "qa/b", "tone/t"], sizes) == "all 2 cases of qa; tone/t"
     assert case_names(["one/a"], sizes) == "one/a"
+    grades = ["qa/a.fair", "qa/a.kind", "qa/b.fair", "qa/b.kind"]
+    assert case_names(grades, sizes) == "all 2 grades of qa/fair; all 2 grades of qa/kind"
+    assert case_names(["qa/a", "qa/b.fair"], sizes) == "qa/a; qa/b.fair"
     many = case_names([f"tone/t-{n}" for n in range(22)], sizes)
     assert many.startswith("tone/t-0, t-1, ")
     assert many.endswith(", t-19 and 2 more")

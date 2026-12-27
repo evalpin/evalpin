@@ -20,6 +20,7 @@ from evalpin.config import (
     ContainsOptions,
     ExactGraderConfig,
     FakeProviderConfig,
+    LlmRubricGraderConfig,
     OpenAICompatibleProviderConfig,
     format_loc,
     load_config,
@@ -596,12 +597,12 @@ def test_negative_price_is_rejected(tmp_path: Path) -> None:
     assert issue.path == "providers.demo.prices.gpt.input_per_mtok"
 
 
-@pytest.mark.parametrize("grader_type", ["llm-rubric", "regex", "Exact", "1", "[exact]"])
+@pytest.mark.parametrize("grader_type", ["rubric", "regex", "Exact", "1", "[exact]"])
 def test_unknown_grader_type(tmp_path: Path, grader_type: str) -> None:
     text = mutated("type: exact", f"type: {grader_type}")
     issue = single_issue(load_error(write_project(tmp_path, text)))
     assert issue.path == "suites[0].graders[0].type"
-    assert issue.problem == "Input should be 'exact' or 'contains'"
+    assert issue.problem == "Input should be 'exact', 'contains' or 'llm-rubric'"
 
 
 def test_grader_that_is_not_a_mapping(tmp_path: Path) -> None:
@@ -998,3 +999,55 @@ def test_version_true_gives_the_plain_message(tmp_path: Path) -> None:
         load_error(write_project(tmp_path, mutated("version: 1", "version: true")))
     )
     assert issue.problem == "Input should be 1"
+
+
+JUDGE = """\
+      - id: tone
+        type: llm-rubric
+        provider: demo
+        model: judge-1
+        params: {temperature: 0}
+        options: {rubric: 'Is it polite?'}
+"""
+
+
+def test_rubric_grader_with_its_defaults(tmp_path: Path) -> None:
+    grader = load_config(write_project(tmp_path, MINIMAL + JUDGE)).config.suites[0].graders[1]
+    assert isinstance(grader, LlmRubricGraderConfig)
+    assert (grader.provider, grader.model, grader.options.scale) == ("demo", "judge-1", 5)
+    assert grader.params == {"temperature": 0}
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "path"),
+    [
+        ("provider: demo", "provider: other", "provider"),
+        ("provider: demo", "provider: ''", "provider"),
+        ("        provider: demo\n", "", "provider"),
+        ("model: judge-1", "model: ''", "model"),
+        ("model: judge-1", "model: ' '", "model"),
+        ("        model: judge-1\n", "", "model"),
+        ("{temperature: 0}", "{'n': 2}", "params.n"),
+        ("{temperature: 0}", "{stream: true}", "params.stream"),
+        ("{temperature: 0}", "{tools: []}", "params.tools"),
+        ("{temperature: 0}", "{service_tier: flex}", "params.service_tier"),
+        ("{temperature: 0}", "{model: x}", "params.model"),
+        ("{temperature: 0}", "{messages: []}", "params.messages"),
+        ("{temperature: 0}", "{max_tokens: '9'}", "params.max_tokens"),
+        ("{rubric: 'Is it polite?'}", "{rubric: ' '}", "options.rubric"),
+        ("{rubric: 'Is it polite?'}", "{scale: 5}", "options.rubric"),
+        ("        options: {rubric: 'Is it polite?'}\n", "", "options"),
+        ("polite?'}", "polite?', scale: 1}", "options.scale"),
+        ("polite?'}", "polite?', scale: 11}", "options.scale"),
+        ("polite?'}", "polite?', scale: true}", "options.scale"),
+        ("id: tone", "id: g1", "id"),
+        ("id: tone", "id: con", "id"),
+        ("id: tone", "id: a.b", "id"),
+    ],
+)
+def test_the_rules_of_a_judge(tmp_path: Path, old: str, new: str, path: str) -> None:
+    """Only the judge has the problem, and the suite is correct."""
+    assert JUDGE.count(old) == 1
+    text = MINIMAL + JUDGE.replace(old, new)
+    issue = single_issue(load_error(write_project(tmp_path, text)))
+    assert issue.path == f"suites[0].graders[1].{path}"
