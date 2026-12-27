@@ -145,6 +145,19 @@ def test_a_higher_max_is_weaker_and_a_lower_one_is_not(project: Project) -> None
     assert project.weaker(code=1) == []
 
 
+def test_a_change_to_only_max_names_the_removed_limits(project: Project) -> None:
+    """It turns the direction too: with ``max`` as the only limit, a lower score is better."""
+    project.write("{min: 0.5, max_drop: 0.05}")
+    project.record()
+    project.commit()
+    project.write("{max: 1}")
+    project.record()
+    assert project.weaker() == [
+        "qa/tone: min is removed: was 0.5000",
+        "qa/tone: max_drop is removed: was 0.0500",
+    ]
+
+
 def test_a_removed_gate_has_a_line_for_each_limit(project: Project) -> None:
     project.write()
     config = project.root / "evalpin.yaml"

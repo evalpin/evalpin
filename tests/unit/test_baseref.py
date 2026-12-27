@@ -994,3 +994,17 @@ def test_git_gets_no_name_of_a_file_on_its_standard_input(
 def test_an_object_that_git_does_not_have_is_left_out() -> None:
     output = b"aa blob 3\nx\ny\nbb missing\ncc blob 0\n\n"
     assert baseref._batch_contents(output) == {b"aa": b"x\ny", b"cc": b""}
+
+
+def test_list_base_folder_has_the_regular_files_of_one_folder_only(repo: Path) -> None:
+    folder = "project/.evalpin/recordings/qa"
+    for name in ("q-1.json", "q-2.json", "sub/q-3.json"):
+        _write(repo, f"{folder}/{name}", b"{}")
+    _write(repo, "project/.evalpin/recordings/qa-2/q-4.json", b"{}")
+    (repo / folder / "q-5.json").symlink_to("q-1.json")
+    commit = _commit_all(repo, "recordings", 7)
+    (repo / folder / "q-2.json").unlink()  # the commit counts, and not the worktree
+    base = baseref.resolve_commit(repo / "project", commit)
+    names = baseref.list_base_folder(repo / "project", base, ".evalpin/recordings/qa")
+    assert names == ["q-1.json", "q-2.json"]
+    assert baseref.list_base_folder(repo / "project", base, ".evalpin/recordings/no") == []
