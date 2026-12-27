@@ -246,3 +246,30 @@ def test_the_json_report_names_the_grader(tmp_path: Path) -> None:
     assert {key: stale[key] for key in ("case_id", *grade)} == {**grade, "case_id": "q-1"}
     assert stale["reason"] == "no_valid_grade"
     assert stale["stored_key"] == stale["current_key"]
+
+
+def test_write_scores_needs_all_grades_of_a_suite(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = project(tmp_path)
+    record(config, [score(5), score(3)])
+    file = paths.score_file_path(tmp_path)
+    before = file.read_bytes()
+    config.write_text(CONFIG.replace("min: 0.6", "min: 0.7"), encoding="utf-8")
+
+    grade = tmp_path / ".evalpin/recordings/qa/q-2.tone.json"
+    kept = grade.read_bytes()
+    grade.unlink()
+    code = main(["check", "--write-scores", "--config", str(config)])
+    out, err = capsys.readouterr()
+    assert (code, file.read_bytes()) == (3, before), out + err
+    assert "the score file keeps the old scores" in out + err
+
+    grade.write_bytes(kept)
+    assert check(config, capsys)[0] == 3  # the gate in the score file is the old one
+    code = main(["check", "--write-scores", "--config", str(config)])
+    out, err = capsys.readouterr()
+    assert code == 0, out + err
+    metric = json.loads(file.read_text("utf-8"))["suites"]["qa"]["metrics"]["tone"]
+    assert metric["gate"] == {"min_e4": 7000}
+    assert check(config, capsys)[0] == 0
