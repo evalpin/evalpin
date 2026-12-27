@@ -1,8 +1,8 @@
 """``record --prune``: delete the recordings that no case uses, and nothing else.
 
 A file of a user must never go by mistake. So a file goes only if evalpin can read it as a
-recording, and only if it did not change after the list was made. Each other file stays, and a
-warning names it. No folder goes, also if it is empty then.
+recording, and only if it is an orphan with the same state at the start and at the end of the run.
+Each other file stays. No folder goes, also if it is empty then.
 """
 
 import os
@@ -44,15 +44,19 @@ class Orphans:
         emit(Pruned(self._names(list(self.recordings)), deleted=False))
         self._warn([], emit)
 
-    def delete(self, emit: _Emit) -> None:
-        """Delete the recordings and name each of them, also if an error stops this."""
+    def delete(self, again: "Orphans", emit: _Emit) -> None:
+        """Delete the recordings and name each of them, also if an error stops this.
+
+        ``again`` is the list after the calls. A run can take long, so a case can be back in the
+        cases file. Its recording is not in the new list, and it stays.
+        """
         gone: list[Path] = []
         changed: list[Path] = []
         try:
             for path, state in self.recordings.items():
                 paths.refuse_symlinks(path.parent)
                 now = _state(path)
-                if now == state:
+                if now == state == again.recordings.get(path):
                     path.unlink()
                     gone.append(path)
                 elif now is not None:
@@ -69,9 +73,9 @@ class Orphans:
 
     def _warn(self, changed: list[Path], emit: _Emit) -> None:
         for text, found in (
-            ("not deleted, because they changed during the run", changed),
-            ("not deleted, because evalpin cannot read them as a recording", self.others),
-            ("temporary files of a run that was stopped. Delete them yourself", self.temporary),
+            ("not deleted, because the files or the cases changed during the run", changed),
+            ("not deleted, because they are not the recording of a case", self.others),
+            ("temporary files. If no other run is active, delete them", self.temporary),
         ):
             if found:
                 emit(Warned(f"{text} {path_list(self._names(found))}"))
@@ -112,7 +116,7 @@ def _temporary_files(folder: Path) -> list[Path]:
 
 
 def find(project: Project, *, all_suites: bool) -> Orphans:
-    """Find the orphans, as ``check`` does, before the first call. Delete nothing."""
+    """Find the orphans, as ``check`` does. Delete nothing."""
     root = project.loaded.root
     try:
         found = {path: _state(path) for path in orphan_recordings(project, all_suites=all_suites)}

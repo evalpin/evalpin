@@ -204,9 +204,14 @@ folders of the selected suites.
 - `--prune` is a usual run that also deletes files at its end. It prints the path of each deleted file. A run that
   stops deletes nothing. With `--suite`, it looks only in the folders of the selected suites. To see the files and
   delete nothing, add `--dry-run`.
-- `--prune` deletes a file only if evalpin can read it as a recording and it did not change during the run. Each
-  other `.json` file stays, and a warning names it, also a temporary file of a run that was stopped. A folder stays,
-  also if it is empty then.
+- `--prune` deletes a file only if it has the name of a case and evalpin can read it as a recording. Before the
+  delete, `record` reads the config and the cases again. If a case uses the recording then, or if the file changed
+  during the run, it stays. If the config or the cases have an error then, `record` deletes nothing (exit 2).
+- All other files and all folders stay. In the folder of a suite, a warning names the other files with a name in
+  `.json`, and the temporary files. A link or a folder in the place of a recording has no warning. A warning names
+  at most 20 files.
+- `--prune` also deletes the recordings of another config in the same folder, because no case of this config uses
+  them. Use [one folder for each config](#files-of-a-project).
 - `record` does not apply the gate. Run `evalpin check` after it.
 
 The output has these parts:

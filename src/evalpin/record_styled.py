@@ -233,7 +233,7 @@ class TerminalOutput(RecordOutput):
         title, text = _headline(self, code, error)
         if error is not None and self._error_width is not None:
             text = ""  # the error comes next on the same screen
-        step = self.progress.next_step
+        step = self.progress.next_step(code)
         parts = [
             first_rows(self._width, state.symbol, state.word, state.tone, title, text),
             self._suite_rows(state),
@@ -369,6 +369,6 @@ class LogOutput(RecordOutput):
                 score = format_units(metric.score_e4)
                 rows.append(Text.assemble(log_label("SCORE", NEUTRAL.log), (name + score, bold)))
             rows.append(Text())
-        if (step := self.progress.next_step) is not None:
+        if (step := self.progress.next_step(code)) is not None:
             rows += [Text.assemble(log_label("NEXT", paint.LOG_ACCENT), f" {step}"), Text()]
         return list(paint.to_ansi(rows))

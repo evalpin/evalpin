@@ -112,9 +112,10 @@ class Progress:
             total.has_usage = total.has_usage or calls.has_usage
         return total
 
-    @property
-    def next_step(self) -> str | None:
-        """Return what to do after a complete run that changed a file."""
+    def next_step(self, code: int) -> str | None:
+        """Return what to do after a complete run that changed a file. An error has its own fix."""
+        if code != ExitCode.OK:
+            return None
         pruned = self.pruned is not None and self.pruned.deleted and bool(self.pruned.names)
         changed = self.scored is not None and (
             self.scored.changed or self.total.written > 0 or pruned
@@ -219,7 +220,7 @@ class RecordOutput:
 
     def last_lines(self, code: int, error: EvalpinError | None) -> list[str]:
         """Return the lines of ``finish``."""
-        del code, error  # the plain text has them in the lines that come after this
+        del error  # the plain text has it in the lines that come after this
         total = self.progress.total
         lines: list[str] = []
         if total.calls:
@@ -231,7 +232,7 @@ class RecordOutput:
             for name, metric in zip(names, metrics, strict=True):
                 lines.append(f"score  {name:<{width}}  {format_units(metric.score_e4)}")
             lines.append("")
-        if (step := self.progress.next_step) is not None:
+        if (step := self.progress.next_step(code)) is not None:
             lines += [f"next: {step}", ""]
         return lines
 

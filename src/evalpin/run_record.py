@@ -520,7 +520,8 @@ def run_record(
 
     ``dry_run`` stops after the estimate: no call, no file, and no folder.
 
-    ``prune`` deletes the orphan recordings at the end, so a run that stops deletes nothing.
+    ``prune`` deletes the orphan recordings at the end, so a run that stops deletes nothing. It
+    loads the project again before that, and deletes only the files that are orphans both times.
 
     A run that stops (exit 4 or 5) does not write the score file. It keeps its recordings, and
     ``emit`` gets ``CallsEnded`` for each run that starts to call.
@@ -582,7 +583,9 @@ def run_record(
     written = _call_all(plan, worst_cases, ledger, environ, emit) if planned else 0
     _finish(plan, old_scores, emit)
     if orphans is not None:
-        orphans.delete(emit)
+        # The cases can be different after a long run. An error in them now deletes nothing.
+        project = load_project(config, suites=suites)
+        orphans.delete(record_prune.find(project, all_suites=not suites), emit)
     return RecordResult(
         calls=ledger.attempts, cost_usd=ledger.spent_usd, recordings_written=written
     )

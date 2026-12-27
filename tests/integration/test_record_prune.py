@@ -10,6 +10,7 @@ import pytest
 
 import evalpin.providers
 from evalpin import cli
+from evalpin.providers import ServerError
 from evalpin.providers.fake import FakeProvider
 
 if TYPE_CHECKING:
@@ -148,13 +149,13 @@ def test_a_file_that_is_not_a_recording_stays_with_a_warning(
     lines = capsys.readouterr().out.splitlines()
     first, second = (line for line in lines if line.startswith("warning: "))
     assert first.startswith(
-        "warning: not deleted, because evalpin cannot read them as a recording (8): "
+        "warning: not deleted, because they are not the recording of a case (8): "
     )
     for name in ("notes", "empty", "half", "future", "C", "a b"):
         assert f"{DATA}/one/{name}.json" in first
     assert f"{DATA}/One/a.json" in first
     assert second == (
-        "warning: temporary files of a run that was stopped. Delete them yourself (2): "
+        "warning: temporary files. If no other run is active, delete them (2): "
         f"{DATA}/one/.a.json.0123456789abcdef.tmp, .evalpin/.scores.json.0123456789abcdef.tmp"
     )
     assert sum(line.startswith("result: ") for line in lines) == 1
@@ -207,6 +208,12 @@ class Meddler(FakeProvider):
         path = self.folder / "c.json"
         if self.change == "content":
             path.write_bytes(path.read_bytes() + b"\n")
+        elif self.change == "time":  # the same bytes, written again
+            os.utime(path, ns=(1, 1))
+        elif self.change == "cases":  # the user puts the case back
+            write_project(self.folder.parents[2], {"one": "abcd", "two": "a"})
+        elif self.change == "error":
+            (self.folder.parents[2] / "one.jsonl").write_text("{", encoding="utf-8")
         elif self.change == "link":
             path.rename(self.folder / "moved.txt")
             path.symlink_to("moved.txt")
@@ -218,7 +225,7 @@ class Meddler(FakeProvider):
         return super().complete(request)
 
 
-@pytest.mark.parametrize("change", ["content", "link", "folder", "gone"])
+@pytest.mark.parametrize("change", ["content", "time", "cases", "link", "folder", "gone"])
 def test_a_file_that_changes_during_the_run_stays(
     project: Path,
     change: str,
@@ -231,10 +238,58 @@ def test_a_file_that_changes_during_the_run_stays(
     assert cli.main(["record", "--prune"]) == 0
     out = capsys.readouterr().out
     assert f"DELETE {DATA}/one/c.json" not in out
-    text = f"warning: not deleted, because they changed during the run (1): {DATA}/one/c.json"
+    why = "because the files or the cases changed during the run"
+    text = f"warning: not deleted, {why} (1): {DATA}/one/c.json"
     assert (text in out) == (change != "gone")
     assert os.path.lexists(project / DATA / "one/c.json") == (change != "gone")
     assert not (project / DATA / "old/a.json").exists()
+
+
+@pytest.mark.parametrize("args", [[], ["--suite", "one"]])
+def test_an_error_in_the_cases_after_the_calls_deletes_nothing(
+    project: Path,
+    args: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    write_project(project, {"one": "abd", "two": "a"})
+    meddler = Meddler(project, "error")
+    monkeypatch.setattr(evalpin.providers, "build_provider", lambda *_a, **_k: meddler)
+    assert cli.main(["record", "--prune", *args]) == 2
+    captured = capsys.readouterr()
+    assert captured.err.startswith("error: one.jsonl")
+    assert "DELETE" not in captured.out
+    assert "next:" not in captured.out
+    assert files(project) == KEPT | ORPHANS | {"one/d.json"}
+
+
+@pytest.mark.parametrize(
+    ("error", "code"), [(ServerError("HTTP 500"), 5), (KeyboardInterrupt, 130)]
+)
+def test_a_failed_call_deletes_nothing(
+    project: Path,
+    error: BaseException,
+    code: int,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    write_project(project, {"one": "abd", "two": "a"})
+
+    class Failing(FakeProvider):
+        def complete(self, _request: ProviderRequest) -> ProviderResponse:
+            raise error
+
+    provider = Failing(rules=[], default_reply="x")
+    monkeypatch.setattr(evalpin.providers, "build_provider", lambda *_a, **_k: provider)
+    assert cli.main(["record", "--prune"]) == code
+    assert files(project) == KEPT | ORPHANS
+
+
+def test_a_recording_of_another_config_in_the_folder_goes_too(project: Path) -> None:
+    """The reference says so. Each config needs its own folder."""
+    text = (project / "evalpin.yaml").read_text(encoding="utf-8")
+    (project / "b.yaml").write_text(text.split("  - name: two\n")[0], encoding="utf-8")
+    assert cli.main(["record", "--config", "b.yaml", "--prune"]) == 0
+    assert files(project) == {"one/a.json", "one/b.json"}
 
 
 def test_a_folder_that_becomes_a_link_during_the_run_is_not_followed(
@@ -269,3 +324,4 @@ def test_a_file_that_cannot_be_deleted_is_exit_2_with_one_line(
     assert captured.err.startswith(f"error: cannot delete the recording {DATA}/old/a.json. ")
     assert captured.err.count("\n") == 1
     assert f"DELETE {DATA}/one/c.json\n" in captured.out  # it names what is gone
+    assert "next:" not in captured.out  # the error says what to do
