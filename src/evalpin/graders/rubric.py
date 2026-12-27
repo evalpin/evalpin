@@ -109,6 +109,8 @@ class LlmRubricGrader:
         a score. So a search for an object in the text would find the score of the wrong author.
         For the same reason, an answer that is only a copy of the reply is not valid.
         """
+        if not answer.strip():
+            raise InvalidGradeError("the answer has no text")
         if normalize(answer).strip() == normalize(reply).strip():
             raise InvalidGradeError("the answer is a copy of the reply")
         try:
