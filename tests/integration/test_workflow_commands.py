@@ -116,6 +116,8 @@ def write_prompt(root: Path, content: str) -> None:
 
 
 def _orphan(root: Path) -> None:
+    if sys.platform == "win32":
+        pytest.skip("Windows does not permit this file name")
     (root / f".evalpin/recordings/qa/{EVIL}.json").write_text("{}", encoding="utf-8")
 
 
