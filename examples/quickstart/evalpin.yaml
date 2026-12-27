@@ -3,7 +3,8 @@ version: 1
 
 providers:
   demo:
-    # The fake provider gives scripted replies. The first rule that matches the prompt wins.
+    # The fake provider gives scripted replies. A rule looks only at the last `user` message.
+    # The first rule that matches gives the reply.
     type: fake
     rules:
       - match: capital of France
