@@ -245,7 +245,7 @@ def link_in_checkout(folder: Path) -> Path | None:
     except OSError:  # the read of the config gives the error
         return None
     raise UsageError(
-        f"cannot follow the path {folder}",
+        f"cannot follow the path {folder.as_posix()}",
         why=f"It leaves a git checkout more than {_MAX_LINKS} times, for example because of a "
         "loop of symbolic links",
         fix="Use a path with no link.",
@@ -290,7 +290,7 @@ def _open_part(folder_fd: int, name: str, flags: int, shown: Path) -> int:
         if not is_link:
             raise
         raise OutputLinkError(
-            errno.ELOOP, f"{shown} is a symbolic link, and a pull request can add such a link"
+            errno.ELOOP, f"{shown.as_posix()} is a symbolic link, and a pull request can add such a link"
         ) from None
 
 
