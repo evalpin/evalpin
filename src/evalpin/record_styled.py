@@ -21,6 +21,7 @@ from evalpin.record_events import (
     CallFailed,
     CallRetried,
     CallStarted,
+    GradesPlanned,
     Planned,
     Pruned,
     RecordEvent,
@@ -323,6 +324,8 @@ class LogOutput(RecordOutput):
             case Planned():
                 first, *facts = super().lines(event)
                 return [*paint.to_ansi([Text(first, bold)]), *(safe(fact) for fact in facts)]
+            case GradesPlanned():
+                return super().lines(event)
             case CallDone():
                 name = safe(self._name(event.suite, event.case_id))
                 texts = f"  {tokens_text(event.usage)}  {usd(event.cost_usd)}"

@@ -831,17 +831,20 @@ def _grade_all(
         emit(Warned(f"{call.grade.label}: no valid grade: {cause.problem}"))
         if in_a_row[judge] == _MAX_INVALID:
             raise _no_valid_grades(
-                f"{_MAX_INVALID} answers of the judge {'/'.join(judge)} in a row", invalid, cause
+                f"{_MAX_INVALID} answers in a row of the judge {'/'.join(judge)} have no valid score",
+                invalid,
+                cause,
             )
     if invalid:
-        raise _no_valid_grades(count(len(invalid), "answer") + " of a judge", invalid, cause)
+        answers = count(len(invalid), "answer of a judge has", "answers of a judge have")
+        raise _no_valid_grades(f"{answers} no valid score", invalid, cause)
 
 
 def _no_valid_grades(what: str, invalid: Sequence[str], cause: Exception) -> ProviderFailure:
     return ProviderFailure(
-        f"no valid score in {what}",
+        what,
         cause=cause,
-        why=f"cases {path_list(invalid)}",
+        why=f"grades {path_list(invalid)}",
         fix=(
             "Raise max_tokens of the grader, change the rubric, or remove the case. "
             "Then run record again. It pays for these grades again."

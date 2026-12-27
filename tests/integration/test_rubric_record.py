@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
@@ -357,3 +358,27 @@ def test_the_cost_of_a_grade_is_in_its_recording(project: Project) -> None:
     recording = read_recording(project.root / ".evalpin/recordings/qa/q-1.tone.json")
     assert recording.cost_usd == Decimal("0.0011")
     assert recording.key_material["kind"] == "grading"
+
+
+@pytest.mark.usefixtures("models")
+def test_the_estimate_uses_four_bytes_for_each_token_of_the_reply(project: Project) -> None:
+    def estimate() -> Decimal:
+        found = re.search(r"estimated cost \$([\d.]+)", project.run("record", "--dry-run")[1])
+        assert found is not None
+        return Decimal(found[1])
+
+    small = estimate()
+    project.write(CONFIG.replace("max_tokens: 50", "max_tokens: 60"))
+    # 3 cases: 10 more output tokens for 1 USD, and 40 more input tokens of the judge for 10 USD.
+    assert estimate() - small == Decimal("0.00123")
+
+
+def test_three_answers_in_a_row_stop_the_run_and_name_the_judge(
+    project: Project, models: Models
+) -> None:
+    project.write(cases=5)
+    models.answers = lambda _n: "I refuse."
+    code, text = project.run("record")
+    assert (code, len(models.calls)) == (5, 5 + 3), text
+    assert "error: 3 answers in a row of the judge qa/tone have no valid score." in text
+    assert "grades (3): qa/q-1.tone, qa/q-2.tone, qa/q-3.tone." in text

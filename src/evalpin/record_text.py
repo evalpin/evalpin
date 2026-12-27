@@ -151,10 +151,12 @@ def title_text(plan: Planned) -> str:
     return text
 
 
-def grades_text(event: GradesPlanned) -> str:
-    """Return the calls that are left, when each reply is known."""
-    calls = count(len(event.cases), "call")
-    return f"grades: {calls}, highest possible cost {usd(event.worst_case_usd)} with no retry"
+def grades_text(event: GradesPlanned, plan: Planned | None) -> str:
+    """Return the calls that are left, when each reply is known. With a spend cap, also the cost."""
+    text = f"grades: {count(len(event.cases), 'call')}"
+    if plan is None or plan.cap_usd is None:
+        return text
+    return f"{text}, highest possible cost {usd(event.worst_case_usd)} with no retry"
 
 
 def written_text(total: SuiteCalls) -> str:
@@ -204,7 +206,7 @@ class RecordOutput:
             case Planned():
                 return self._plan_lines(event)
             case GradesPlanned():
-                return [grades_text(event)]
+                return [grades_text(event, self.progress.plan)]
             case CallDone():
                 name = self._name(event.suite, event.case_id)
                 return [f"DONE   {name}  {tokens_text(event.usage)}  {usd(event.cost_usd)}"]

@@ -329,7 +329,7 @@ The output has these parts:
   provider that gets a key in a usual run has a line with its host.
 - If a grade needs a reply that is not known yet, the number of calls is an upper limit, and the cost is an estimate.
   The estimate uses 4 bytes for each token of the reply. When all replies are there, a line that starts with
-  `grades:` shows the real numbers.
+  `grades:` shows the real numbers. The form for a terminal with color does not have this line.
 - A line for each attempt. `DONE` shows the tokens and the cost. `RETRY` shows a failed attempt, and the wait
   before the next one. `STOP` shows a call that gave no recording. The cost of a failed attempt is what the
   provider can bill for it.
