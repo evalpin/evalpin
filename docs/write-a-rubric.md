@@ -113,7 +113,8 @@ evalpin check                # exit 1
 ```
 
 `record` gets the three replies, and then it asks the judge for three grades. `check` fails here on purpose, because
-the gate wants 0.8. It shows a maximum of 5 grades, with the lowest ones first:
+the gate wants 0.8. It shows a maximum of 5 grades, with the lowest ones first. In a terminal, the same lines have
+colors and a different layout:
 
 <!-- output: check -->
 ```text
@@ -166,7 +167,8 @@ STALE  all 3 grades of support/next-step: request changed (- in the recording, +
 `record` keeps the replies, because only the judge changed. It makes only the three grades again.
 
 Do not change the rubric and the prompt in the same pull request. After a change of the rubric, the old and the new
-score are not comparable, and `max_drop` does not apply. Then nothing shows if the new replies are worse.
+score are not comparable, and `max_drop` does not apply. Then the score of the judge does not show if the new
+replies are worse.
 
 ## 7. Use a real model as the judge
 
