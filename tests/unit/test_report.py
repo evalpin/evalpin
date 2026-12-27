@@ -183,6 +183,16 @@ def report(
     )
 
 
+def test_the_row_says_that_max_drop_permits_no_case() -> None:
+    failed = render(report(gated(5000, 7500, max_drop=1000))).decode()
+    assert (
+        "| **FAIL** (over max_drop)<br>one case changes this score by up to 0.2500, which is more "
+        "than max_drop 0.1000 | `qa/exact-answer` |"
+    ) in failed
+    for item in (gated(5000, 7500, max_drop=0), gated(7500, 7500, max_drop=1000)):
+        assert "<br>" not in render(report(item)).decode()
+
+
 def test_golden_report() -> None:
     model = (Change("model", "a", "b"),)
     data = render(
@@ -222,7 +232,7 @@ def test_golden_report() -> None:
 
 | Result | Metric | Score | Base | Change | Needs | min | max_drop |
 |---|---|---|---|---|---|---|---|
-| **FAIL** (over max_drop) | `qa/exact-answer` | 0.8000 | 0.9000 | -0.1000 | 0.8500 | 0.7000 | 0.0500 |
+| **FAIL** (over max_drop)<br>one case changes this score by up to 0.2500, which is more than max_drop 0.0500 | `qa/exact-answer` | 0.8000 | 0.9000 | -0.1000 | 0.8500 | 0.7000 | 0.0500 |
 | PASS | `qa/up` | 1.0000 | 0.9000 | +0.1000 | 0.7000 | 0.7000 | - |
 | **FAIL** (below min) | `qa/low` | 0.6000 | 0.6000 | 0.0000 | 0.7000 | 0.7000 | - |
 | no gate (no base score) | `qa/new` | 0.6000 | - | - | - | - | - |

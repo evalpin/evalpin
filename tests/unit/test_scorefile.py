@@ -566,7 +566,7 @@ def test_differences_fingerprint() -> None:
     committed = file_of({"qa": suite(g=metric(fingerprint=FP_A))})
     calculated = {"qa": suite(g=metric(fingerprint=FP_B))}
     assert differences(committed, calculated, suites=["qa"]) == (
-        f"qa/g: grader_fingerprint is {FP_A} in the file, {FP_B} from the recordings",
+        "qa/g: the config of the grader changed after these scores were written",
     )
 
 

@@ -39,9 +39,13 @@ MAX_REASON: Final = 120
 # blocks than this, of one suite and with the same changed fields, become one block.
 MAX_BLOCKS: Final = 3
 
+_THEN_RECORD: Final = "Then run `evalpin record`, and commit the files in .evalpin/."
 GATE_HINT: Final = (
-    "Correct the prompt, the model settings, or a wrong `expected` text. "
-    "Then run `evalpin record`, and commit the files in .evalpin/."
+    f"Correct the prompt, the model settings, or a wrong `expected` text. {_THEN_RECORD}"
+)
+JUDGE_GATE_HINT: Final = (
+    "Correct the prompt, the model settings, the rubric, or a wrong `expected` text. "
+    f"{_THEN_RECORD}"
 )
 
 GRADE_HINT: Final = "`check` cannot find an edited grade. To check them, run `evalpin record --all` in a trusted place."
@@ -122,7 +126,14 @@ def plain_lines(result: CheckResult) -> list[str]:
 
 def next_step(result: CheckResult) -> str | None:
     """Return what the author of the change must do, or ``None`` if the check passed."""
-    return result.fix or (GATE_HINT if result.findings.gate_failed else None)
+    if result.fix is not None or not result.findings.gate_failed:
+        return result.fix
+    judged = any(
+        item.result == "FAIL" and item.metric.grader_id in suite.grades
+        for suite in result.suites
+        for item in suite.scored
+    )
+    return JUDGE_GATE_HINT if judged else GATE_HINT
 
 
 def result_text(result: CheckResult) -> str:
@@ -192,6 +203,21 @@ def _numbers(item: GatedMetric, *, with_base: bool) -> str:
     return "  ".join(f"{cell:<6}" for cell in (format_units(item.metric.score_e4), *cells)).rstrip()
 
 
+def step_text(item: GatedMetric) -> str | None:
+    """Return a sentence if ``max_drop`` fails and permits no change of one case.
+
+    "Up to", because the step is rounded up: a drop of 1/12 is 0.0833 or 0.0834.
+    """
+    gate, step = item.metric.gate, item.step_over_max_drop_e4
+    if gate is None or step is None:
+        return None
+    what = "one case" if item.metric.case_steps == 1 else "one point"
+    return (
+        f"{what} changes this score by up to {format_units(step)}, "
+        f"which is more than max_drop {units_or_dash(gate.max_drop_e4)}"
+    )
+
+
 def failed_rules(item: GatedMetric, base_ref: str | None) -> list[str]:
     """Return a line for each rule that fails, and for a ``max_drop`` that nothing checks."""
     metric, gate = item.metric, item.metric.gate
@@ -205,6 +231,8 @@ def failed_rules(item: GatedMetric, base_ref: str | None) -> list[str]:
             f"over max_drop: dropped {format_units(-item.delta_e4)} from {base_ref}, "
             f"the limit is {units_or_dash(gate.max_drop_e4)}"
         )
+    if (text := step_text(item)) is not None:
+        reasons.append(text)
     if item.max_drop_skipped and item.not_compared is not None:
         why = _NOT_COMPARED[item.not_compared]
         reasons.append(f"max_drop {units_or_dash(gate.max_drop_e4)} is not checked: {why}")

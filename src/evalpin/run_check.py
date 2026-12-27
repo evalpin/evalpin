@@ -75,6 +75,12 @@ from evalpin.scoring import (
 from evalpin.stale import Change, find_changes
 
 RECORD_HINT = "Run `evalpin record`, then commit the files in .evalpin/."
+GRADE_FIX = "Raise max_tokens of the grader, change the rubric, or remove the case."
+INVALID_GRADE_HINT = (
+    f"A grade has no valid score. {GRADE_FIX} "
+    "Then run `evalpin record`, and commit the files in .evalpin/. "
+    "With no change, the judge can give the same answer, and you pay again."
+)
 WRITE_HINT = "Run `evalpin check --write-scores`, then commit .evalpin/scores.json."
 
 
@@ -857,6 +863,17 @@ def _new_scores(
     return new, notes
 
 
+def _fix(
+    stale: Sequence[StaleRecording], missing: Sequence[str], differences: Sequence[str]
+) -> str | None:
+    """Return the next step if the recordings or the score file are not up to date."""
+    if any(item.reason.startswith(NO_VALID_GRADE) for item in stale):
+        return INVALID_GRADE_HINT
+    if stale or missing:
+        return RECORD_HINT
+    return WRITE_HINT if differences else None
+
+
 def collect(
     project: Project, suites: Sequence[str], ref: str | None, *, new_scores: bool = False
 ) -> CheckResult:
@@ -911,7 +928,7 @@ def collect(
             *orphan_notes,
             *write_notes,
         ),
-        fix=RECORD_HINT if stale or missing else WRITE_HINT if differences else None,
+        fix=_fix(stale, missing, differences),
         reply_changes=reply_changes,
         orphans=orphans,
         not_checked=not_checked,

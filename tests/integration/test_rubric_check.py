@@ -302,6 +302,29 @@ def reports(config: Path) -> tuple[int, str, dict[str, Any]]:
     return code, markdown.read_text(encoding="utf-8"), json.loads(data.read_text(encoding="utf-8"))
 
 
+def test_a_judge_has_the_step_of_one_point(
+    committed: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two cases and the scale 5: one point is 1/(2 * 4) = 0.125, and ``max_drop`` is 0.1."""
+    line = "one point changes this score by up to 0.1250, which is more than max_drop 0.1000"
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    record(committed, [score(5), score(4)])
+    capsys.readouterr()
+    code, markdown, data = reports(committed)
+    assert code == 1
+    assert line in markdown
+    assert "changes this score" not in json.dumps(data)
+    assert f"       {line}" in capsys.readouterr().out.splitlines()
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    assert reports(committed)[0] == 1
+    assert line in capsys.readouterr().out
+    record(committed, [score(5), score(5)])
+    capsys.readouterr()
+    code, markdown, _ = reports(committed)
+    assert code == 0
+    assert "one point" not in markdown + capsys.readouterr().out
+
+
 def test_both_reports_compare_the_grades_with_the_base(committed: Path) -> None:
     record(committed, [score(5), score(3)])  # 0.75, and 1 on the base
     code, markdown, data = reports(committed)
@@ -336,3 +359,33 @@ def test_both_reports_show_a_grade_that_is_not_valid_or_not_there(committed: Pat
     )
     assert (missing["case_id"], missing["grader_id"], missing["kind"]) == ("q-2", "tone", "grading")
     assert data["suites"][0]["metrics"][0]["result"] == "skipped"
+
+
+NEXT = "next: Correct the prompt, the model settings, the rubric, or a wrong `expected` text. "
+
+
+def test_the_next_step_of_a_judge_that_fails_names_the_rubric(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = project(tmp_path)
+    record(config, [score(1), score(1)])
+    code, text = check(config, capsys)
+    assert (code, NEXT in text) == (1, True), text
+
+
+def test_the_next_step_of_a_grade_that_is_not_valid_is_not_only_record(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """With no change, ``record`` asks the judge again, and the user pays again."""
+    config = project(tmp_path)
+    record(config, [score(5), "I refuse."])
+    code, text = check(config, capsys)
+    assert code == 3
+    (step,) = [line for line in text.splitlines() if line.startswith("next: ")]
+    assert "Raise max_tokens of the grader, change the rubric, or remove the case." in step
+    assert "you pay again" in step
+
+    (tmp_path / ".evalpin/recordings/qa/q-2.tone.json").unlink()
+    code, text = check(config, capsys)
+    assert code == 3
+    assert "next: Run `evalpin record`, then commit the files in .evalpin/." in text.splitlines()
