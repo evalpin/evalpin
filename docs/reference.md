@@ -494,11 +494,12 @@ suites:
         gate:
           min: 0.9
           max_drop: 0.05
-      - id: is-number
+      - id: shows-total
         type: regex
         options:
-          pattern: '[0-9]+'
-          mode: fullmatch
+          pattern: 'total: [0-9]+'
+          mode: search
+          flags: [ignorecase]
         gate:
           min: 0.9
           max_drop: 0.05

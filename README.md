@@ -333,9 +333,8 @@ new recordings.
 
   Read the diff of the cases before you merge.
   [Some changes give no such line](https://github.com/evalpin/evalpin/blob/main/docs/how-it-works.md#changes-of-cases-that-give-no-line).
-- There are three graders. `exact` compares the full reply with the expected text of the case,
-  `contains` looks for the expected text in the reply, and `regex` looks for a pattern. No grader uses
-  a model.
+- There are two graders. `exact` compares the full reply with the expected text of the case, and
+  `contains` looks for the expected text in the reply. No grader uses a model.
 - `record` was tested with one real provider: the Claude API (`claude-opus-5-6`) through its
   OpenAI-compatible endpoint, with `EVALPIN_ALLOWED_HOSTS=api.anthropic.com`. The spend cap, the call
   cap, the cost, and a wrong key gave the expected results. It was not tested with the API of OpenAI.
