@@ -39,6 +39,8 @@ def test_only_an_existing_file_becomes_empty(
     if kind == "file":
         out.write_text("old", encoding="utf-8")
     elif kind == "pipe":
+        if not hasattr(os, "mkfifo"):
+            pytest.skip("no FIFO on this platform")
         os.mkfifo(out)
     seen: list[bytes] = []
     monkeypatch.setattr(report, "write_file", lambda data, *_args: seen.append(data))
