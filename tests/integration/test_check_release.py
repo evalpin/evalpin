@@ -1,4 +1,4 @@
-"""Tests for scripts/check_release.sh, the gate of the release workflow (EG-050)."""
+"""Tests for scripts/check_release.sh, the gate of the release workflow (#36)."""
 
 from __future__ import annotations
 

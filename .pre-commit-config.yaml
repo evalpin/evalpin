@@ -1,4 +1,4 @@
-# Every hook repository is pinned to a full commit SHA (04 section 18).
+# Every hook repository is pinned to a full commit SHA.
 # The same checks run again in CI, so these hooks are a convenience, not a gate.
 # Update: uv run pre-commit autoupdate --freeze (monthly).
 default_install_hook_types: [pre-commit, commit-msg]

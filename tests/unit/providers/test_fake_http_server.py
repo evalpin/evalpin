@@ -1,6 +1,6 @@
 """Self-tests for the fake OpenAI-compatible server in conftest.py.
 
-A future autouse socket-block fixture (03 section 5.4, layer 4) will need these tests
+A future autouse socket-block fixture will need these tests
 to carry an `allow_loopback` marker. The marker is not registered yet, so it is not used.
 """
 

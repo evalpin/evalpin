@@ -4,7 +4,7 @@ These tests parse every ``*.py`` file of the installed ``evalpin`` package with
 ``ast``. They never import the modules, and they scan the whole package, so a
 module that another developer adds later falls under the rules at once.
 
-Rules (03 section 5.4, layers 1 and 3):
+Rules:
 
 1. No module imports a network module at run time. The only exception is
    ``evalpin.providers.openai_compat``, which may import ``httpx``.
@@ -32,8 +32,8 @@ import evalpin
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
-# The plan list (03 section 5.4) plus the clients and SDKs that the project bans by
-# decision (no provider SDKs, no LiteLLM).
+# Network modules, plus the clients and SDKs that the project bans by decision (no provider
+# SDKs, no LiteLLM).
 NETWORK_MODULES = (
     "httpx",
     "httpcore",
