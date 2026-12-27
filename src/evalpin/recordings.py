@@ -50,7 +50,7 @@ class RecordingDataError(ValueError):
 
 
 class _Model(BaseModel):
-    model_config = ConfigDict(strict=True, extra="forbid", frozen=True)
+    model_config = ConfigDict(strict=True, extra="forbid", frozen=True, hide_input_in_errors=True)
 
 
 def _to_cost(value: object) -> Decimal:

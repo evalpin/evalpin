@@ -71,7 +71,7 @@ contains it. Until then, use the job above.
   `version: 0.2.0`.
 - `base-ref` is for an event with no base branch. In a merge queue, set it to
   `${{ github.event.merge_group.base_sha }}` and add `fetch-depth: 0` to the checkout. In a pull request, this value
-  is empty, and the Action uses the base branch. With no base, `check` applies only `min`.
+  is empty, and the Action uses the base branch. With no base, `check` does not apply `max_drop`.
 - The Action runs only `check`. It needs no secret, and it fails with the exit code of `check`.
 - The checkout needs no `fetch-depth: 0`, because the Action gets the base branch. In a private repository, do
   not set `persist-credentials: false`: the Action uses these credentials to get the base branch. Code that
