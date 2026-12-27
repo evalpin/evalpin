@@ -2,7 +2,8 @@
 
 - Status: Accepted
 - Date: 2026-12-13
-- Corrected: 2026-12-20, see [State on 2026-12-20](#state-on-2026-12-20)
+- Corrected: 2026-12-20 and 2026-12-27, see [State on 2026-12-20](#state-on-2026-12-20) and
+  [State on 2026-12-27](#state-on-2026-12-27)
 
 ## Context
 
@@ -54,17 +55,28 @@ Bad:
 - In a very large suite, the rounding can hide a wrong reply. With 20,000 cases, one wrong reply gives the
   score 1.0000.
 - A pull request that changes a grader has a weaker gate, because `max_drop` does not apply.
-- `exact` and `contains` can measure only simple replies.
+- `exact`, `contains`, and `regex` can measure only simple replies.
 
 ## State on 2026-12-20
 
-- The decision is in the code for `exact`, `contains`, `min`, and `max_drop`.
+- The decision is in the code for `exact`, `contains`, `regex`, `min`, and `max_drop`.
 - These parts of the first text are planned:
-  - the `regex` grader ([#93](https://github.com/evalpin/evalpin/issues/93))
   - a grader that calls a model ([#60](https://github.com/evalpin/evalpin/issues/60))
   - an upper limit `max` for a score ([#88](https://github.com/evalpin/evalpin/issues/88))
   - a list of weaker gates in the report ([#59](https://github.com/evalpin/evalpin/issues/59))
   - a warning for a `max_drop` below 1/n ([#68](https://github.com/evalpin/evalpin/issues/68))
+
+## State on 2026-12-27
+
+- The grader that calls a model is in the code: `llm-rubric`
+  ([#60](https://github.com/evalpin/evalpin/issues/60)). A second model, the judge, gives an integer from 1 to
+  `scale`, and evalpin changes it to a score from 0 to 1.
+- `record` calls the judge, and `check` reads the recorded answer. So decisions 2 to 6 apply to this grader too, and
+  the same recordings always give the same score.
+- An answer with no valid score makes the recording stale. It is never the score 0, because it says nothing about the reply.
+- The fingerprint contains the rubric, the scale, and the judge. After a change of one of them, `max_drop` does not
+  apply in that pull request.
+- We did not measure how frequently a judge gives a different grade to the same reply.
 
 ## Sources
 
