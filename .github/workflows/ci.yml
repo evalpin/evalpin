@@ -127,6 +127,7 @@ jobs:
       - run: uv tool install .
       - run: evalpin --version
       - run: evalpin check --config examples/quickstart/evalpin.yaml
+      - run: evalpin init demo && evalpin check --config demo/evalpin.yaml
       - run: bash scripts/readme_commands.sh
 
   docs-build:
