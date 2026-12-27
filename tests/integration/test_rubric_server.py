@@ -185,7 +185,21 @@ def test_a_grade_is_made_again_after_http_429(
     assert "result: exit 0 OK (6 of 6 recordings written, 7 calls, " in text
 
 
-def test_the_call_cap_counts_a_retry_of_a_grade(
+def test_a_retry_of_a_grade_can_use_the_last_call(
+    tmp_path: Path, server: Server, waits: list[float], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """3 replies, 1 grade, 1 failed attempt, and its retry are 6 calls. No call is left."""
+    config = write_project(tmp_path, server, 3)
+    server.judge = lambda _n: (429, None) if server.calls.count("grade 2") == 1 else (200, GOOD)
+    code, text = record(config, capsys, "--max-calls", "6")
+    assert code == 4, text
+    assert server.calls[3:] == ["grade 1", "grade 2", "grade 2"]
+    assert waits == [2]
+    assert "the run made 6 of 6 calls" in text
+    assert grade_texts(tmp_path) == {1: GOOD, 2: GOOD}
+
+
+def test_the_call_cap_stops_before_the_retry_of_a_grade(
     tmp_path: Path, server: Server, waits: list[float], capsys: pytest.CaptureFixture[str]
 ) -> None:
     """3 replies, 1 grade, and 1 failed attempt are 5 calls. The run stops before the wait."""
