@@ -198,6 +198,15 @@ def test_an_orphan_on_the_base_is_not_a_removed_case(project: Project) -> None:
     ]
 
 
+def test_a_grade_of_a_judge_is_not_a_case(project: Project) -> None:
+    folder = project.root / ".evalpin/recordings/qa"
+    (folder / "q-3.tone.json").write_bytes((folder / "q-3.json").read_bytes())
+    project.commit()
+    project.write(cases=("q-1", "q-2"))
+    project.record()
+    assert project.weaker() == ["qa: 1 of 3 cases is removed: q-3"]
+
+
 def test_a_base_with_no_recording_of_a_removed_case(project: Project) -> None:
     (project.root / ".evalpin/recordings/qa/q-3.json").unlink()
     project.commit()
