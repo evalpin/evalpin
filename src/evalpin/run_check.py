@@ -164,17 +164,18 @@ def evaluate(project: Project) -> Evaluation:
         EvaluatedCase(prepared, classify(prepared.path, prepared.request_key))
         for prepared in prepare(project)
     )
+    outputs: dict[str, dict[str, str]] = {files.suite.name: {} for files in project.suites}
+    for item in evaluated:
+        if isinstance(item.status, Fresh):
+            texts = outputs[item.prepared.suite.name]
+            texts[item.prepared.case.id] = item.status.recording.response.text
     metrics: list[MetricScore] = []
     for files in project.suites:
         name = files.suite.name
-        outputs: dict[str, str] = {}
-        for item in evaluated:
-            if item.prepared.suite.name == name and isinstance(item.status, Fresh):
-                outputs[item.prepared.case.id] = item.status.recording.response.text
-        if len(outputs) != len(files.cases):
+        if len(outputs[name]) != len(files.cases):
             continue
         metrics.extend(
-            score_metric(name, build_grader(grader), files.cases, outputs, gate=grader.gate)
+            score_metric(name, build_grader(grader), files.cases, outputs[name], gate=grader.gate)
             for grader in files.suite.graders
         )
     return Evaluation(cases=evaluated, metrics=tuple(metrics))
