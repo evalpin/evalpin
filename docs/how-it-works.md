@@ -28,7 +28,7 @@ If you did not use evalpin before, start with the [quickstart](../README.md#quic
 | request key | `sha256:` plus the SHA-256 hex digest of the canonical key material. |
 | recording | A file that stores one request key, its key material, and the provider response for one case or for one grade. |
 | grader | A function that gives a score from 0 to 1 to one output. |
-| deterministic grader | A grader that does not call a model: `exact` and `contains`. |
+| deterministic grader | A grader that does not call a model: `exact`, `contains`, and `regex`. |
 | judge | A model that grades the replies of a different model with your rubric. The grader `llm-rubric` uses it. |
 | grade | The recorded answer of a judge for one reply. |
 | replay run | `evalpin check`. It uses only recordings. It never calls a provider. |
@@ -234,7 +234,7 @@ Use both. Ten pull requests can each make a small drop that `max_drop` permits. 
 
 ### The 1/n rule
 
-`exact` and `contains` give 0 or 1 for each case. In a suite with n cases, one changed case moves the score
+`exact`, `contains`, and `regex` give 0 or 1 for each case. In a suite with n cases, one changed case moves the score
 by 1/n. So a `max_drop` below 1/n fails when only one case becomes wrong.
 
 With a `scale` above 2, a judge has more than two possible scores, so its steps are smaller. The reference has

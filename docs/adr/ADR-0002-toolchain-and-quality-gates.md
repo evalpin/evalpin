@@ -66,7 +66,8 @@ Bad:
 - All tools of the table are in use, except mutmut. The weekly mutation tests are planned
   ([#77](https://github.com/evalpin/evalpin/issues/77)).
 - Added on 2026-12-26: a benchmark job measures the time of `check` each week. It does not block a merge
-  ([#78](https://github.com/evalpin/evalpin/issues/78)).
+  ([#78](https://github.com/evalpin/evalpin/issues/78)). Added on 2026-12-27: the job also measures 10,000 cases, and it
+  fails if they need 10 times the time of 1,000 cases or more ([#85](https://github.com/evalpin/evalpin/issues/85)).
 - The plan was to run the fixed examples of the request key on three operating systems.
   Added on 2026-12-27: CI runs them on Linux, macOS ([#46](https://github.com/evalpin/evalpin/issues/46)), and Windows ([#73](https://github.com/evalpin/evalpin/issues/73)).
 - The first text of this record named the ruff rule `BLE001`. The project does not use this rule. The ruff
