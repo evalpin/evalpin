@@ -241,9 +241,7 @@ def _metric_differences(label: str, committed: MetricEntry, calculated: MetricEn
         old, new = getattr(committed, field), getattr(calculated, field)
         if old != new and field == "grader_fingerprint":
             # Two hashes say nothing to a reader.
-            lines.append(
-                f"{label}: the config of the grader changed after these scores were written"
-            )
+            lines.append(f"{label}: the file has the scores of a different grader config")
         elif old != new:
             name = field
             if field == "gate":
