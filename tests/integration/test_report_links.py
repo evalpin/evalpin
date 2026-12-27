@@ -720,13 +720,16 @@ def test_a_report_in_the_file_of_the_output_deletes_no_text(
 
 
 @pytest.mark.parametrize("flag", ["--report-md", "--report-json"])
-def test_an_error_report_in_the_file_of_the_output_deletes_no_text(repo: Path, flag: str) -> None:
-    """The config cannot be read. The file has other text, but the report does not replace it."""
+def test_an_error_report_in_the_file_of_the_output_deletes_no_text(
+    repo: Path, tmp_path: Path, flag: str
+) -> None:
+    """The config cannot be read, and there is no file for the job summary yet."""
+    env = {"GITHUB_STEP_SUMMARY": str(tmp_path / "new-summary")}
     (repo / "evalpin.yaml").write_text("version: [", encoding="utf-8")
     with (repo / "log.txt").open("ab") as log:
         log.write(b"earlier\n")
         log.flush()
-        result = evalpin(repo, "check", flag, "/dev/stdout", stdout=log.fileno())
+        result = evalpin(repo, "check", flag, "/dev/stdout", stdout=log.fileno(), **env)
     assert result.returncode == 2
     text = (repo / "log.txt").read_text(encoding="utf-8")
     assert text.startswith("earlier\n")

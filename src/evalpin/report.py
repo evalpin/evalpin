@@ -361,11 +361,11 @@ def keeps_text(path: Path, summary: str) -> bool:
     """Return whether a report at ``path`` replaces no text of the file."""
     try:
         info = path.stat()
-        if summary and os.path.samestat(info, Path(summary).stat()):
+        if _output_with(info) is not None:
             return True
+        return bool(summary) and os.path.samestat(info, Path(summary).stat())
     except (OSError, ValueError):  # one of them does not exist
         return False
-    return _output_with(info) is not None
 
 
 def deliver(data: bytes, report_md: Path | None, summary: str, project: Path = Path()) -> list[str]:
