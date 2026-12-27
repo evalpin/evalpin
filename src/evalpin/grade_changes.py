@@ -136,11 +136,9 @@ def _read_base(root: Path, commit: baseref.BaseCommit, suite: str) -> _BaseFiles
     found: dict[str, Recording] = {}
     for name, content in sorted(files.items()):
         try:
-            recording = parse_recording(content)
+            found[name.removesuffix(".json")] = parse_recording(content)
         except RecordingReadError:
             continue
-        if recording.key_material.get("kind") == "grading":
-            found[name.removesuffix(".json")] = recording
     return found
 
 

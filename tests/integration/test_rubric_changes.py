@@ -62,6 +62,7 @@ class Case:
     reason: str = "Because."
     model: str | None = "judge-1-a"
     answer: str | None = None
+    question: str | None = None
 
 
 @dataclass
@@ -82,7 +83,9 @@ class Repo:
         (self.root / "prompt.yaml").write_text(
             "messages:\n  - {role: user, content: 'Question {{ n }}'}\n", encoding="utf-8"
         )
-        rows: list[dict[str, Any]] = [{"id": name, "vars": {"n": name}} for name in self.cases]
+        rows: list[dict[str, Any]] = [
+            {"id": name, "vars": {"n": case.question or name}} for name, case in self.cases.items()
+        ]
         for row in rows:
             if self.expected is not None:
                 row["expected"] = self.expected
@@ -159,7 +162,9 @@ def test_an_edited_grade_is_shown_with_the_largest_increase_first(
     project = repo({f"q-{n}": Case(3) for n in range(1, 6)})
     for name, points in (("q-1", 1), ("q-2", 4), ("q-3", 2), ("q-4", 5)):
         project.cases[name].points = points
-    assert part(project.lines()) == [
+    lines = project.lines()
+    assert not [line for line in notes(lines) if "model" in line]
+    assert part(lines) == [
         "4 grades are different from origin/main",
         "4 grades changed with the same request: 2 higher, 2 lower",
         "`check` cannot find an edited grade. To check them, run `evalpin record --all` "
@@ -204,24 +209,22 @@ def test_a_new_id_of_the_grader_does_not_hide_an_edited_grade(repo: Callable[...
 
 
 def test_a_new_id_of_a_case_does_not_hide_an_edited_grade(repo: Callable[..., Repo]) -> None:
-    project = repo({"q-1": Case(2)})
-    project.cases = {"new": Case(4)}
-    project.write()
-    prompt = project.root / "cases.jsonl"
-    # The same question with a new name of the case.
-    prompt.write_text('{"id": "new", "vars": {"n": "q-1"}}\n', encoding="utf-8")
-    loaded = load_project(project.root / "evalpin.yaml")
-    (item,) = prepare(loaded)
-    reply = ProviderResponse("Hello.", None, "stop", None, {})
-    write_recording(item.path, make_recording(item.material, reply, Decimal(0)))
-    (grade,) = prepare_grades(loaded, item, "Hello.")
-    answer = ProviderResponse('{"score": 4}', None, "stop", None, {})
-    write_recording(grade.path, make_recording(grade.material, answer, Decimal(0)))
-    project.git("add", "-A")
-    result = collect(loaded, (), "origin/main")
-    (change,) = result.grades.changes
+    project = repo({"q-1": Case(2, question="Why?")})
+    project.cases = {"new": Case(answer='{"score": 4}', question="Why?")}
+    (change,) = project.result().grades.changes
     assert (change.label, change.before, change.after.points) == ("qa/new.tone", 2, 4)
     assert change.after.reason is None
+
+
+def test_two_cases_with_one_question_are_compared_with_their_own_grades(
+    repo: Callable[..., Repo],
+) -> None:
+    """Both grades have the same request, and the new id of the grader gives them new names."""
+    project = repo({"q-1": Case(1, question="Why?"), "q-2": Case(4, question="Why?")})
+    project.config = CONFIG.replace("id: tone", "id: style")
+    project.cases["q-2"].points = 5
+    (change,) = project.result().grades.changes
+    assert (change.label, change.before, change.after.points) == ("qa/q-2.style", 4, 5)
 
 
 def test_the_same_request_in_two_files_takes_the_grade_with_the_same_name(
@@ -250,6 +253,7 @@ def test_a_lower_grade_of_a_new_reply_is_the_first_changed_reply(
     project.cases["q-2"] = Case(4, "Hey.")
     project.cases["q-3"] = Case(2, "Go away.", "Rude.")
     lines = project.lines()
+    assert not [line for line in notes(lines) if "together" in line]
     at = lines.index(
         "3 replies changed from origin/main: 1 lower grade, 1 same result, 1 higher grade"
     )
@@ -350,6 +354,37 @@ def test_a_broken_file_on_the_base_does_not_stop_the_check(
     ]
 
 
+def test_a_request_on_the_base_with_no_valid_key_does_not_stop_the_check(
+    repo: Callable[..., Repo],
+) -> None:
+    project = repo({"q-1": Case(3)})
+    path = project.root / ".evalpin/recordings/qa/q-1.tone.json"
+    text = path.read_text(encoding="utf-8")
+    assert '"judge-1"' in text
+    path.write_text(text.replace('"judge-1"', '"\\ud800"'), encoding="utf-8")
+    project.commit()
+    project.cases["q-1"].points = 4
+    assert part(project.lines())[1] == "1 grade has nothing to compare"
+
+
+def test_only_the_grades_of_the_base_are_read(
+    repo: Callable[..., Repo], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = repo({"q-1": Case(3), "q-2": Case(3)})
+    project.cases["q-1"].points = 4
+    read = baseref.read_base_folder
+    names: list[str] = []
+
+    def spy(*args: Any) -> dict[str, bytes]:
+        found = read(*args)
+        names.extend(found)
+        return found
+
+    monkeypatch.setattr(baseref, "read_base_folder", spy)
+    assert len(project.result().grades.changes) == 1
+    assert sorted(names) == ["q-1.tone.json", "q-2.tone.json"]
+
+
 def test_a_git_error_is_a_notice(
     repo: Callable[..., Repo], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -393,22 +428,22 @@ def test_many_models_give_one_short_warning(repo: Callable[..., Repo]) -> None:
     assert len(line) < 300
 
 
-@pytest.mark.parametrize("points", [2, 5])
+@pytest.mark.parametrize("points", [1, 2, 5])
 def test_a_failed_gate_shows_the_lowest_grades_with_the_reason(
     repo: Callable[..., Repo], points: int
 ) -> None:
-    """No case has the score 0, and still the reader must see what is wrong."""
+    """Also with no score 0, the reader must see what is wrong."""
     config = CONFIG.replace("min: 0.2", "min: 0.9")
     project = repo(
         {"q-1": Case(3), "q-2": Case(points, "Go.", "Rude."), "q-3": Case(5)}, config=config
     )
     result = project.result()
     lines = plain_lines(result)
-    rude = 'q-2  2/5  "Rude."  got "Go."'
+    rude = f'q-2  {points}/5  "Rude."  got "Go."'
     fine = 'q-1  3/5  "Because."  got "Hello."'
     at = next(i for i, line in enumerate(lines) if "below the best score" in line)
-    low = [rude, fine] if points == 2 else [fine]
-    total = "2 of 3 grades are" if points == 2 else "1 of 3 grades is"
+    low = [fine] if points == 5 else [rude, fine]
+    total = "1 of 3 grades is" if points == 5 else "2 of 3 grades are"
     assert lines[at].strip() == f"{total} below the best score:"
     assert [line.strip() for line in lines[at + 1 : at + 1 + len(low)]] == low
     assert result.wrong_replies == ()
@@ -467,7 +502,7 @@ def test_a_reason_cannot_leave_its_place_in_any_form(repo: Callable[..., Repo], 
 def test_a_key_in_a_reason_is_removed_before_the_cut(repo: Callable[..., Repo]) -> None:
     key = "judge-key-0123456789"  # gitleaks:allow
     project = repo({"q-1": Case(3)})
-    project.cases["q-1"] = Case(4, reason="x" * 110 + key + "y" * 80 + key)
+    project.cases["q-1"] = Case(4, reason="x" * 110 + key + "y" * 60 + key)  # at 120 and at 200
     project.write()
     project.git("add", "-A")
     register_secret(key)
