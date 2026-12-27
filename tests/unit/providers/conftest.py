@@ -1,4 +1,4 @@
-"""Local fake OpenAI-compatible HTTP server for provider tests (draft for EG-035).
+"""Local fake OpenAI-compatible HTTP server for provider tests (#22).
 
 The server binds to 127.0.0.1 on a free port only. It returns scripted replies and
 records every request, so provider tests never call a real endpoint.
@@ -138,7 +138,7 @@ class FakeOpenAIServer:
                     payload = b"x" * reply.drip_chunks
                 try:
                     if reply.header_drip_interval_s > 0:
-                        head = f"HTTP/1.1 {reply.status} OK\r\nX-Pad: {'x' * 80}\r\n"
+                        head = f"HTTP/1.1 {reply.status} OK\r\nX-Pad: {'x' * 380}\r\n"
                         for char in head:
                             self.wfile.write(char.encode())
                             self.wfile.flush()

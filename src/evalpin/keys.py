@@ -32,14 +32,35 @@ def build_key_material(
     suite: SuiteConfig, provider: ProviderConfig, messages: Sequence[Message]
 ) -> dict[str, JsonValue]:
     """Build the key material of one model call."""
-    object_params = _object_params(suite.params)
+    return _material("completion", provider, suite.model, suite.params, messages)
+
+
+def build_grading_material(
+    grader: Mapping[str, JsonValue],
+    provider: ProviderConfig,
+    model: str,
+    params: Mapping[str, JsonValue],
+    messages: Sequence[Message],
+) -> dict[str, JsonValue]:
+    """Build the key material of one call to a judge. ``grader`` says how the text is made."""
+    return _material("grading", provider, model, params, messages) | {"grader": dict(grader)}
+
+
+def _material(
+    kind: str,
+    provider: ProviderConfig,
+    model: str,
+    params: Mapping[str, JsonValue],
+    messages: Sequence[Message],
+) -> dict[str, JsonValue]:
+    object_params = _object_params(params)
     material: dict[str, JsonValue] = {
         "key_version": KEY_VERSION,
-        "kind": "completion",
+        "kind": kind,
         "provider_type": provider.type,
         "base_url": None,
-        "model": suite.model,
-        "params": dict(suite.params),
+        "model": model,
+        "params": dict(params),
         "messages": [{"role": m.role, "content": m.content} for m in messages],
     }
     if object_params:

@@ -1,4 +1,4 @@
-"""The rendered text is equal in two processes (03 section 7.1).
+"""The rendered text is equal in two processes.
 
 Two renders in one process can agree by accident: a memory address or a hash order can stay
 the same. So each render runs in its own interpreter, with its own hash seed.
