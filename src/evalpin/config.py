@@ -903,7 +903,7 @@ def _parse_finite_float(text: str) -> float:
 def _has_lone_surrogate(value: object) -> bool:
     """Return True when a string of the parsed JSON (key or value) holds U+D800..U+DFFF."""
     if isinstance(value, str):
-        return any("\ud800" <= ch <= "\udfff" for ch in value)
+        return _LONE_SURROGATE.search(value) is not None
     if isinstance(value, list):
         return any(_has_lone_surrogate(item) for item in value)
     if isinstance(value, dict):
