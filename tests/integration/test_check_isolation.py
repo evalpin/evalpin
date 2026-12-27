@@ -48,7 +48,9 @@ def hook(event, args):
         log["sockets"].append(event)
         raise RuntimeError("the guard blocks " + event)
     if event in ("subprocess.Popen", "os.system", "os.exec", "os.posix_spawn"):
-        log["children"].append(list(args[1]) if event == "subprocess.Popen" else [event])
+        argv = args[1] if event == "subprocess.Popen" else [event]
+        # On Windows it is one text.
+        log["children"].append(argv.split() if isinstance(argv, str) else list(argv))
 
 class Environ(type(os.environ)):
     def __getitem__(self, name):
