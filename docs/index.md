@@ -10,6 +10,7 @@ Start with the [quickstart](../README.md#quickstart) in the README. Then read th
 first-suite
 how-it-works
 write-a-rubric
+recipes
 reference
 ci-recipe
 ```
