@@ -910,6 +910,9 @@ Each value is from 0 to 1 with a maximum of 4 decimal places.
 Use `max: 0` with a `regex` grader for a text that no reply must contain. The grader `no-password` in the
 [full example](#config-file) shows it: the gate fails if one reply contains the word.
 
+Update evalpin in CI before you use `max`. A version that does not know `max` stops with exit 2, because of
+the key in the config and of `max_e4` in the score file.
+
 `check` gets the base score from `.evalpin/scores.json` on the base branch. It uses the first of these
 refs that is set:
 
