@@ -19,6 +19,7 @@ from evalpin.graders.rubric import InvalidGradeError
 from evalpin.keys import canonical_bytes, request_key
 from evalpin.messages import JsonValue
 from evalpin.recordings import Fresh, Recording, RecordingReadError, parse_recording
+from evalpin.scoring import gate_units
 
 if TYPE_CHECKING:
     from evalpin.run_check import EvaluatedGrade, PreparedGrade
@@ -37,7 +38,7 @@ class Comparison:
     """The result for all suites.
 
     ``new_replies`` maps ``<suite>/<case>`` to the change in points of each grader whose reply is
-    new. ``changed_parts`` maps ``<suite>/<grader>`` to what is different in the grader.
+    new. It is above 0 if the new reply is better. ``changed_parts`` maps ``<suite>/<grader>`` to what is different in the grader.
     """
 
     review: GradeReview = field(default_factory=GradeReview)
@@ -104,9 +105,15 @@ def compare(
             models.setdefault(metric, []).append((match.model, model))
         if match.points == after.points:
             continue
-        changes.append(GradeChange(prepared.label, match.cause, match.points, after))
+        change = GradeChange(
+            prepared.label, match.cause, match.points, after, _lower_is_better(prepared)
+        )
+        changes.append(change)
         if match.cause is GradeCause.NEW_REPLY:
-            new_replies.setdefault(prepared.case.label, {})[grader] = after.points - match.points
+            size = abs(change.delta)
+            new_replies.setdefault(prepared.case.label, {})[grader] = (
+                size if change.helps else -size
+            )
     warnings += [
         f"{metric}: {count(len(pairs), 'grade comes', 'grades come')} from a different model than "
         f"on the base: was {quoted(pairs[0][0])}, now {quoted(pairs[0][1])}"
@@ -125,11 +132,17 @@ def compare(
 
 
 def _order(change: GradeChange) -> tuple[bool, bool, int]:
-    """Sort the changes: the largest increase with the same request first.
+    """Sort the changes: the largest one with the same request that helps the score first.
 
-    A pull request can edit a grade, and only an increase helps it.
+    A pull request can edit a grade, and only such a change helps it.
     """
-    return change.cause is not GradeCause.SAME_REQUEST, change.delta < 0, -abs(change.delta)
+    return change.cause is not GradeCause.SAME_REQUEST, not change.helps, -abs(change.delta)
+
+
+def _lower_is_better(prepared: "PreparedGrade") -> bool:
+    """Return whether fewer points are better. The gate of this run decides, also for the base."""
+    gate = gate_units(prepared.config.gate)
+    return gate is not None and gate.lower_is_better
 
 
 def _read_base(root: Path, commit: baseref.BaseCommit, suite: str) -> _BaseFiles:
@@ -163,8 +176,8 @@ def _find(
     """Return the grade of the same request, or of the same case with a different reply.
 
     More than one file can have the same request. The file with the same name is the best one, then
-    the files of the same case, then all. The lowest grade of these counts: a pull request selects
-    its ids, and an increase must be visible.
+    the files of the same case, then all. The worst grade of these counts: a pull request selects
+    its ids, and a change that helps the score must be visible.
     """
     if names := by_key.get(prepared.request_key):
         case = f"{prepared.case.case.id}."
@@ -186,7 +199,8 @@ def _find(
         except InvalidGradeError:
             continue
         found.append(_Match(cause, points, response.model))
-    return min(found, key=lambda match: match.points, default=None)
+    worst = max if _lower_is_better(prepared) else min
+    return worst(found, key=lambda match: match.points, default=None)
 
 
 def _old_reply(old: Mapping[str, JsonValue], new: Mapping[str, JsonValue]) -> str | None:

@@ -285,9 +285,9 @@ def test_a_lower_grade_of_a_new_reply_is_the_first_changed_reply(
     lines = project.lines()
     assert not [line for line in notes(lines) if "together" in line]
     at = lines.index(
-        "3 replies changed from origin/main: 1 lower grade, 1 same result, 1 higher grade"
+        "3 replies changed from origin/main: 1 worse grade, 1 same result, 1 better grade"
     )
-    assert lines[at + 1] == '       lower grade   qa/q-3  was "Hello."  now "Go away."'
+    assert lines[at + 1] == '       worse grade   qa/q-3  was "Hello."  now "Go away."'
     assert part(lines)[1:3] == [
         "2 grades changed with a new reply: 1 higher, 1 lower",
         "1 grade has the same points as before",
@@ -536,7 +536,7 @@ def test_the_lowest_grade_that_is_new_has_a_mark(repo: Callable[..., Repo]) -> N
     lines = [line.strip() for line in project.lines()]
     at = lines.index("2 of 2 grades are below the best score:")
     assert lines[at + 1 : at + 3] == [
-        'q-2  2/5  "Because."  got "Go."  lower grade',
+        'q-2  2/5  "Because."  got "Go."  worse grade',
         'q-1  2/5  "Because."  got "Hello."',
     ]
 
@@ -654,3 +654,66 @@ def test_the_suite_in_a_folder_is_compared_too(repo: Callable[..., Repo]) -> Non
     inner.cases["q-1"].points = 4
     (change,) = inner.result().grades.changes
     assert (change.before, change.after.points) == (2, 4)
+
+
+# --- `max` as the only limit: fewer points are better (#88) ---
+
+ONLY_MAX = CONFIG.replace("{min: 0.2}", "{max: 0.1}")
+
+
+def test_with_only_max_a_new_reply_with_more_points_is_worse(repo: Callable[..., Repo]) -> None:
+    # The base has `min`. The gate of this run decides, also for the replies of the base.
+    project = repo({"q-1": Case(1), "q-2": Case(4), "q-3": Case(2)})
+    project.config = ONLY_MAX
+    project.cases["q-1"] = Case(4, "Go.", "Rude.")
+    project.cases["q-2"] = Case(1, "Please.", "Kind.")
+    result = project.result()
+    assert [(x.label, str(x.move)) for x in result.reply_changes] == [
+        ("qa/q-1", "worse grade"),
+        ("qa/q-2", "better grade"),
+    ]
+    lines = [line.strip() for line in plain_lines(result)]
+    at = lines.index("2 of 3 grades are above the lowest score:")
+    assert lines[at + 1 : at + 3] == [
+        'q-1  4/5  "Rude."  got "Go."  worse grade',
+        'q-3  2/5  "Because."  got "Hello."',
+    ]
+    text = report.render(result).decode("utf-8")
+    assert "### High grades (2)" in text
+    assert '- `qa/q-1.tone`: 4/5, reason `"Rude."`, got `"Go."` (**worse grade**)' in text
+    assert "- **better grade**: `qa/q-2`" in text
+    grades = json.loads(json_report.render(result))["changed_grades"]["changes"]
+    assert [(x["case_id"], x["base_points"], x["points"]) for x in grades] == [
+        ("q-2", 4, 1),
+        ("q-1", 1, 4),
+    ]
+
+
+def test_with_only_max_an_edit_to_fewer_points_is_first(repo: Callable[..., Repo]) -> None:
+    project = repo({f"q-{n}": Case(3) for n in range(1, 5)}, config=ONLY_MAX)
+    for name, points in (("q-1", 5), ("q-2", 2), ("q-3", 1)):
+        project.cases[name].points = points
+    changes = project.result().grades.changes
+    assert [(x.label, x.before, x.after.points, x.helps) for x in changes] == [
+        ("qa/q-3.tone", 3, 1, True),
+        ("qa/q-2.tone", 3, 2, True),
+        ("qa/q-1.tone", 3, 5, False),
+    ]
+
+
+def test_with_only_max_the_highest_old_grade_of_the_same_request_counts(
+    repo: Callable[..., Repo],
+) -> None:
+    """A second file with fewer points must not hide the change."""
+    project = repo({"q-1": Case(3)}, config=ONLY_MAX)
+    base = project.root / ".evalpin/recordings/qa"
+    text = (base / "q-1.tone.json").read_text("utf-8")
+    old = '\\"score\\": 3'
+    assert old in text
+    (base / "q-1.a.json").write_text(text.replace(old, '\\"score\\": 1'), "utf-8")
+    (base / "q-1.b.json").write_text(text.replace(old, '\\"score\\": 5'), "utf-8")
+    (base / "q-1.tone.json").unlink()
+    project.commit()
+    project.cases["q-1"].points = 1
+    (change,) = project.result().grades.changes
+    assert (change.before, change.after.points) == (5, 1)

@@ -20,7 +20,7 @@ from typing import Final
 
 from evalpin import errors, paths
 from evalpin.baseref import ChangedRecording
-from evalpin.check_result import CheckResult, GradeChange, LowGrade, Move, ReplyChange, WrongReply
+from evalpin.check_result import BadGrade, CheckResult, GradeChange, Move, ReplyChange, WrongReply
 from evalpin.check_text import (
     GRADE_HINT,
     MAX_REASON,
@@ -29,6 +29,7 @@ from evalpin.check_text import (
     grade_text,
     grade_totals,
     grades_title,
+    grades_word,
     move_counts,
     next_step,
     quoted,
@@ -102,6 +103,8 @@ def result_reasons(item: GatedMetric) -> list[str]:
         reasons.append("below min")
     if item.over_max_drop:
         reasons.append("over max_drop")
+    if item.above_max:
+        reasons.append("above max")
     # With no base ref, a notice says it once for all metrics.
     if item.not_compared is not None and (
         item.not_compared is not NotCompared.NO_BASE_REF or item.max_drop_skipped
@@ -118,7 +121,7 @@ def _result_text(item: GatedMetric) -> str:
     return f"{word} ({', '.join(reasons)}){more}" if reasons else word
 
 
-def _row(item: GatedMetric | UnscoredMetric) -> str:
+def _row(item: GatedMetric | UnscoredMetric, *, with_max: bool) -> str:
     if isinstance(item, UnscoredMetric):
         name, gate = f"{item.suite}/{item.grader_id}", item.gate
         numbers = ["-"] * 4
@@ -132,7 +135,9 @@ def _row(item: GatedMetric | UnscoredMetric) -> str:
             units_or_dash(item.needs_e4),
         ]
         result = _result_text(item)
-    limits = (None, None) if gate is None else (gate.min_e4, gate.max_drop_e4)
+    limits = [None] * 3 if gate is None else [gate.min_e4, gate.max_drop_e4, gate.max_e4]
+    if not with_max:
+        limits.pop()
     return f"| {' | '.join([result, f'`{name}`', *numbers, *map(units_or_dash, limits)])} |"
 
 
@@ -152,8 +157,8 @@ def _reason(reason: str | None) -> str:
     return "" if reason is None else f", reason {code_span(quoted(reason, MAX_REASON))}"
 
 
-def _low_line(item: LowGrade) -> str:
-    word = f" (**{Move.LOWER}**)" if item.lower else ""
+def _low_line(item: BadGrade) -> str:
+    word = f" (**{Move.WORSE_GRADE}**)" if item.worse else ""
     texts = f"{grade_text(item.grade)}{_reason(item.grade.reason)}"
     return f"- {code_span(item.label)}: {texts}, got {code_span(quoted(item.reply))}{word}"
 
@@ -227,9 +232,9 @@ def _section_limit(sizes: Sequence[int], total: int) -> int:
 def _lists(result: CheckResult) -> dict[str, list[str]]:
     """Return the blocks of each section. The key is the name in the line of a cut."""
     return {
-        "metrics": [_row(item) for item in result.metrics],
+        "metrics": [_row(item, with_max=result.has_max) for item in result.metrics],
         "wrong replies": [_wrong_line(item) for item in result.wrong_replies],
-        "low grades": [_low_line(item) for item in result.low_grades],
+        "grades of a judge that fails": [_low_line(item) for item in result.bad_grades],
         "changed replies": [_reply_line(item) for item in result.reply_changes],
         "changed grades": [_grade_line(item) for item in result.grades.changes],
         "changes of stale recordings": _stale_blocks(result),
@@ -245,18 +250,18 @@ def _render(result: CheckResult, lists: Mapping[str, Sequence[str]], limit: int 
     def section(what: str, visible: int | None = VISIBLE) -> str:
         return _fit(lists[what], what, limit, visible)
 
-    header = (
-        "| Result | Metric | Score | Base | Change | Needs | min | max_drop |\n"
-        "|---|---|---|---|---|---|---|---|\n"
-    )
+    names = ["Result", "Metric", "Score", "Base", "Change", "Needs", "min", "max_drop"]
+    names += ["max"] if result.has_max else []
+    header = f"| {' | '.join(names)} |\n|{'---|' * len(names)}\n"
     parts = [f"{TITLE}{result_text(result)}"]
     if (step := next_step(result)) is not None:
         parts.append(f"**Next:** {step}")
     parts.append(header + section("metrics", None))
     if wrong := lists["wrong replies"]:
         parts += [f"### Wrong replies ({len(wrong)})", section("wrong replies")]
-    if low := lists["low grades"]:
-        parts += [f"### Low grades ({len(low)})", section("low grades")]
+    if low := lists["grades of a judge that fails"]:
+        title = f"### {grades_word(result.bad_grades).capitalize()} grades ({len(low)})"
+        parts += [title, section("grades of a judge that fails")]
     if result.reply_changes:
         parts += [
             f"### Changed replies ({len(result.reply_changes)}): {move_counts(result)}",

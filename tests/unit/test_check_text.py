@@ -139,6 +139,23 @@ def test_a_long_name_has_its_own_line() -> None:
     assert lines[2:4] == [f"no gate  qa/{name}", "         1.0000  -       -       -"]
 
 
+def test_a_score_above_max_with_other_limits_blames_no_single_reply() -> None:
+    gate = GateUnits(min_e4=1000, max_e4=5000)
+    lines = check_lines(result(gated(7500, gate=gate, wrong=("c-2",)), base_ref=None))
+    assert lines[2:6] == [
+        "                 score   needs   min     max_drop  max",
+        "FAIL   qa/exact  0.7500  0.1000  0.1000  -         0.5000",
+        "       above max: 0.7500 > 0.5000",
+        "",
+    ]
+
+
+def test_max_is_checked_with_no_base_score() -> None:
+    gate = GateUnits(max_drop_e4=500, max_e4=8000)
+    item = gated(7500, gate=gate, not_compared=NotCompared.NO_BASE_SCORE)
+    assert (item.result, item.needs_e4, gate.lower_is_better) == ("PASS", None, False)
+
+
 @pytest.mark.parametrize(
     ("gate", "base_e4", "not_compared", "expected"),
     [
@@ -443,12 +460,12 @@ def test_a_judge_that_fails_has_its_lowest_grades() -> None:
     found = replace(
         result(failed),
         suites=(SuiteResult("qa", 4, (failed,), REPLIES, 1, {"tone": grades}),),
-        reply_changes=(ReplyChange("qa/c-4", Move.LOWER, "yes", "no", ("tone",)),),
+        reply_changes=(ReplyChange("qa/c-4", Move.WORSE_GRADE, "yes", "no", ("tone",)),),
     )
     lines = [line.strip() for line in check_lines(found)]
     at = lines.index("3 of 4 grades are below the best score:")
     assert lines[at + 1 : at + 4] == [
-        'c-4  1/5  got "no"  lower grade',
+        'c-4  1/5  got "no"  worse grade',
         'c-2  1/5  got "no"',
         'c-1  4/5  "Why."  got "no"',
     ]

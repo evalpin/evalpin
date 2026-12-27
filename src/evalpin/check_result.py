@@ -49,9 +49,9 @@ class Move(StrEnum):
     """How the score of a reply changed from the base. The value is the printed text."""
 
     WORSE = "now wrong"
-    LOWER = "lower grade"  # only a judge gives fewer points, so "wrong" is not true
+    WORSE_GRADE = "worse grade"  # only of a judge, so "wrong" is not true
     OTHER = "same result"
-    HIGHER = "higher grade"
+    BETTER_GRADE = "better grade"
     BETTER = "now right"
 
 
@@ -60,7 +60,7 @@ class ReplyChange:
     """A reply with a text that is different from the text on the base branch.
 
     Both texts are scored with the graders and the cases of this run. ``lost`` has the ids of the
-    graders that give the new reply a lower score.
+    graders that give the new reply a worse score.
     """
 
     label: str
@@ -89,13 +89,22 @@ class JudgeGrade:
 
 
 @dataclass(frozen=True, slots=True)
-class LowGrade:
-    """A grade below the best score, of a metric that fails. ``lower``: the old reply had more."""
+class BadGrade:
+    """A grade that is not the best one, of a metric that fails. ``worse``: worse than on the base.
+
+    ``high``: ``max`` is the only limit of the metric, so the best grade is the lowest one.
+    """
 
     label: str
     grade: JudgeGrade
     reply: str
-    lower: bool
+    worse: bool
+    high: bool = False
+
+    @property
+    def distance(self) -> int:
+        """Return how many points the grade is from the best one."""
+        return self.grade.points - 1 if self.high else self.grade.scale - self.grade.points
 
 
 class GradeCause(StrEnum):
@@ -113,11 +122,17 @@ class GradeChange:
     cause: GradeCause
     before: int
     after: JudgeGrade
+    lower_is_better: bool = False
 
     @property
     def delta(self) -> int:
         """Return the change in points."""
         return self.after.points - self.before
+
+    @property
+    def helps(self) -> bool:
+        """Return whether the change makes the score of the metric better."""
+        return (self.delta < 0) is self.lower_is_better
 
 
 @dataclass(frozen=True, slots=True)
@@ -204,7 +219,7 @@ class CheckResult:
         return sum(change.move is Move.WORSE for change in self.reply_changes)
 
     def lost_cases(self, item: GatedMetric) -> frozenset[str]:
-        """Return the cases for which this metric gives a lower score than on the base."""
+        """Return the cases for which this metric gives a worse score than on the base."""
         suite, grader = item.metric.suite, item.metric.grader_id
         return frozenset(
             change.label.removeprefix(f"{suite}/")
@@ -213,37 +228,50 @@ class CheckResult:
         )
 
     def wrong_cases(self, item: GatedMetric) -> list[str]:
-        """Return the cases with the score 0. The cases that were right on the base are first."""
-        lost = self.lost_cases(item)
-        wrong = [case_id for case_id, score in item.metric.case_scores if score == 0]
+        """Return the cases with the bad score. The cases that were right on the base are first.
+
+        It is the score 0. If ``max`` is the only limit, it is each score above 0. If the score is
+        above ``max`` and the gate has other limits too, no single reply is wrong.
+        """
+        lost, high = self.lost_cases(item), item.lower_is_better
+        if item.above_max and not high:
+            return []
+        wrong = [case_id for case_id, score in item.metric.case_scores if (score > 0) is high]
         return sorted(wrong, key=lambda case_id: case_id not in lost)
 
-    def low_grades_of(self, suite: SuiteResult, item: GatedMetric) -> list[LowGrade]:
-        """Return the grades of a judge below the best score, the lowest first."""
+    def bad_grades_of(self, suite: SuiteResult, item: GatedMetric) -> list[BadGrade]:
+        """Return the grades of a judge that are not the best one, the worst first.
+
+        If the score is above ``max`` and the gate has other limits too, no single grade is bad.
+        """
+        high = item.lower_is_better
+        if item.above_max and not high:
+            return []
         grader, lost = item.metric.grader_id, self.lost_cases(item)
         found = [
-            LowGrade(
+            BadGrade(
                 f"{suite.name}/{case_id}.{grader}",
                 grade,
                 suite.replies[case_id].text,
                 case_id in lost,
+                high,
             )
             for case_id, grade in suite.grades.get(grader, {}).items()
-            if grade.points < grade.scale
         ]
-        return sorted(found, key=lambda low: (low.grade.points, not low.lower))
+        found = [bad for bad in found if bad.distance]
+        return sorted(found, key=lambda bad: (-bad.distance, not bad.worse))
 
     @property
-    def low_grades(self) -> tuple[LowGrade, ...]:
-        """Return the low grades of all metrics that fail, the lowest first."""
+    def bad_grades(self) -> tuple[BadGrade, ...]:
+        """Return the bad grades of all metrics that fail, the worst first."""
         found = [
             low
             for suite in self.suites
             for item in suite.scored
             if item.result == "FAIL"
-            for low in self.low_grades_of(suite, item)
+            for low in self.bad_grades_of(suite, item)
         ]
-        return tuple(sorted(found, key=lambda x: (x.grade.points - 1) / (x.grade.scale - 1)))
+        return tuple(sorted(found, key=lambda bad: -bad.distance / (bad.grade.scale - 1)))
 
     @property
     def wrong_replies(self) -> tuple[WrongReply, ...]:
@@ -255,7 +283,7 @@ class CheckResult:
         for suite in self.suites:
             for item in suite.scored:
                 if item.result != "FAIL" or item.metric.grader_id in suite.grades:
-                    continue  # a judge has ``low_grades``
+                    continue  # a judge has ``bad_grades``
                 lost = self.lost_cases(item)
                 for case_id in self.wrong_cases(item):
                     label = f"{suite.name}/{case_id}"
@@ -299,10 +327,21 @@ class CheckResult:
         return sum(metric.over_max_drop for suite in self.suites for metric in suite.scored)
 
     @property
+    def above_max(self) -> int:
+        """Return the number of metrics that fail the ``max`` rule."""
+        return sum(metric.above_max for suite in self.suites for metric in suite.scored)
+
+    @property
+    def has_max(self) -> bool:
+        """Return whether a gate has a ``max``. Only then, the output has a column for it."""
+        gates = (x.gate if isinstance(x, UnscoredMetric) else x.metric.gate for x in self.metrics)
+        return any(gate is not None and gate.max_e4 is not None for gate in gates)
+
+    @property
     def findings(self) -> Findings:
         """Return what decides the exit code."""
         return Findings(
             stale=bool(self.stale or self.missing),
             score_file_mismatch=bool(self.differences),
-            gate_failed=self.below_min + self.over_max_drop > 0,
+            gate_failed=self.below_min + self.over_max_drop + self.above_max > 0,
         )

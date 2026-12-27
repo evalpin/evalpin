@@ -168,7 +168,7 @@ def test_resolve_base_ref_reads_only_the_mapping_not_the_process_env(
 
 
 def test_no_base_ref_notice_text_is_exact() -> None:
-    assert NO_BASE_REF_NOTICE == "no base ref; only `min` is checked"
+    assert NO_BASE_REF_NOTICE == "no base ref; `max_drop` is not checked"
 
 
 def test_resolve_base_ref_without_ref_starts_no_git(
@@ -253,7 +253,7 @@ def test_missing_base_file_warning_text_is_exact() -> None:
     text = missing_base_file_warning("examples/quickstart/.evalpin/scores.json", "origin/main")
     assert text == (
         "no base score file at examples/quickstart/.evalpin/scores.json on origin/main;"
-        " only `min` is checked"
+        " `max_drop` is not checked"
     )
 
 
