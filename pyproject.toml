@@ -186,9 +186,16 @@ only_mutate = [
 also_copy = ["examples", "docs", "README.md"]
 # "string.wrap" already changes each text.
 disable_mutation_types = ["string.lower", "string.upper"]
-# mutmut adds an import to the source. These tests look at the imports, or start a process that has no mutmut.
+# The integration tests in this list call check in the process of the test, so they see the faults.
+# mutmut adds an import to the source. The tests that this list leaves out look at the imports, or
+# start a process that has no mutmut.
 pytest_add_cli_args_test_selection = [
   "tests/unit",
+  "tests/integration/test_check.py",
+  "tests/integration/test_check_base.py",
+  "tests/integration/test_check_notes.py",
+  "tests/integration/test_check_replies.py",
+  "tests/integration/test_rubric_changes.py",
   "--ignore=tests/unit/test_import_rules.py",
   "--ignore=tests/unit/test_regex_grader.py",
   "--deselect=tests/unit/test_errors.py::test_errors_imports_only_standard_library",
