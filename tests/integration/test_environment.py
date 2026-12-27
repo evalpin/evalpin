@@ -62,16 +62,41 @@ SAME_OUTPUT = {
 }
 # Python then uses ASCII for the terminal (on Windows, the code page) and for a file with no encoding.
 ASCII = {"LC_ALL": "C", "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0"}
+GIT_CONFIG = """\
+[core]
+    autocrlf = true
+    quotePath = false
+[diff]
+    noprefix = true
+    external = false
+    renames = copies
+[color]
+    ui = always
+"""
+
+
+def commit(root: Path, *branch: str) -> None:
+    """Commit all files to a new branch. This does not read the git config of the user."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env |= {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    for role in ("AUTHOR", "COMMITTER"):
+        env |= {
+            f"GIT_{role}_NAME": "Test",
+            f"GIT_{role}_EMAIL": "test@example.invalid",
+            f"GIT_{role}_DATE": "2026-01-01T00:00:00Z",
+        }
+    for args in (branch, ("add", "."), ("commit", "-q", "-m", "text")):
+        subprocess.run(["git", *args], cwd=root, env=env, check=True, timeout=60)  # noqa: S603, S607
 
 
 def run(root: Path, environment: dict[str, str]) -> tuple[dict[str, bytes], list[bytes]]:
-    """Run ``record``, ``check``, and ``check`` with a changed prompt. Return the files and the output."""
+    """Run ``record`` and ``check``, change files, and run ``check`` again. Return the files and the output."""
     root.mkdir()
     (root / "evalpin.yaml").write_text(CONFIG, encoding="utf-8")
     (root / "prompt.yaml").write_text(PROMPT, encoding="utf-8")
     lines = [json.dumps(case, ensure_ascii=False) + "\n" for case in CASES]
     (root / "cases.jsonl").write_text("".join(lines), encoding="utf-8")
-    dropped = ("LC_", "LANG", "PYTHONUTF8", "PYTHONIOENCODING", "GITHUB_", "TZ")
+    dropped = ("LC_", "LANG", "PYTHONUTF8", "PYTHONIOENCODING", "GITHUB_", "GIT_", "TZ")
     env = {k: v for k, v in os.environ.items() if not k.startswith(dropped)} | environment
     output: list[bytes] = []
 
@@ -88,14 +113,19 @@ def run(root: Path, environment: dict[str, str]) -> tuple[dict[str, bytes], list
         return result.returncode
 
     assert evalpin("record") == 0, output
-    assert evalpin("check", "--report-md", "good.md", "--report-json", "good.json") == 0, output
+    commit(root, "init", "-q", "-b", "main")
+    check = ("check", "--base-ref", "main")
+    assert evalpin(*check, "--report-md", "good.md", "--report-json", "good.json") == 0, output
     changed = PROMPT.replace("upper", "lower")
     (root / "prompt.yaml").write_text(changed, encoding="utf-8")
-    assert evalpin("check", "--report-md", "stale.md", "--report-json", "stale.json") == 3, output
+    recordings = root / ".evalpin/recordings/qa"
+    (recordings / "q-2.json").rename(recordings / "q-3.json")
+    commit(root, "checkout", "-q", "-b", "change")
+    assert evalpin(*check, "--report-md", "stale.md", "--report-json", "stale.json") == 3, output
     files = {
         path.relative_to(root).as_posix(): path.read_bytes()
         for path in root.rglob("*")
-        if path.is_file()
+        if path.is_file() and ".git" not in path.relative_to(root).parts
     }
     return files, output
 
@@ -106,6 +136,7 @@ def expected(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict[str, bytes]
     assert ".evalpin/recordings/qa/q-1.json" in files
     assert ".evalpin/scores.json" in files
     assert len(files) == 10
+    assert b"q-3.json" in files["stale.md"]  # git found the recording that the branch added
     return files, output
 
 
@@ -114,6 +145,15 @@ def test_the_files_and_the_output_are_the_same(
     tmp_path: Path, expected: tuple[dict[str, bytes], list[bytes]], name: str
 ) -> None:
     assert run(tmp_path / "project", SAME_OUTPUT[name]) == expected
+
+
+def test_the_git_config_of_the_user_changes_nothing(
+    tmp_path: Path, expected: tuple[dict[str, bytes], list[bytes]]
+) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / ".gitconfig").write_text(GIT_CONFIG, encoding="utf-8")
+    assert run(tmp_path / "project", {**UTF_8, "HOME": str(home)}) == expected
 
 
 def test_the_files_are_the_same_if_python_does_not_use_utf_8(
