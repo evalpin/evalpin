@@ -100,7 +100,11 @@ class Repo:
         for name, data in self.extra.items():
             (self.root / ".evalpin/recordings/qa" / name).write_bytes(data)
         metrics = evaluate(loaded).metrics
-        new = scorefile.updated(None, scorefile.from_metrics(metrics), config_suites=[loaded.config.suites[0].name])
+        new = scorefile.updated(
+            None,
+            scorefile.from_metrics(metrics),
+            config_suites=[loaded.loaded.config.suites[0].name],
+        )
         scorefile.write_if_changed(paths.score_file_path(self.root), new)
 
     def commit(self) -> None:
