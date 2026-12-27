@@ -274,7 +274,7 @@ the table are about the report, so they are only in the output, after the result
 | `notice: <number> of <number> suites checked; not checked (<number>): <names>` | You used `--suite`. |
 | ``notice: replies with a `finish_reason` that is not `stop` (<number>): <names>`` | For example, the output limit cut the reply. |
 | `notice: the score file keeps the old scores, because a recording is stale or missing (<number>): <names>` | You used `--write-scores`, and these suites have no new scores. Run `evalpin record`. |
-| `notice: the new scores go to .evalpin/scores.json. Commit this file.` | You used `--write-scores`, and the scores, the graders, or the gates changed. |
+| `notice: the new scores differ from .evalpin/scores.json. The last step of this run writes the file.` | You used `--write-scores`, and the scores, the graders, or the gates changed. Commit the file after the run. If the run stops with exit 2, the file does not change. |
 | `notice: orphan recordings (<number>): <paths>` | No case uses these recordings. See [Orphan recordings](#orphan-recordings). |
 | `notice: the orphan recordings are not known; a folder cannot be read: <reason>` | For example, you do not have the permission to read a folder in `.evalpin/`. |
 | `warning: cannot write the job summary (GITHUB_STEP_SUMMARY): <reason>` | The result stays the same. |
