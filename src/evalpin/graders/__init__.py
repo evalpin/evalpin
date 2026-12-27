@@ -4,7 +4,7 @@ Graders never import a provider or a network module. A grader of kind ``determin
 reply with no call. A grader of kind ``model`` reads the recorded answer of a judge.
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any, ClassVar, Final, Literal, Protocol
@@ -12,7 +12,7 @@ from typing import Any, ClassVar, Final, Literal, Protocol
 from pydantic import JsonValue
 
 from evalpin.config import Case, DeterministicGraderConfig, LlmRubricGraderConfig, ProviderConfig
-from evalpin.graders.deterministic import ContainsGrader, ExactGrader
+from evalpin.graders.deterministic import ContainsGrader, ExactGrader, RegexGrader
 from evalpin.graders.rubric import LlmRubricGrader
 
 __all__ = [
@@ -22,6 +22,7 @@ __all__ = [
     "DeterministicGrader",
     "ExactGrader",
     "LlmRubricGrader",
+    "RegexGrader",
     "build_grader",
     "build_judge",
 ]
@@ -46,6 +47,10 @@ class DeterministicGrader(Protocol):
         """Score one output."""
         ...
 
+    def scores(self, replies: Sequence[tuple[Case, str]]) -> list[CaseResult]:
+        """Score all replies, in order. Raise ``UsageError`` if this is not possible."""
+        ...
+
     def fingerprint_data(self) -> dict[str, JsonValue]:
         """Return the options only, every option with its value."""
         ...
@@ -55,6 +60,7 @@ class DeterministicGrader(Protocol):
 GRADERS: Final[Mapping[str, Callable[[str, Any], DeterministicGrader]]] = {
     "contains": ContainsGrader,
     "exact": ExactGrader,
+    "regex": RegexGrader,
 }
 
 
