@@ -43,7 +43,7 @@ def error_line(info: pytest.ExceptionInfo[ConfigError]) -> str:
 
 def test_a_prompt_file_at_the_limit_works_and_one_byte_more_is_exit_2(tmp_path: Path) -> None:
     path = tmp_path / "p.yaml"
-    path.write_text(PROMPT + "#" * (1024 * 1024 - len(PROMPT)), encoding="utf-8")
+    path.write_text(PROMPT + "#" * (1024 * 1024 - len(PROMPT)), encoding="utf-8", newline="\n")
     assert load_prompt(path, "p.yaml").messages[0].content == "hi"
     with path.open("a") as file:
         file.write("#")
@@ -54,7 +54,7 @@ def test_a_prompt_file_at_the_limit_works_and_one_byte_more_is_exit_2(tmp_path: 
 
 def test_a_cases_file_at_the_limit_works_and_one_byte_more_is_exit_2(tmp_path: Path) -> None:
     path = tmp_path / "c.jsonl"
-    path.write_text(CASE + " " * (16 * 1024 * 1024 - len(CASE)), encoding="utf-8")
+    path.write_text(CASE + " " * (16 * 1024 * 1024 - len(CASE)), encoding="utf-8", newline="\n")
     assert len(load_cases(path, "c.jsonl", require_expected=False)) == 1
     with path.open("a") as file:
         file.write(" ")
@@ -83,14 +83,14 @@ def test_a_config_at_the_limit_works_and_one_byte_more_is_exit_2(tmp_path: Path)
     path = tmp_path / "evalpin.yaml"
     (tmp_path / "p.yaml").write_text(PROMPT, encoding="utf-8")
     (tmp_path / "c.jsonl").write_text(CASE, encoding="utf-8")
-    path.write_text(CONFIG + "#" * (1024 * 1024 - len(CONFIG)), encoding="utf-8")
+    path.write_text(CONFIG + "#" * (1024 * 1024 - len(CONFIG)), encoding="utf-8", newline="\n")
     assert load_config(path).config.suites[0].name == "qa"
     with path.open("a") as file:
         file.write("#")
     with pytest.raises(ConfigError) as info:
         load_config(path)
     assert error_line(info) == (
-        f"error: {path}: the file is larger than 1 MiB. Use a smaller file."
+        f"error: {path.as_posix()}: the file is larger than 1 MiB. Use a smaller file."
     )
 
 
