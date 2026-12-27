@@ -134,6 +134,7 @@ def test_report_with_no_base_ref_does_not_say_that_nothing_changed(
     assert "- ``notice: no base ref; only `min` is checked``\n" in text
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows does not permit this file name")
 def test_hostile_pull_request_cannot_draw_in_the_report(repo: Path, tmp_path: Path) -> None:
     recordings = repo / ".evalpin" / "recordings" / "qa"
     for name in HOSTILE_NAMES:
