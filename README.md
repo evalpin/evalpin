@@ -436,6 +436,8 @@ platform. Use it also when you write your evaluations in TypeScript or Go.
 
 - [How evalpin works](https://github.com/evalpin/evalpin/blob/main/docs/how-it-works.md): the terms,
   the trust model, how to choose `min` and `max_drop`, and privacy
+- [Write a rubric](https://github.com/evalpin/evalpin/blob/main/docs/write-a-rubric.md): grade replies
+  with a second model
 - [Reference](https://github.com/evalpin/evalpin/blob/main/docs/reference.md): the config, the
   files, the exit codes, and the request key
 - [CI recipe](https://github.com/evalpin/evalpin/blob/main/docs/ci-recipe.md): GitHub Actions,
