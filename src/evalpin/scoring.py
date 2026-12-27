@@ -12,7 +12,7 @@ from typing import Final
 
 from evalpin import keys
 from evalpin.config import Case, Gate
-from evalpin.graders import DeterministicGrader
+from evalpin.graders import DeterministicGrader, LlmRubricGrader
 
 UNITS_PER_ONE: Final = 10000
 
@@ -119,7 +119,17 @@ def score_metric(
     gate: Gate | None = None,
 ) -> MetricScore:
     """Score every case and return the metric. ``outputs`` maps case id to output text."""
-    case_scores = tuple((case.id, grader.score(case, outputs[case.id]).score) for case in cases)
+    scores = [(case.id, grader.score(case, outputs[case.id]).score) for case in cases]
+    return metric_score(suite, grader, scores, gate)
+
+
+def metric_score(
+    suite: str,
+    grader: DeterministicGrader | LlmRubricGrader,
+    case_scores: Sequence[tuple[str, Fraction]],
+    gate: Gate | None = None,
+) -> MetricScore:
+    """Return the metric of a grader from the case ids and their scores."""
     return MetricScore(
         suite=suite,
         grader_id=grader.grader_id,
@@ -129,7 +139,7 @@ def score_metric(
             grader.type_name, grader.grader_id, grader.fingerprint_data()
         ),
         gate=gate_units(gate),
-        case_scores=case_scores,
+        case_scores=tuple(case_scores),
     )
 
 
