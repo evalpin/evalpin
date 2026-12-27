@@ -32,6 +32,7 @@ from evalpin.check_text import (
     grade_text,
     grade_totals,
     grades_title,
+    grades_word,
     move_width,
     moves_text,
     next_step,
@@ -68,7 +69,12 @@ _LOG_REPLIES: Final = 20
 _LOG_WIDTH: Final = 100
 _TONES: Final = {"PASS": GOOD, "FAIL": BAD, "NOT CHECKED": OLD, "no gate": NEUTRAL}
 _MARKS: Final = {"PASS": "✓", "FAIL": "✕", "NOT CHECKED": "!", "no gate": "·"}
-_MOVE_TONES: Final = {Move.WORSE: BAD, Move.LOWER: BAD, Move.HIGHER: GOOD, Move.BETTER: GOOD}
+_MOVE_TONES: Final = {
+    Move.WORSE: BAD,
+    Move.WORSE_GRADE: BAD,
+    Move.BETTER_GRADE: GOOD,
+    Move.BETTER: GOOD,
+}
 _BAR: Final = 20
 _NUMBERS: Final = 31  # the cells for the numbers of a metric, with the spaces before them
 
@@ -439,16 +445,16 @@ def _change_rows(result: CheckResult, width: int) -> list[Text]:
 
 
 def _low_rows(result: CheckResult, width: int) -> list[Text]:
-    """Return the lowest grades of the judges that fail, each with the reason and the reply."""
-    low = result.low_grades
+    """Return the worst grades of the judges that fail, each with the reason and the reply."""
+    low = result.bad_grades
     if not low:
         return []
     space = " " * (MARGIN + 2)
     room = width - len(space)
     bad = style(BAD.front)
-    rows = [Text(" " * MARGIN + count(len(low), "low grade"), BOLD)]
+    rows = [Text(" " * MARGIN + count(len(low), f"{grades_word(low)} grade"), BOLD)]
     for item in low[:_TERMINAL_REPLIES]:
-        tag = f"  {grade_text(item.grade)}" + (f"  {Move.LOWER}" if item.lower else "")
+        tag = f"  {grade_text(item.grade)}" + (f"  {Move.WORSE_GRADE}" if item.worse else "")
         rows.append(Text.assemble(space, cut_start(safe(item.label), room - len(tag)), (tag, bad)))
         rows += _text_rows(space, room, "reason", reason_text(item.grade).strip())
         rows += _text_rows(space, room, "reply", quoted(item.reply))
@@ -468,7 +474,7 @@ def _grade_tone(change: GradeChange) -> Tone:
     """Return the color. A change with the same request is never good: nothing explains it."""
     if change.cause is GradeCause.SAME_REQUEST:
         return OLD
-    return GOOD if change.delta > 0 else BAD
+    return GOOD if change.helps else BAD
 
 
 def _grade_rows(result: CheckResult, width: int) -> list[Text]:
@@ -646,20 +652,20 @@ def _log_changes(result: CheckResult) -> list[Text]:
 
 
 def _log_low(result: CheckResult) -> list[Text]:
-    low = result.low_grades
+    low = result.bad_grades
     if not low:
         return []
     bold = style(None, bold=True)
     shown = low[:_LOG_REPLIES]
     width = max(len(item.label) for item in shown)
-    rows = [Text(count(len(low), "low grade"), bold)]
+    rows = [Text(count(len(low), f"{grades_word(low)} grade"), bold)]
     for item in shown:
         name = (f" {safe(item.label):<{width}}", bold)
         texts = f"  {grade_text(item.grade)}{reason_text(item.grade)}  got {quoted(item.reply)}"
         rows.append(Text.assemble(log_label("✕", BAD.log), name, safe(texts)))
-        if item.lower:
+        if item.worse:
             rows[-1].append("  ")
-            rows[-1].append(*log_label(Move.LOWER, BAD.log))
+            rows[-1].append(*log_label(Move.WORSE_GRADE, BAD.log))
     if len(low) > len(shown):
         rows.append(Text(f"    and {len(low) - len(shown)} more"))
     return rows

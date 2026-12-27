@@ -459,12 +459,12 @@ def test_a_judge_that_fails_has_its_lowest_grades() -> None:
     found = replace(
         result(failed),
         suites=(SuiteResult("qa", 4, (failed,), REPLIES, 1, {"tone": grades}),),
-        reply_changes=(ReplyChange("qa/c-4", Move.LOWER, "yes", "no", ("tone",)),),
+        reply_changes=(ReplyChange("qa/c-4", Move.WORSE_GRADE, "yes", "no", ("tone",)),),
     )
     lines = [line.strip() for line in check_lines(found)]
     at = lines.index("3 of 4 grades are below the best score:")
     assert lines[at + 1 : at + 4] == [
-        'c-4  1/5  got "no"  lower grade',
+        'c-4  1/5  got "no"  worse grade',
         'c-2  1/5  got "no"',
         'c-1  4/5  "Why."  got "no"',
     ]

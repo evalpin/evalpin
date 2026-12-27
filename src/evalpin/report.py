@@ -20,7 +20,7 @@ from typing import Final
 
 from evalpin import errors, paths
 from evalpin.baseref import ChangedRecording
-from evalpin.check_result import CheckResult, GradeChange, LowGrade, Move, ReplyChange, WrongReply
+from evalpin.check_result import BadGrade, CheckResult, GradeChange, Move, ReplyChange, WrongReply
 from evalpin.check_text import (
     GRADE_HINT,
     MAX_REASON,
@@ -29,6 +29,7 @@ from evalpin.check_text import (
     grade_text,
     grade_totals,
     grades_title,
+    grades_word,
     move_counts,
     next_step,
     quoted,
@@ -153,8 +154,8 @@ def _reason(reason: str | None) -> str:
     return "" if reason is None else f", reason {code_span(quoted(reason, MAX_REASON))}"
 
 
-def _low_line(item: LowGrade) -> str:
-    word = f" (**{Move.LOWER}**)" if item.lower else ""
+def _low_line(item: BadGrade) -> str:
+    word = f" (**{Move.WORSE_GRADE}**)" if item.worse else ""
     texts = f"{grade_text(item.grade)}{_reason(item.grade.reason)}"
     return f"- {code_span(item.label)}: {texts}, got {code_span(quoted(item.reply))}{word}"
 
@@ -230,7 +231,7 @@ def _lists(result: CheckResult) -> dict[str, list[str]]:
     return {
         "metrics": [_row(item, with_max=result.has_max) for item in result.metrics],
         "wrong replies": [_wrong_line(item) for item in result.wrong_replies],
-        "low grades": [_low_line(item) for item in result.low_grades],
+        "grades of a judge that fails": [_low_line(item) for item in result.bad_grades],
         "changed replies": [_reply_line(item) for item in result.reply_changes],
         "changed grades": [_grade_line(item) for item in result.grades.changes],
         "changes of stale recordings": _stale_blocks(result),
@@ -255,8 +256,9 @@ def _render(result: CheckResult, lists: Mapping[str, Sequence[str]], limit: int 
     parts.append(header + section("metrics", None))
     if wrong := lists["wrong replies"]:
         parts += [f"### Wrong replies ({len(wrong)})", section("wrong replies")]
-    if low := lists["low grades"]:
-        parts += [f"### Low grades ({len(low)})", section("low grades")]
+    if low := lists["grades of a judge that fails"]:
+        title = f"### {grades_word(result.bad_grades).capitalize()} grades ({len(low)})"
+        parts += [title, section("grades of a judge that fails")]
     if result.reply_changes:
         parts += [
             f"### Changed replies ({len(result.reply_changes)}): {move_counts(result)}",

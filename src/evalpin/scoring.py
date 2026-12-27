@@ -217,6 +217,11 @@ class GatedMetric:
         return max_gate_fails(self.metric.score_e4, self.metric.gate)
 
     @property
+    def lower_is_better(self) -> bool:
+        """Return True if ``max`` is the only limit of the gate."""
+        return self.metric.gate is not None and self.metric.gate.lower_is_better
+
+    @property
     def too_low(self) -> bool:
         """Return True if ``min`` or ``max_drop`` fails."""
         return self.below_min or self.over_max_drop

@@ -503,10 +503,10 @@ def _move(*, worse: bool, lower: bool, better: bool, higher: bool) -> Move:
     if worse:
         return Move.WORSE
     if lower:
-        return Move.LOWER
+        return Move.WORSE_GRADE
     if better:
         return Move.BETTER
-    return Move.HIGHER if higher else Move.OTHER
+    return Move.BETTER_GRADE if higher else Move.OTHER
 
 
 def _changed_grades(project: Project, evaluation: Evaluation, base: Base) -> list[EvaluatedGrade]:

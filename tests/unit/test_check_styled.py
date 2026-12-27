@@ -112,8 +112,8 @@ GRADE_CHANGES: Final = (
 REGRADED: Final = replace(
     PASS,
     reply_changes=(
-        ReplyChange("qa/c-3", Move.LOWER, "yes", "no", ("tone",)),
-        ReplyChange("qa/c-2", Move.HIGHER, "no", "yes"),
+        ReplyChange("qa/c-3", Move.WORSE_GRADE, "yes", "no", ("tone",)),
+        ReplyChange("qa/c-2", Move.BETTER_GRADE, "no", "yes"),
     ),
     grades=GradeReview(GRADE_CHANGES, files=9, not_compared=3),
 )
@@ -132,7 +132,7 @@ LOW: Final = replace(
             },
         ),
     ),
-    reply_changes=(ReplyChange("qa/c-3", Move.LOWER, "yes", "no", ("tone",)),),
+    reply_changes=(ReplyChange("qa/c-3", Move.WORSE_GRADE, "yes", "no", ("tone",)),),
 )
 ABOVE: Final = replace(EMPTY, suites=(suite("qa", 5000, GateUnits(max_e4=0), 2500),))
 BAND: Final = replace(EMPTY, suites=(suite("qa", 5000, GateUnits(1000, 9500, 6000), 5000),))
@@ -407,12 +407,21 @@ def test_a_gate_with_two_sides_shows_both_after_a_pass() -> None:
 
 
 @pytest.mark.parametrize("form", [screen, log])
-def test_low_grades_do_not_explain_a_score_above_max(form: Callable[[CheckResult], str]) -> None:
-    (old,) = LOW.suites
-    metric = old.scored[0]
-    high = replace(metric, metric=replace(metric.metric, gate=GateUnits(max_e4=1000)))
-    assert "Rude." in form(LOW)
-    assert "Rude." not in form(replace(LOW, suites=(replace(old, metrics=(high,)),)))
+def test_the_grades_above_max_depend_on_the_other_limits(
+    form: Callable[[CheckResult], str],
+) -> None:
+    def text(gate: GateUnits) -> str:
+        (old,) = LOW.suites
+        metric = replace(old.scored[0], metric=replace(old.scored[0].metric, gate=gate))
+        grades = replace(old, metrics=(metric,))
+        return form(replace(LOW, suites=(grades,), reply_changes=()))
+
+    only_max = text(GateUnits(max_e4=1000))
+    assert "3 high grades" in only_max  # 5, 3 and 2 of 5; the best grade is 1
+    assert only_max.index("Good.") < only_max.index("The reply does not help")
+    assert "Rude." not in only_max
+    assert " grades" not in text(GateUnits(min_e4=0, max_e4=1000))  # no single one is bad
+    assert "3 low grades" in text(GateUnits(min_e4=9000))
 
 
 def test_the_log_has_a_column_for_max_only_if_a_gate_has_it() -> None:
@@ -704,8 +713,8 @@ def test_the_log_shows_the_changed_grades() -> None:
     assert "9 grades are different from origin/main\n  2 grades changed with the same" in text
     assert " lower   qa/c-3.tone" in text
     assert 'was 5/5  now 1/5  new reply  "Rude."' in text
-    assert " lower grade   qa/c-3" in text
-    assert " higher grade  qa/c-2" in text
+    assert " worse grade   qa/c-3" in text
+    assert " better grade  qa/c-2" in text
 
 
 @pytest.mark.parametrize("form", [screen, log])
@@ -716,7 +725,7 @@ def test_a_judge_that_fails_shows_the_lowest_grades_first(form: Callable[..., st
     places = [text.index(f"qa/c-{n}.tone  {points}/5") for n, points in ((3, 1), (4, 2), (1, 3))]
     assert places == sorted(places)
     assert "qa/c-2.tone" not in text
-    assert text.count("lower grade") == 3  # the mark, the total, and the changed reply
+    assert text.count("worse grade") == 3  # the mark, the total, and the changed reply
 
 
 @pytest.mark.parametrize(("form", "shown"), [(screen, 5), (log, 20)])

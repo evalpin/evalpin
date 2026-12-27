@@ -57,7 +57,7 @@ The output has these parts, in this order:
 2. The stale recordings with their changes, the missing recordings, and each difference between the score
    file and the recordings. If a gate failed, part 3 comes before this part.
 3. A table with a row for each metric. The metrics that fail are the first rows. Each of them has a line for
-   each rule that fails, and the first 5 wrong replies. For a [judge](#llm-rubric), these are the 5 lowest grades.
+   each rule that fails, and the first 5 wrong replies. For a [judge](#llm-rubric), these are the 5 worst grades.
 4. The replies and the grades that changed from the base branch. See [Changed replies](#changed-replies) and
    [Changed grades](#changed-grades).
 5. The suites with no scores, because one of their recordings is stale or missing.
@@ -288,13 +288,14 @@ compares each reply with the reply on the base branch, and shows the texts that 
 | Word | Meaning |
 |------|---------|
 | `now wrong` | A grader that is not a judge gives the new reply a worse score than the old reply. |
-| `lower grade` | A [judge](#llm-rubric) gave the new reply fewer points, and no other grader gives a worse score. |
+| `worse grade` | A [judge](#llm-rubric) gave the new reply a worse grade, and no other grader gives a worse score. |
 | `same result` | The text is different, but no score changed. |
-| `higher grade` | A judge gave the new reply more points, and no other score changed. |
+| `better grade` | A judge gave the new reply a better grade, and no other score changed. |
 | `now right` | A grader gives the new reply a better score, and no grader gives it a worse score. |
 
 The graders and the cases of this run score both replies. For a judge, `check` compares the two recorded grades.
-A higher score is better. But if `max` is the only limit in the gate of the grader, a lower score is better.
+A higher score is better. But if `max` is the only limit in the gate of the grader, a lower score is better, also
+for a judge. The gate in the config of this run decides this, also for the replies of the base branch.
 The words have no effect on the exit code. The output has the replies that are `now wrong` first. It does not
 show a reply again that is in the list of wrong replies of a failed metric.
 
@@ -308,9 +309,10 @@ grades that are different from the base branch. To check them, run `evalpin reco
 
 - `same request`: the grade for the same request to the judge. `check` finds it also if the grader or the case
   has a new id. Nothing in the project explains this change. It comes from `record --all`, or somebody edited
-  the file. These grades are first, with the largest increase at the top.
+  the file. These grades are first, with the largest change that helps the score at the top.
   If more than one old file has the same request, `check` uses the file with the same name. If there is none, it
-  uses the lowest valid grade of the same case, and then of the full suite. So it does not hide an increase.
+  uses the worst valid grade of the same case, and then of the full suite. So it does not hide a change that
+  helps the score.
 - `new reply`: the grade of the same case, for the old reply. The input can be different too, for example after a
   change of the prompt.
 

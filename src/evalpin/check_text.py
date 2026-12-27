@@ -16,6 +16,7 @@ from typing import Final
 from evalpin import scorefile
 from evalpin.baseref import ChangedRecording
 from evalpin.check_result import (
+    BadGrade,
     CheckResult,
     GradeCause,
     GradeChange,
@@ -254,22 +255,31 @@ def _wrong_lines(result: CheckResult, suite: SuiteResult, item: GatedMetric) -> 
 
 
 def _low_lines(result: CheckResult, suite: SuiteResult, item: GatedMetric) -> list[str]:
-    """Return the lowest grades of a judge, each with its reason and the reply."""
-    low = result.low_grades_of(suite, item)
+    """Return the worst grades of a judge, each with its reason and the reply."""
+    low = result.bad_grades_of(suite, item)
     if not low:
         return []
     total = count(item.metric.case_count, "grade")
-    lines = [f"{len(low)} of {total} {'is' if len(low) == 1 else 'are'} below the best score:"]
+    where = "above the lowest score" if item.lower_is_better else "below the best score"
+    lines = [f"{len(low)} of {total} {'is' if len(low) == 1 else 'are'} {where}:"]
     shown = low[:MAX_WRONG]
     names = [grade.label.removeprefix(f"{suite.name}/").partition(".")[0] for grade in shown]
     width = max(map(len, names))
     for name, found in zip(names, shown, strict=True):
-        move = f"  {Move.LOWER}" if found.lower else ""
+        move = f"  {Move.WORSE_GRADE}" if found.worse else ""
         texts = f"{grade_text(found.grade)}{reason_text(found.grade)}  got {quoted(found.reply)}"
         lines.append(f"  {name:<{width}}  {texts}{move}")
     if len(low) > len(shown):
         lines.append(f"  and {len(low) - len(shown)} more")
     return lines
+
+
+def grades_word(grades: Sequence[BadGrade]) -> str:
+    """Return the word for the bad grades. With ``max`` as the only limit, the high ones are bad."""
+    high = sum(item.high for item in grades)
+    if not high:
+        return "low"
+    return "high" if high == len(grades) else "low or high"
 
 
 def grade_text(grade: JudgeGrade) -> str:
