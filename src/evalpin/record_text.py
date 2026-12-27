@@ -96,8 +96,8 @@ class Progress:
                 calls = self.suites[event.suite]
                 calls.failed += 1
                 calls.cost_usd += event.cost_usd
-                self.case_usd += event.cost_usd
-                self.failed = event
+                self.case_usd = Decimal(0) if event.goes_on else self.case_usd + event.cost_usd
+                self.failed = None if event.goes_on else event
                 self.spent_usd = event.spent_usd
             case Scored():
                 self.scored = event
@@ -215,7 +215,8 @@ class RecordOutput:
                 return [f"RETRY  {name}  {retry_text(event)}  {usd(event.cost_usd)}"]
             case CallFailed():
                 name = self._name(event.suite, event.case_id)
-                return [f"STOP   {name}  no recording  {usd(event.cost_usd)}"]
+                word = "SKIP" if event.goes_on else "STOP"
+                return [f"{word}   {name}  no recording  {usd(event.cost_usd)}"]
             case Pruned():
                 word = "DELETE" if event.deleted else "ORPHAN"
                 return [f"{word} {name}" for name in event.names]

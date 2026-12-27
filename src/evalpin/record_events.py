@@ -94,12 +94,16 @@ class CallRetried:
 
 @dataclass(frozen=True, slots=True)
 class CallFailed:
-    """One call gave no recording. ``cost_usd`` is what the provider can have charged for it."""
+    """One call gave no recording. ``cost_usd`` is what the provider can have charged for it.
+
+    ``goes_on``: the run continues with the next call.
+    """
 
     suite: str
     case_id: str
     cost_usd: Decimal
     spent_usd: Decimal
+    goes_on: bool = False
 
 
 @dataclass(frozen=True, slots=True)

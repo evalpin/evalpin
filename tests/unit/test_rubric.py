@@ -207,7 +207,8 @@ NO_SCORE = '"score" is not an integer from 1 to 5'
 @pytest.mark.parametrize(
     ("answer", "problem"),
     [
-        ("", NOT_ONE_OBJECT),
+        ("", "the answer has no text"),
+        (" \n", "the answer has no text"),
         ("5", "the answer is not a JSON object"),
         ('[{"score": 5}]', "the answer is not a JSON object"),
         # A judge that quotes the reply must not give the score of the reply.

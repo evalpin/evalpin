@@ -572,3 +572,23 @@ def test_the_real_number_of_grades_replaces_the_upper_limit() -> None:
         assert "3 grades need a reply that is not known yet" in text
         assert "grades: 1 call, highest possible cost $0.01 with no retry" in text
         assert (output.progress.total.written, output.progress.total.planned) == (4, 4)
+
+
+def test_a_call_that_does_not_stop_the_run_is_no_stop() -> None:
+    start = replace(plan(("qa", 3)), cases=[("qa", "a.tone"), ("qa", "b.tone")])
+    events: list[RecordEvent] = [
+        start,
+        CallFailed("qa", "a.tone", D(0), D(0), goes_on=True),
+        CallDone("qa", "b.tone", None, CENT, CENT),
+    ]
+    for form in (RecordOutput, LogOutput):
+        lines: list[str] = []
+        output = form(lines.append)
+        for event in events:
+            output.show(event)
+        text = re.sub(r"\x1b\[[\d;]*m", "", "\n".join(lines))
+        assert re.search(r"SKIP +qa/a.tone  no recording  \$0.00", text)
+        assert "STOP" not in text
+        assert "✕" not in text
+        assert output.progress.failed is None
+        assert (output.progress.total.calls, output.progress.total.written) == (2, 1)

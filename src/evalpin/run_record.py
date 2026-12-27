@@ -25,6 +25,7 @@ from evalpin.config import (
     Project,
     ProviderConfig,
     load_project,
+    one_line,
 )
 from evalpin.errors import (
     BudgetExceeded,
@@ -46,7 +47,7 @@ from evalpin.ledger import (
     usd,
     worst_case_cost,
 )
-from evalpin.messages import JsonValue, Message, ProviderRequest, Usage
+from evalpin.messages import JsonValue, Message, ProviderRequest, ProviderResponse, Usage
 from evalpin.paths import link_in_checkout, refuse_symlinks, score_file_path
 from evalpin.record_events import (
     CallDone,
@@ -544,48 +545,99 @@ def _stop_error(
     return None
 
 
+@dataclass(frozen=True, slots=True)
+class _Answer:
+    """The result of one call. ``problem`` says why an answer of a judge has no text."""
+
+    text: str
+    usage: Usage | None
+    cost_usd: Decimal
+    problem: str | None = None
+
+
+def _gives_no_text(call: _PlannedCall, exc: Exception) -> bool:
+    """Return True if a judge gave a paid answer with no usable text, for example a refusal.
+
+    Such a call gets a recording with an empty text. With no recording, each new run would start
+    with the same call, pay for it, and never come to the grades after it.
+    """
+    import evalpin.providers as providers  # lazy import
+
+    return isinstance(call, _GradeCall) and isinstance(
+        exc, providers.MalformedResponse | RecordingDataError
+    )
+
+
+def _is_refused(call: _PlannedCall, exc: ProviderFailure) -> bool:
+    """Return True if the provider did not accept this one request to a judge: HTTP 400.
+
+    For example, a filter can refuse the text of one case. This costs nothing.
+    """
+    import evalpin.providers as providers  # lazy import
+
+    cause = exc.cause
+    return (
+        isinstance(call, _GradeCall)
+        and isinstance(cause, providers.BadRequest)
+        and cause.status_code == 400
+    )
+
+
 def _call(
     call: _PlannedCall, worst: Decimal, provider: "Provider", ledger: Ledger, again: str
-) -> tuple[str, Usage | None, Decimal]:
+) -> _Answer:
     """Make one call and write its recording. The ledger gets the cost, also after an error."""
     import evalpin.providers as providers  # lazy import
 
     where = f"{call.suite}/{call.case_id}"
     price = _price_of(call)
+    problem: str | None = None
     try:
         response = provider.complete(call.request)
     except providers.ProviderError as exc:
-        ledger.add_cost(_failed_attempt_cost(exc, worst, price))
-        raise ProviderFailure(
-            f"{where}: the provider call failed",
-            cause=exc,
-            why=str(exc),
-            fix=again,
-        ) from None
+        cost = _failed_attempt_cost(exc, worst, price)
+        ledger.add_cost(cost)
+        if not _gives_no_text(call, exc):
+            raise ProviderFailure(
+                f"{where}: the provider call failed",
+                cause=exc,
+                why=str(exc),
+                fix=again,
+            ) from None
+        problem = str(exc)
+        response = _no_text(exc.usage if isinstance(exc, providers.MalformedResponse) else None)
     except BaseException:
         # Ctrl-C or a bug: the request can have gone out, so the ledger
         # adds the worst case and never shows less than the possible bill.
         ledger.add_cost(worst)
         raise
-    usage = response.usage
-    cost = usage_cost(usage, price) if usage is not None else worst
-    ledger.add_cost(cost)
+    else:
+        cost = usage_cost(response.usage, price) if response.usage is not None else worst
+        ledger.add_cost(cost)
     try:
         recording = make_recording(call.material, response, cost)
     except RecordingDataError as exc:
-        raise ProviderFailure(
-            f"{where}: the provider response cannot be stored",
-            cause=exc,
-            why=str(exc),
-            fix=again,
-        ) from None
+        if not _gives_no_text(call, exc):
+            raise ProviderFailure(
+                f"{where}: the provider response cannot be stored",
+                cause=exc,
+                why=str(exc),
+                fix=again,
+            ) from None
+        problem = str(exc)
+        response = _no_text(response.usage)
+        recording = make_recording(call.material, response, cost)
     # A reply can hold the key. Then the file is not written (exit 2).
     ensure_no_secret(recording_bytes(recording).decode("utf-8"), where=call.display)
     try:
         write_recording(call.path, recording)
     except OSError as exc:
         raise _cannot_write(f"recording {call.display}", exc) from None
-    return response.text, usage, cost
+    return _Answer(response.text, response.usage, cost, problem)
+
+
+def _no_text(usage: Usage | None) -> ProviderResponse:
+    return ProviderResponse(text="", usage=usage, finish_reason=None, model=None, raw={})
 
 
 def _retry_status(exc: ProviderFailure) -> int | None:
@@ -605,8 +657,8 @@ def _call_with_retries(
     ledger: Ledger,
     plan: _Plan,
     emit: _Emit,
-) -> str:
-    """Make one call, and again after HTTP 429 or 5xx. Return the text of the reply.
+) -> _Answer:
+    """Make one call, and again after HTTP 429 or 5xx.
 
     The caps apply to each attempt. The check comes before the wait, so a run does not wait and
     then stop. An attempt that got no answer (a timeout, no connection) is not made again.
@@ -618,7 +670,7 @@ def _call_with_retries(
         ledger.count_attempt()
         before = ledger.spent_usd
         try:
-            text, usage, cost = _call(call, worst, provider, ledger, plan.again)
+            answer = _call(call, worst, provider, ledger, plan.again)
         except ProviderFailure as exc:
             spent = ledger.spent_usd
             status = _retry_status(exc) if retry <= retries else None
@@ -626,7 +678,7 @@ def _call_with_retries(
                 None if status is None else _stop_error(ledger, worst, plan.again, f"{exc.why}; ")
             )
             if status is None or stop is not None:
-                emit(CallFailed(*name, spent - before, spent))
+                emit(CallFailed(*name, spent - before, spent, _is_refused(call, exc)))
                 if stop is not None:
                     raise stop from None
                 raise
@@ -635,12 +687,12 @@ def _call_with_retries(
             emit(CallFailed(*name, spent - before, spent))
             raise
         else:
-            emit(CallDone(*name, usage, cost, ledger.spent_usd))
+            emit(CallDone(*name, answer.usage, answer.cost_usd, ledger.spent_usd))
             break
         wait_s = min(2**retry, _MAX_WAIT_S)
         emit(CallRetried(*name, status, retry, retries, wait_s, spent - before, spent))
         _sleep(wait_s)
-    return text
+    return answer
 
 
 def run_record(
@@ -769,7 +821,7 @@ def _next_call(
     ledger: Ledger,
     plan: _Plan,
     emit: _Emit,
-) -> str:
+) -> _Answer:
     worst = _worst_case(call)
     stop = _stop_error(ledger, worst, plan.again)
     if stop is not None:
@@ -798,7 +850,8 @@ def _known_grades(plan: _Plan, ledger: Ledger, emit: _Emit) -> list[_GradeCall]:
                 f"{count(len(grades), 'grade')} can cost up to {usd(worst)}"
             ),
             fix=(
-                "Run record without --all and with a higher --max-cost. "
+                f"Run record {'without --all and ' if plan.replace_all else 'again '}"
+                "with a higher --max-cost. "
                 "The new replies are in their recordings, so you do not pay for them again."
             ),
         )
@@ -817,12 +870,21 @@ def _grade_all(
     in_a_row: Counter[tuple[str, str]] = Counter()
     cause = InvalidGradeError("")
     for call in grades:
-        text = _next_call(call, built, ledger, plan, emit)
+        try:
+            answer = _next_call(call, built, ledger, plan, emit)
+        except ProviderFailure as exc:
+            if not _is_refused(call, exc):
+                raise
+            # Not counted: it is free, and three such cases must not block all later ones.
+            cause = InvalidGradeError(one_line(str(exc.cause)))
+            invalid.append(call.grade.label)
+            emit(Warned(f"{call.grade.label}: no grade: {cause.problem}"))
+            continue
         judge = (call.suite, call.grade.config.id)
         try:
-            call.grade.grader.grade(text, call.grade.reply)
+            call.grade.grader.grade(answer.text, call.grade.reply)
         except InvalidGradeError as exc:
-            cause = exc
+            cause = InvalidGradeError(one_line(answer.problem or exc.problem))
         else:
             in_a_row[judge] = 0
             continue
@@ -834,19 +896,23 @@ def _grade_all(
                 f"{_MAX_INVALID} answers in a row of the judge {'/'.join(judge)} have no valid score",
                 invalid,
                 cause,
+                plan,
             )
     if invalid:
-        answers = count(len(invalid), "answer of a judge has", "answers of a judge have")
-        raise _no_valid_grades(f"{answers} no valid score", invalid, cause)
+        grades_text = count(len(invalid), "grade has", "grades have")
+        raise _no_valid_grades(f"{grades_text} no valid score", invalid, cause, plan)
 
 
-def _no_valid_grades(what: str, invalid: Sequence[str], cause: Exception) -> ProviderFailure:
+def _no_valid_grades(
+    what: str, invalid: Sequence[str], cause: InvalidGradeError, plan: _Plan
+) -> ProviderFailure:
     return ProviderFailure(
         what,
         cause=cause,
-        why=f"grades {path_list(invalid)}",
+        why=f"grades {path_list(invalid)}; the last problem: {cause.problem}",
         fix=(
             "Raise max_tokens of the grader, change the rubric, or remove the case. "
-            "Then run record again. It pays for these grades again."
+            f"Then run record again{' without --all' if plan.replace_all else ''}. "
+            "It asks for these grades again, and you pay for each answer."
         ),
     )

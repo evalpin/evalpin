@@ -331,8 +331,8 @@ The output has these parts:
   The estimate uses 4 bytes for each token of the reply. When all replies are there, a line that starts with
   `grades:` shows the real numbers. The form for a terminal with color does not have this line.
 - A line for each attempt. `DONE` shows the tokens and the cost. `RETRY` shows a failed attempt, and the wait
-  before the next one. `STOP` shows a call that gave no recording. The cost of a failed attempt is what the
-  provider can bill for it.
+  before the next one. `STOP` shows a call that gave no recording. `SKIP` shows the same for a grade, if the
+  run continues. The cost of a failed attempt is what the provider can bill for it.
 - The total, each score, and the next step. With `--prune`, there is a line for each orphan recording: `DELETE`, or
   `ORPHAN` in a dry run.
 - The last line, for example `result: exit 4 BUDGET_EXCEEDED (3 of 10 recordings written, 3 calls, $0.0004)`.
@@ -740,11 +740,16 @@ The judge gets the rubric, and these texts as JSON data:
 The answer of the judge must be one JSON object with the key `score`. A code fence around the object is permitted.
 Each other answer has no valid score, for example a refusal, or a text that the output limit cut:
 
+- The provider can bill an answer that has no text, for example a refusal, or a text that evalpin cannot store. Then
+  the text of the recording is empty, and the warning has the reason. This is an answer with no valid score too.
 - An answer with no valid score is never the score 0. The grade is stale, and `check` stops with exit 3.
 - `record` writes the answer, continues with the other grades, and stops with exit 5 at the end. It does not write
   the score file. After 3 such answers of one judge, one after the other, it stops at once.
 - A new run asks the judge again, and you pay again. It makes these grades last. If the answer stays the same,
   increase `max_tokens`, change the rubric, or remove the case.
+- The provider can refuse the request for one grade with HTTP 400, for example because of a filter. This costs
+  nothing and gives no recording. `record` shows a warning, continues with the next grade, and stops with exit 5 at
+  the end. After each other error of the provider, the run stops as [for a reply](#retries).
 - An answer that is equal to the graded reply has no valid score, because a weak judge can repeat the reply. So do
   not use this grader for a prompt that itself gives an object with a `score`.
 - Some providers can make sure that the answer is JSON. For OpenAI, add `response_format: {type: json_object}` to

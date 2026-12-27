@@ -12,6 +12,14 @@ import pytest
 import evalpin.providers
 from evalpin import cli
 from evalpin.messages import ProviderRequest, ProviderResponse, Usage
+from evalpin.providers import (
+    AuthError,
+    BadRequest,
+    ConnectionFailed,
+    MalformedResponse,
+    RateLimited,
+    ServerError,
+)
 from evalpin.recordings import read_recording
 
 if TYPE_CHECKING:
@@ -56,7 +64,7 @@ class Models:
     def __init__(self) -> None:
         self.calls: list[str] = []
         self.built: list[str] = []
-        self.answers: Callable[[int], str] = lambda _n: GOOD
+        self.answers: Callable[[int], str | Exception] = lambda _n: GOOD
         self.reply = "reply {}"
 
     def build(self, config: object, **_kwargs: object) -> Models:
@@ -71,8 +79,11 @@ class Models:
             self.calls.append(f"reply {number}")
         else:
             number = json.loads(last)["input"].split()[-1]
-            text = self.answers(int(number))
+            answer = self.answers(int(number))
             self.calls.append(f"grade {number}")
+            if isinstance(answer, Exception):
+                raise answer
+            text = answer
         return ProviderResponse(text, Usage(100, 10), "stop", None, {})
 
     def close(self) -> None:
@@ -201,6 +212,136 @@ def test_the_grades_that_failed_come_last(project: Project, models: Models) -> N
     assert [n for n in answers if answers[n] == GOOD] == [1, 5, 6]
 
 
+REFUSED = MalformedResponse(
+    "HTTP 200 from judge: the first choice has no text content",
+    usage=Usage(100, 10),
+    status_code=200,
+)
+FILTERED = BadRequest("HTTP 400 from judge: content_filter \x1b[31m", status_code=400)
+
+
+@pytest.mark.parametrize("bad", [(2, 3, 4), (1, 2, 3)])
+@pytest.mark.parametrize(
+    ("answer", "problem"),
+    [
+        (REFUSED, "the first choice has no text content"),
+        ("\ud800", "lone surrogate in text"),
+    ],
+)
+def test_paid_answers_with_no_text_do_not_block_the_other_grades(
+    project: Project,
+    models: Models,
+    bad: tuple[int, ...],
+    answer: str | Exception,
+    problem: str,
+) -> None:
+    """A refusal has no text. Without a recording, each new run would start with it again."""
+    project.write(cases=6)
+    models.answers = lambda n: answer if n in bad else GOOD
+    code, text = project.run("record")
+    assert code == 5, text
+    assert f"warning: qa/q-{bad[0]}.tone: no valid grade: " in text
+    assert problem in text
+    assert len(models.calls) == 6 + max(bad)  # three in a row stop the run
+    models.calls.clear()
+    code, text = project.run("record")
+    assert code == 5, text
+    good = [n for n in (4, 5, 6) if n not in bad]
+    assert models.calls == [f"grade {n}" for n in (*good, *bad)]
+    for n in range(1, 7):
+        recording = read_recording(project.root / f".evalpin/recordings/qa/q-{n}.tone.json")
+        assert recording.response.text == ("" if n in bad else GOOD)
+        assert recording.cost_usd == Decimal("0.0011")
+    code, text = project.run("check")
+    assert code == 3, text
+    assert "no valid grade: the answer has no text" in text
+
+
+@pytest.mark.parametrize("bad", [(2, 3, 4), (1, 2, 3), (1, 2, 3, 4, 5, 6)])
+def test_refused_requests_do_not_block_the_other_grades(
+    project: Project, models: Models, bad: tuple[int, ...]
+) -> None:
+    """HTTP 400 is free, so there is no recording, and the limit of three does not count it."""
+    project.write(cases=6)
+    models.answers = lambda n: FILTERED if n in bad else GOOD
+    code, text = project.run("record")
+    assert code == 5, text
+    assert models.calls[6:] == [f"grade {n}" for n in range(1, 7)]
+    assert f"SKIP   qa/q-{bad[0]}.tone  no recording  $0.00" in text
+    assert "STOP " not in text
+    warning = f"warning: qa/q-{bad[0]}.tone: no grade: HTTP 400 from judge: content_filter"
+    assert warning in text
+    assert "\x1b" not in text
+    assert f"error: {len(bad)} grades have no valid score." in text
+    names = {f"q-{n}.tone.json" for n in range(1, 7) if n not in bad}
+    assert {name for name in project.files() if "tone" in name} == names
+    assert not (project.root / ".evalpin/scores.json").exists()
+    models.calls.clear()
+    assert project.run("record")[0] == 5
+    assert models.calls == [f"grade {n}" for n in bad]
+
+
+def test_a_refused_request_does_not_start_the_count_again(project: Project, models: Models) -> None:
+    project.write(cases=6)
+    models.answers = lambda n: FILTERED if n == 2 else "I refuse."
+    assert project.run("record")[0] == 5
+    assert models.calls[6:] == [f"grade {n}" for n in (1, 2, 3, 4)]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        AuthError("HTTP 401 from judge", status_code=401),
+        AuthError("HTTP 403 from judge", status_code=403),
+        BadRequest("HTTP 404 from judge", status_code=404),
+        BadRequest("HTTP 422 from judge", status_code=422),
+        RateLimited("HTTP 429 from judge", status_code=429),
+        ServerError("HTTP 500 from judge", status_code=500),
+        ConnectionFailed("connection failed to judge"),
+    ],
+)
+def test_a_problem_of_the_provider_stops_at_the_first_grade(
+    project: Project, models: Models, error: Exception
+) -> None:
+    models.answers = lambda _n: error
+    code, text = project.run("record")
+    assert (code, models.calls[3:]) == (5, ["grade 1"]), text
+    assert project.files() == ["q-1.json", "q-2.json", "q-3.json"]
+
+
+@pytest.mark.parametrize("error", [REFUSED, FILTERED])
+def test_a_reply_with_no_text_still_stops_the_run(
+    project: Project, models: Models, monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    """Only a judge can have an empty answer. An empty reply would be a false reply."""
+
+    def refuse(_request: ProviderRequest) -> ProviderResponse:
+        raise error
+
+    monkeypatch.setattr(models, "complete", refuse)
+    code, text = project.run("record")
+    assert code == 5
+    assert "STOP " in text
+    assert project.files() == []
+
+
+@pytest.mark.parametrize("flags", [(), ("--all",)])
+def test_the_way_out_after_all_is_a_run_without_all(
+    project: Project, models: Models, flags: tuple[str, ...]
+) -> None:
+    models.answers = lambda n: "I refuse." if n == 1 else GOOD
+    text = project.run("record", *flags)[1]
+    assert ("run record again without --all" in text) == bool(flags)
+    assert "you pay for each answer" in text
+    models.reply = "x" * 9000 + " {}"
+    models.answers = lambda _n: GOOD
+    project.write(CONFIG.replace("max_tokens: 50", "max_tokens: 60"))
+    code, text = project.run("record", *flags, "--max-cost", "0.05")
+    assert code == 4, text
+    assert ("without --all and with a higher --max-cost" in text) == bool(flags)
+    assert "with a higher --max-cost" in text
+
+
 def test_an_answer_with_no_valid_score_does_not_stop_the_other_grades(
     project: Project, models: Models
 ) -> None:
@@ -211,7 +352,7 @@ def test_an_answer_with_no_valid_score_does_not_stop_the_other_grades(
     assert not (project.root / ".evalpin/scores.json").exists()
     assert "warning: qa/q-1.tone: no valid grade: the answer is not one JSON object" in text
     assert "changed during the run" not in text
-    for way_out in ("max_tokens", "rubric", "remove the case", "pays for these grades again"):
+    for way_out in ("max_tokens", "rubric", "remove the case", "you pay for each answer"):
         assert way_out in text
     models.calls.clear()
     models.answers = lambda _n: GOOD
@@ -240,6 +381,36 @@ def test_the_limit_of_all_grades_is_checked_before_the_first_grade(
     code, text = project.run("record", "--max-cost", "1")
     assert code == 0, text
     assert models.calls == ["grade 1", "grade 2", "grade 3"]
+
+
+def test_the_limit_of_all_grades_counts_the_money_for_the_replies(
+    project: Project, models: Models
+) -> None:
+    models.reply = "x" * 9000 + " {}"
+    text = project.run("record", "--max-cost", "0.05")[1]
+    found = re.search(r"3 grades can cost up to \$(\d+\.\d+)", text)
+    assert found is not None
+    grades, replies = Decimal(found[1]), Decimal("0.00033")  # 3 replies with 100 + 10 tokens
+    for cap, code, calls in ((grades, 4, 3), (grades + replies, 0, 6)):
+        models.calls.clear()
+        result, text = project.run("record", "--all", "--max-cost", str(cap))
+        assert (result, len(models.calls)) == (code, calls), text
+
+
+def test_a_link_in_the_place_of_a_grade_stops_before_the_first_call(
+    project: Project, models: Models, tmp_path: Path
+) -> None:
+    """The reply of the case is not known yet, so no grade is read before the calls."""
+    folder = project.root / ".evalpin/recordings/qa"
+    folder.mkdir(parents=True)
+    target = tmp_path / "target.json"
+    target.write_text("mine", encoding="utf-8")
+    (folder / "q-2.tone.json").symlink_to(target)
+    code, text = project.run("record")
+    assert (code, models.calls) == (2, []), text
+    assert "q-2.tone.json" in text
+    assert "symbolic link" in text
+    assert target.read_text(encoding="utf-8") == "mine"
 
 
 def test_a_grade_is_a_part_of_the_estimate(project: Project, models: Models) -> None:
@@ -381,4 +552,6 @@ def test_three_answers_in_a_row_stop_the_run_and_name_the_judge(
     code, text = project.run("record")
     assert (code, len(models.calls)) == (5, 5 + 3), text
     assert "error: 3 answers in a row of the judge qa/tone have no valid score." in text
-    assert "grades (3): qa/q-1.tone, qa/q-2.tone, qa/q-3.tone." in text
+    assert (
+        "grades (3): qa/q-1.tone, qa/q-2.tone, qa/q-3.tone; the last problem: the answer is" in text
+    )
