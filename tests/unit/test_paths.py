@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from evalpin import paths
 from evalpin.paths import (
     DATA_DIR,
     RECORDINGS_DIR,
@@ -257,12 +258,27 @@ def test_atomic_write_failure_of_close_does_not_close_twice(
     assert names(tmp_path) == []
 
 
+@pytest.mark.parametrize(
+    ("target", "short"),
+    [
+        ("\\\\?\\C:\\repo\\a.jsonl", "C:\\repo\\a.jsonl"),
+        ("\\\\?\\UNC\\server\\share\\a", "\\\\server\\share\\a"),
+        ("\\\\?\\Volume{1}\\a", "\\\\?\\Volume{1}\\a"),
+        ("C:\\repo", "C:\\repo"),
+        ("..\\a", "..\\a"),
+    ],
+)
+def test_short_form_of_a_windows_target(target: str, short: str) -> None:
+    """With the long form, ``with_links`` does not see that the target is in the project."""
+    assert paths._short_form(target) == short
+
+
 def test_with_links_gives_each_link_and_the_real_file(tmp_path: Path) -> None:
     root = tmp_path / "root"
     (root / "data").mkdir(parents=True)
     (root / "data" / "real.jsonl").touch()
     (root / "data" / "second").symlink_to("real.jsonl")
-    (root / "first").symlink_to("data/second")
+    (root / "first").symlink_to(Path("data/second"))  # Windows does not follow "/"
     (root / "folder").symlink_to(root / "data")  # an absolute target
     (tmp_path / "alias").symlink_to("root")  # a link above root does not count
     for base in (root, tmp_path / "alias"):

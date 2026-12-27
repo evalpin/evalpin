@@ -6,7 +6,6 @@ import ast
 import contextlib
 import errno
 import io
-import os
 import signal
 import subprocess
 import sys
@@ -324,7 +323,7 @@ def test_sigint_exits_130_reports_once_and_restores_the_handler(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     def action() -> NoReturn:
-        os.kill(os.getpid(), signal.SIGINT)
+        signal.raise_signal(signal.SIGINT)  # on Windows, os.kill ends the process
         raise AssertionError("the SIGINT handler must raise KeyboardInterrupt")  # pragma: no cover
 
     _replace_check(monkeypatch, action)
