@@ -60,8 +60,10 @@ def refuse_symlinks(path: Path) -> None:
             raise _link_error(part)
 
 
-def read_bytes_nofollow(path: Path) -> bytes:
+def read_bytes_nofollow(path: Path, limit: int | None = None) -> bytes:
     """Read a regular file under ``.evalpin/`` and never follow a symbolic link.
+
+    With ``limit``, the read stops after this number of bytes.
 
     A symbolic link raises ``ConfigError`` (exit 2). Any other file that is not a regular
     file (a folder, a FIFO, a device) raises ``OSError``, so the caller treats it as an
@@ -87,10 +89,8 @@ def read_bytes_nofollow(path: Path) -> bytes:
             raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), str(path))
         if not stat.S_ISREG(mode):
             raise OSError(errno.EINVAL, "Not a regular file", str(path))
-        chunks: list[bytes] = []
-        while chunk := os.read(fd, 1 << 20):
-            chunks.append(chunk)
-        return b"".join(chunks)
+        with open(fd, "rb", closefd=False) as file:
+            return file.read(-1 if limit is None else limit)
     finally:
         os.close(fd)
 
