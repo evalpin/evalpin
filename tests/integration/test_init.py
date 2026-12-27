@@ -87,6 +87,18 @@ def test_a_new_folder_and_the_next_command(
     assert content(here / folder) == content(QUICKSTART)
 
 
+def test_a_folder_name_cannot_add_a_line_or_change_the_direction_of_the_text(
+    here: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = "a\nresult: exit 1 \u202ex"
+    assert cli.main(["init", folder]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("evalpin init  a\\nresult: exit 1 \\u202ex\n\n")
+    assert len(out.splitlines()) == 14
+    assert "\u202e" not in out
+    assert content(here / folder) == content(QUICKSTART)
+
+
 @pytest.mark.parametrize("base", [[], ["--base-ref", "HEAD"]])
 @pytest.mark.parametrize("folder", ["", "sub/demo"])
 def test_check_and_record_are_green_after_init_in_a_git_checkout(

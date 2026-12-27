@@ -8,6 +8,7 @@ from importlib import metadata
 from pathlib import Path
 
 from evalpin.check_text import count
+from evalpin.config import one_line
 from evalpin.errors import UsageError
 from evalpin.paths import link_in_checkout
 
@@ -51,14 +52,14 @@ def run_init(folder: Path, emit: Callable[[str], None]) -> None:
             why=f"{', '.join(taken)}: already there, and init does not replace a file or follow a link",
             fix="Name a new folder, as in `evalpin init NEW_FOLDER`, or move these files first.",
         )
-    emit(f"evalpin init  {folder}")
+    emit(one_line(f"evalpin init  {folder}"))
     emit("")
     for name, _ in files:
-        emit(f"NEW    {folder / name}")
+        emit(one_line(f"NEW    {folder / name}"))
     emit("")
     config = folder / "evalpin.yaml"
     flag = "" if folder == Path() else f" --config {shlex.quote(str(config))}"
-    emit(f"next: Run `evalpin check{flag}`.")
+    emit(one_line(f"next: Run `evalpin check{flag}`."))
     emit("")
     emit(f"result: exit 0 OK ({count(len(files), 'file')} written)")
 
