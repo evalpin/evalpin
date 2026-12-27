@@ -75,7 +75,8 @@ from evalpin.scoring import (
 from evalpin.stale import Change, find_changes
 
 RECORD_HINT = "Run `evalpin record`, then commit the files in .evalpin/."
-GRADE_FIX = "Raise max_tokens of the grader, change the rubric, or remove the case."
+OUTPUT_LIMIT = "the output limit (max_tokens or max_completion_tokens)"
+GRADE_FIX = f"Raise {OUTPUT_LIMIT} of the grader, change the rubric, or remove the case."
 INVALID_GRADE_HINT = (
     f"A grade has no valid score. {GRADE_FIX} "
     "Then run `evalpin record`, and commit the files in .evalpin/. "

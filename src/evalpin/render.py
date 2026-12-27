@@ -20,6 +20,7 @@ from evalpin.errors import ConfigError, ConfigIssue
 from evalpin.messages import Message
 
 MAX_MESSAGES_BYTES: Final = MIB  # all messages of one case
+_MAX_NAMES: Final = 3  # names of cases in one error
 
 
 def _check_printable(value: object) -> object:
@@ -190,6 +191,17 @@ def normalize(text: str) -> str:
     return unicodedata.normalize("NFC", "\n".join(stripped))
 
 
+def _case_problem(ids: list[str], problem: str, hint: str) -> str:
+    """Return the text of one problem of these cases. ``hint`` has ``{}`` for the cases."""
+    if len(ids) == 1:
+        return f"case {_quote(ids[0])}: {problem}. {hint.format('the case')}"
+    names = ", ".join(map(_quote, ids[:_MAX_NAMES]))
+    more = len(ids) - _MAX_NAMES
+    if more > 0:
+        names += f" and {more} more"
+    return f"{len(ids)} cases ({names}): {problem}. {hint.format('each case')}"
+
+
 def render_suite(
     env: ImmutableSandboxedEnvironment, files: SuiteFiles
 ) -> tuple[tuple[Message, ...], ...]:
@@ -213,10 +225,10 @@ def render_suite(
     if syntax_issues:
         raise ConfigError(syntax_issues)
 
-    issues: list[ConfigIssue] = []
+    # A wrong name in the template is an error in each case, so one cause gives one issue.
+    failed: dict[tuple[str, str, str], list[str]] = {}
     rendered: list[tuple[Message, ...]] = []
     for case in files.cases:
-        who = f"case {_quote(case.id)}"
         messages: list[Message] = []
         for i, (prompt_message, template) in enumerate(
             zip(files.prompt.messages, templates, strict=True)
@@ -227,24 +239,27 @@ def render_suite(
             except jinja2.UndefinedError as exc:
                 detail = _one_line(exc.message or "")
                 if detail.endswith(" is undefined"):
-                    hint = 'Add the variable to the "vars" of the case, or remove it from the template.'
+                    hint = 'Add the variable to the "vars" of {}, or remove it from the template.'
                 else:
-                    hint = "Check the vars of the case and the template."
-                issues.append(ConfigIssue(file=file, path=path, problem=f"{who}: {detail}. {hint}"))
+                    hint = "Check the vars of {} and the template."
+                failed.setdefault((path, detail, hint), []).append(case.id)
                 continue
             except Exception as exc:  # wrap every render call
-                problem = f"{who}: the template failed: {_reason(exc)}. Correct the template."
-                issues.append(ConfigIssue(file=file, path=path, problem=problem))
+                problem = f"the template failed: {_reason(exc)}"
+                failed.setdefault((path, problem, "Correct the template."), []).append(case.id)
                 continue
             messages.append(Message(role=prompt_message.role, content=text))
         size = sum(len(message.content.encode("utf-8", "surrogatepass")) for message in messages)
         if size > MAX_MESSAGES_BYTES:
-            problem = (
-                f"{who}: the messages are larger than {MAX_MESSAGES_BYTES // MIB} MiB. "
-                "Use a shorter prompt or shorter vars."
-            )
-            issues.append(ConfigIssue(file=file, path="messages", problem=problem))
+            problem = f"the messages are larger than {MAX_MESSAGES_BYTES // MIB} MiB"
+            hint = "Use a shorter prompt or shorter vars."
+            failed.setdefault(("messages", problem, hint), []).append(case.id)
         rendered.append(tuple(messages))
-    if issues:
-        raise ConfigError(issues)
+    if failed:
+        raise ConfigError(
+            [
+                ConfigIssue(file=file, path=path, problem=_case_problem(ids, problem, hint))
+                for (path, problem, hint), ids in failed.items()
+            ]
+        )
     return tuple(rendered)
