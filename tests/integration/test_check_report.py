@@ -360,6 +360,8 @@ def test_json_report_has_the_keys_and_the_changes_of_a_stale_recording(
         "case_id": "q-1",
         "kind": "completion",
         "grader_id": None,
+        "reason": "request_changed",
+        "message": "request changed",
         "stored_key": stored,
         "changes": [{"path": "messages[0].content", "old": "hello", "new": "hi"}],
     }
@@ -368,6 +370,66 @@ def test_json_report_has_the_keys_and_the_changes_of_a_stale_recording(
     ]
     assert document["base_ref"] is None
     assert document["changed_recordings"] is None
+
+
+def test_json_report_says_why_a_recording_is_stale(repo: Path, tmp_path: Path) -> None:
+    folder = repo / ".evalpin/recordings/qa"
+    text = (folder / "q-1.json").read_text(encoding="utf-8")
+    (folder / "q-1.json").write_text(text.replace('"hello"', '"other"'), encoding="utf-8")
+    (folder / "q-2.json").write_text("{", encoding="utf-8")
+    out = tmp_path / "out.json"
+    assert evalpin(repo, "check", "--report-json", str(out)).returncode == 3
+    by_hand, unreadable = json.loads(out.read_bytes())["stale"]
+    assert (by_hand["reason"], by_hand["message"]) == ("edited_by_hand", "file edited by hand")
+    assert by_hand["changes"] == []
+    assert unreadable["reason"] == "unreadable"
+    assert unreadable["message"].startswith("unreadable: ")
+    assert unreadable["stored_key"] is None
+
+
+def test_json_report_has_paths_from_the_folder_of_the_config(tmp_path: Path) -> None:
+    """The config is in a folder of the repository. Git gives paths from the top."""
+    project = tmp_path / "repo/evals/a b"
+    project.mkdir(parents=True)
+    (project / "evalpin.yaml").write_text(CONFIG, encoding="utf-8")
+    (project / "prompt.yaml").write_text("messages: [{role: user, content: hello}]\n", "utf-8")
+    (project / "cases.jsonl").write_text(CASES, encoding="utf-8")
+    assert evalpin(project, "record").returncode == 0
+    top = tmp_path / "repo"
+    git(top, "init", "-q")
+    git(top, "add", "-A")
+    git(top, "commit", "-q", "-m", "base")
+    git(top, "update-ref", "refs/remotes/origin/main", "HEAD")
+    folder = project / ".evalpin/recordings/qa"
+    text = (folder / "q-1.json").read_text(encoding="utf-8")
+    (folder / "q-1.json").write_text(text + "\n", encoding="utf-8")
+    (folder / "old.json").write_text(text, encoding="utf-8")
+    git(top, "add", "-A")
+    git(top, "commit", "-q", "-m", "pull request")
+    out, markdown = tmp_path / "out.json", tmp_path / "out.md"
+    argv = ["--base-ref", "origin/main", "--report-json", str(out), "--report-md", str(markdown)]
+    evalpin(project, "check", *argv)
+    document = json.loads(out.read_bytes())
+    assert document["changed_recordings"] == [
+        {"path": ".evalpin/recordings/qa/q-1.json", "change": "modified"},
+        {"path": ".evalpin/recordings/qa/old.json", "change": "added"},
+    ]
+    assert document["orphans"] == [".evalpin/recordings/qa/old.json"]
+    # The reader of the Markdown report sees the paths of the pull request.
+    assert "`evals/a b/.evalpin/recordings/qa/q-1.json`" in markdown.read_text(encoding="utf-8")
+
+
+def test_json_report_of_some_suites_names_the_other_ones(repo: Path, tmp_path: Path) -> None:
+    out = tmp_path / "out.json"
+    assert evalpin(repo, "check", "--report-json", str(out)).returncode == 0
+    assert json.loads(out.read_bytes())["suites_not_checked"] == []
+    with (repo / "evalpin.yaml").open("a", encoding="utf-8") as file:
+        file.write(OTHER_SUITE.replace("other/", ""))
+    result = evalpin(repo, "check", "--suite", "qa", "--report-json", str(out))
+    assert result.returncode == 0
+    document = json.loads(out.read_bytes())
+    assert [suite["name"] for suite in document["suites"]] == ["qa"]
+    assert document["suites_not_checked"] == ["other"]
 
 
 def test_json_report_of_a_wrong_score_file_has_the_differences(repo: Path, tmp_path: Path) -> None:

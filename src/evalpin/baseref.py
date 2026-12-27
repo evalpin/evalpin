@@ -15,7 +15,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final
 
 from evalpin.errors import BaseRefError
@@ -84,10 +84,19 @@ class BaseScoreFile:
 
 @dataclass(frozen=True, slots=True)
 class ChangedRecording:
-    """One changed recording file. `path` is relative to the repository top level."""
+    """One changed recording file. `path` is relative to the repository top level.
+
+    `prefix` is the folder of the config in the repository: "" at the top, else "a/b/".
+    """
 
     status: str
     path: str
+    prefix: str = field(default="", compare=False)
+
+    @property
+    def project_path(self) -> str:
+        """Return the path from the folder of the config, as in the other messages."""
+        return self.path.removeprefix(self.prefix)
 
 
 def resolve_base_ref(cli_value: str | None, environ: Mapping[str, str]) -> str | None:
@@ -454,8 +463,9 @@ def _changes(
             "git diff gave output that evalpin cannot read",
             fix="Run the git diff command by hand to see the problem.",
         )
+    prefix = _display(os.fsencode(base.prefix))  # the same text as in the paths
     changes = [
-        ChangedRecording(status=status, path=path)
+        ChangedRecording(status=status, path=path, prefix=prefix)
         for status, path in zip(fields[0::2], fields[1::2], strict=True)
     ]
     return tuple(sorted(changes, key=lambda change: change.path))

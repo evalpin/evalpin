@@ -13,6 +13,7 @@ from typing import Final
 import evalpin
 from evalpin import errors, report
 from evalpin.check_result import CheckResult, NoteKind, StaleRecording
+from evalpin.recordings import EDITED_BY_HAND, KEY_VERSION_CHANGED, REQUEST_CHANGED
 from evalpin.scoring import GatedMetric, UnscoredMetric
 
 REPORT_VERSION: Final = 1
@@ -22,6 +23,13 @@ RESULTS: Final = {
     "NOT CHECKED": "not_checked",
     "no gate": "no_gate",
 }
+# Each other reason is the text of an error of the read.
+REASONS: Final = {
+    REQUEST_CHANGED: "request_changed",
+    KEY_VERSION_CHANGED: "key_version_changed",
+    EDITED_BY_HAND: "edited_by_hand",
+}
+UNREADABLE: Final = "unreadable"
 
 type _Json = int | str | Sequence[_Json] | Mapping[str, _Json] | None
 
@@ -82,6 +90,8 @@ def _case(label: str) -> dict[str, _Json]:
 def _stale(item: StaleRecording) -> _Json:
     return {
         **_case(item.label),
+        "reason": REASONS.get(item.reason, UNREADABLE),
+        "message": item.reason,
         "stored_key": item.stored_key,
         "current_key": item.current_key,
         "changes": [{"path": c.path, "old": c.old, "new": c.new} for c in item.changes],
@@ -102,12 +112,16 @@ def render(result: CheckResult) -> bytes:
                 }
                 for s in result.suites
             ],
+            "suites_not_checked": result.not_checked,
             "stale": [_stale(item) for item in result.stale],
             "missing": [_case(label) for label in result.missing],
             "differences": result.differences,
             "changed_recordings": None
             if result.changed is None
-            else [{"path": c.path, "change": report.status_word(c.status)} for c in result.changed],
+            else [
+                {"path": c.project_path, "change": report.status_word(c.status)}
+                for c in result.changed
+            ],
             "orphans": result.orphans,
             "warnings": [n.text for n in result.notes if n.kind is NoteKind.WARNING],
             "notices": [n.text for n in result.notes if n.kind is NoteKind.NOTICE],

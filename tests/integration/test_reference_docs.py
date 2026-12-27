@@ -297,6 +297,7 @@ def test_the_json_report_has_the_keys_of_the_page(tmp_path: Path) -> None:
     assert cli.main(argv) == 2
     assert set(json.loads(out.read_bytes())) == keys("all") | {"errors"}
     assert keys("words") == {*json_report.RESULTS.values(), "skipped"}
+    assert keys("reasons") == {*json_report.REASONS.values(), json_report.UNREADABLE}
 
 
 def test_each_notice_is_on_the_page_and_each_row_is_real(

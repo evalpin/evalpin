@@ -114,6 +114,7 @@ class CheckResult:
 
     ``fix`` is the next step, or ``None`` if ``record`` does not help. ``reply_changes`` has the
     replies that are wrong now first. ``orphans`` is ``None`` if a folder cannot be read.
+    ``not_checked`` has the suites that ``--suite`` leaves out.
     """
 
     suites: tuple[SuiteResult, ...]
@@ -126,6 +127,7 @@ class CheckResult:
     fix: str | None
     reply_changes: tuple[ReplyChange, ...] = ()
     orphans: tuple[str, ...] | None = ()
+    not_checked: tuple[str, ...] = ()
 
     @property
     def now_wrong(self) -> int:

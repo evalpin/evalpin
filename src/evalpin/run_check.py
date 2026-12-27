@@ -487,15 +487,18 @@ def _cases_notes(base: Base, gated: Sequence[GatedMetric]) -> list[Note]:
     return notes
 
 
-def _not_checked_notes(project: Project) -> list[Note]:
-    """Return a notice with the suites that ``--suite`` leaves out."""
+def _not_checked(project: Project) -> tuple[str, ...]:
+    """Return the suites that ``--suite`` leaves out."""
     selected = {files.suite.name for files in project.suites}
-    names = [suite.name for suite in project.loaded.config.suites]
-    left_out = [name for name in names if name not in selected]
-    if not left_out:
+    names = (suite.name for suite in project.loaded.config.suites)
+    return tuple(name for name in names if name not in selected)
+
+
+def _not_checked_notes(project: Project, not_checked: Sequence[str]) -> list[Note]:
+    if not not_checked:
         return []
-    count = f"{len(selected)} of {len(names)} suites checked"
-    return [_notice(f"{count}; not checked {path_list(left_out)}")]
+    count = f"{len(project.suites)} of {len(project.loaded.config.suites)} suites checked"
+    return [_notice(f"{count}; not checked {path_list(not_checked)}")]
 
 
 def _finish_reason_notes(evaluation: Evaluation) -> list[Note]:
@@ -566,6 +569,7 @@ def collect(project: Project, suites: Sequence[str], ref: str | None) -> CheckRe
     stale = tuple(_stale_recording(prepared, status) for prepared, status in evaluation.stale)
     missing = tuple(prepared.label for prepared in evaluation.missing)
     orphans, orphan_notes = _orphans(project, all_suites=not suites)
+    not_checked = _not_checked(project)
     return CheckResult(
         suites=_suite_results(project, evaluation, gated),
         base_ref=ref,
@@ -578,13 +582,14 @@ def collect(project: Project, suites: Sequence[str], ref: str | None) -> CheckRe
             *_cases_notes(base, gated),
             *reply_notes,
             *(_notice(f"removed: {name}") for name in _removed(project, base)),
-            *_not_checked_notes(project),
+            *_not_checked_notes(project, not_checked),
             *_finish_reason_notes(evaluation),
             *orphan_notes,
         ),
         fix=RECORD_HINT if stale or missing or differences else None,
         reply_changes=reply_changes,
         orphans=orphans,
+        not_checked=not_checked,
     )
 
 

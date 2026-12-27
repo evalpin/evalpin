@@ -85,6 +85,8 @@ GOLDEN: Final = f"""\
       "current_key": "{NEW_KEY}",
       "grader_id": null,
       "kind": "completion",
+      "message": "request changed",
+      "reason": "request_changed",
       "stored_key": "{OLD_KEY}",
       "suite": "qa"
     }}
@@ -110,6 +112,9 @@ GOLDEN: Final = f"""\
       "name": "qa"
     }}
   ],
+  "suites_not_checked": [
+    "other"
+  ],
   "warnings": []
 }}
 """
@@ -122,9 +127,10 @@ def test_golden_file_of_a_stale_run() -> None:
         suites=(SuiteResult("qa", 2, (UnscoredMetric("qa", "exact", GateUnits(7000, None)),), {}),),
         stale=(StaleRecording("qa/c-1", REQUEST_CHANGED, changes, OLD_KEY, NEW_KEY),),
         missing=("qa/c-2",),
-        changed=(ChangedRecording("M", ".evalpin/recordings/qa/c-1.json"),),
+        changed=(ChangedRecording("M", "a/.evalpin/recordings/qa/c-1.json", "a/"),),
         notes=(Note(NoteKind.NOTICE, "removed: old"),),
         orphans=(".evalpin/recordings/qa/x.json",),
+        not_checked=("other",),
     )
     assert json_report.render(stale).decode() == GOLDEN
 
@@ -175,6 +181,11 @@ def test_no_base_ref_does_not_say_that_nothing_changed() -> None:
     document = json.loads(json_report.render(replace(PASSED, base_ref=None, changed=None)))
     assert document["base_ref"] is None
     assert document["changed_recordings"] is None
+
+
+def test_a_folder_that_cannot_be_read_does_not_say_that_there_are_no_orphans() -> None:
+    assert json.loads(json_report.render(replace(PASSED, orphans=None)))["orphans"] is None
+    assert json.loads(json_report.render(PASSED))["orphans"] == []
 
 
 HOSTILE: Final = '"}],\n##[error]x\u202e\x1b[2K\x7f\ud800\u2028'

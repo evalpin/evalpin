@@ -116,8 +116,8 @@ the wrong and the changed replies, the stale, missing, and changed recordings, a
 - If the environment variable `GITHUB_STEP_SUMMARY` is set, `check` also appends the report to that file.
   GitHub Actions sets the variable. If `check` cannot write this file, it prints a warning.
 - If the two files are the same, `check` appends the report one time.
-- If `check` stops with an error, the report shows the error. A wrong flag gives no report, and an old report
-  stays.
+- If `check` stops with an error, the report shows the error. An unknown flag, or a flag with no value, gives no
+  report, and an old report stays. An unknown suite name gives a report with the error.
 - A report never replaces a file of the project: the config, a prompt or cases file of a suite, or a file in
   `.evalpin/`. This is exit 2. If `check` cannot read the config, it does not know these files. Then the report
   replaces only an empty file or an earlier report. Another file does not change, and `check` prints a warning.
@@ -153,10 +153,11 @@ If `check` stops with an error, the report has only these keys and `errors`, a l
 |-----|-------|
 | `base_ref` | The base ref, or `null` if there is none. |
 | `suites` | A list with an object for each suite that was checked. |
+| `suites_not_checked` | A list with the names of the suites that `--suite` leaves out. If it is not empty, `status` is only about the suites in `suites`. |
 | `stale` | A list with an object for each stale recording. |
 | `missing` | A list with an object for each missing recording. |
 | `differences` | A list of texts: the differences between the score file and the recordings. One or more of them is exit 3. |
-| `changed_recordings` | A list with an object for each recording that is different from the base branch, or `null` if there is no base ref. |
+| `changed_recordings` | A list with an object for each recording that is different from the base branch, or `null` if there is no base ref. With `--suite`, the list has only the recordings of these suites. |
 | `orphans` | A list with the paths of the [orphan recordings](#orphan-recordings), or `null` if evalpin cannot read a folder. |
 | `warnings`, `notices` | Two lists with the texts of the [notices and warnings](#notices-and-warnings). |
 
@@ -171,7 +172,7 @@ An object of `suites` has the keys `name`, `case_count`, and `metrics`. An objec
 | `delta_e4` | The score minus the base score, or `null` if evalpin does not compare them. |
 | `gate` | An object with `min_e4` and `max_drop_e4`, or `null` if there is no gate. A limit that is not set is `null`. |
 | `result` | One word of the next table. |
-| `notes` | A list with the reasons, for example `below min`, `over max_drop`, or `no base score`. |
+| `notes` | A list with the reasons, for example `below min`, `over max_drop`, or `no base score`. They are texts for people. A program must use `result`. |
 
 <!-- json: words -->
 | `result` | Meaning |
@@ -188,12 +189,25 @@ is `completion`, and `grader_id` is `null`. An object of `stale` also has these 
 <!-- json: stale -->
 | Key | Value |
 |-----|-------|
+| `reason` | One word of the next table. |
+| `message` | The reason as in the output. It is a text for people, and it can change. |
 | `stored_key` | The request key in the recording, or `null` if evalpin cannot read the recording. |
 | `current_key` | The request key of the case now. |
-| `changes` | A list of objects with `path`, `old`, and `new`, one for each changed field. `old` and `new` are the text of a message, or JSON as text. `null` means that the field is not set. |
+| `changes` | A list of objects with `path`, `old`, and `new`, one for each changed field. `old` and `new` are the text of a message, or JSON as text. `null` means that the field is not set. `path` is a text for people: if only the order of the keys changed, ` (order of keys)` is at its end. |
+
+<!-- json: reasons -->
+| `reason` | Meaning |
+|----------|---------|
+| `request_changed` | The request is different from the request in the recording. `changes` shows the difference. |
+| `key_version_changed` | A different version of the request key made the recording. |
+| `edited_by_hand` | Somebody changed the recording file. |
+| `unreadable` | evalpin cannot read the recording. `message` has the cause. |
+
+A later version of evalpin can add a word, so a reader must accept a `reason` that it does not know.
 
 An object of `changed_recordings` has the keys `path` and `change`. The value of `change` is `added`, `deleted`,
-`modified`, or `type changed`.
+`modified`, or `type changed`. A path in `changed_recordings` or `orphans` starts at the folder of the config.
+The Markdown report shows a changed recording with its path from the top of the repository.
 
 - A text in the report can come from a file of a pull request. Do not run it, and escape it before you show it.
 - The report has the full text of each prompt that changed. Do not publish the report if the prompts are secret.
@@ -201,7 +215,8 @@ An object of `changed_recordings` has the keys `path` and `change`. The value of
   request. If it cannot write the file, it exits with 2.
 - `check` makes an old report empty after it reads the config. If something stops the run after that, the file
   is empty or not complete, and it is not valid JSON.
-- A wrong flag gives no report. The path of the Markdown report or of the job summary is a wrong flag here.
+- An unknown flag, or a flag with no value, gives no report. There is also no report if its path is the file of
+  the Markdown report or of the job summary.
 
 ### Notices and warnings
 
