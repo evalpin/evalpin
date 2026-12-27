@@ -1,6 +1,5 @@
-"""Tests for evalpin.baseref (EG-031, US-09). Draft, written from the spec only.
+"""Tests for evalpin.baseref (#18).
 
-Spec: 02 section 5.4 and 03 sections 2.3 (notes), 5.4 item 2, 8.1.
 Every test builds real git repositories in tmp_path. No network is used.
 Calls to the module under test go through the thin aliases in the block "API" below,
 so a rename in the module needs a change in one place.
@@ -195,7 +194,7 @@ def test_base_score_file_at_the_top_level_has_the_plain_path_and_the_committed_b
     assert result.content == TOP_SCORES
 
 
-# ------------------------------------------------------------------ 3. sub-folder config (A02-02)
+# ------------------------------------------------------------------ 3. sub-folder config
 def test_git_prefix_in_a_sub_folder_ends_with_a_slash(sub_dir: Path) -> None:
     assert git_prefix(sub_dir) == f"{SUB}/"
 
@@ -286,7 +285,7 @@ def test_shallow_clone_without_the_base_branch_raises_with_the_fetch_depth_fix_a
     with pytest.raises(BaseRefError) as excinfo:
         read_base_score_file(clone, "origin/main")
     assert excinfo.value.exit_code == ExitCode.USAGE_ERROR
-    # The exact text of 02 section 5.4, in the error-line form.
+    # The exact text, in the error-line form.
     assert error_lines(excinfo.value) == [
         "error: base ref `origin/main` not found. Use `actions/checkout` with `fetch-depth: 0`,"
         " or run: git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main"
