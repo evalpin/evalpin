@@ -108,7 +108,7 @@ def test_a_failed_metric_has_its_limits_the_failed_rules_and_the_wrong_replies()
         "FAIL   qa/exact  0.7500  1.0000  0.9500  0.8000  0.0500",
         "       below min: 0.7500 < 0.8000",
         "       over max_drop: dropped 0.2500 from main, the limit is 0.0500",
-        "       one case changes this score by 0.2500, which is more than max_drop 0.0500",
+        "       one case changes this score by up to 0.2500, which is more than max_drop 0.0500",
         "       1 of 4 replies is wrong:",
         '         c-2  expected "yes"  got "no"',
         "",

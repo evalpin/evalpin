@@ -215,7 +215,7 @@ evalpin check  1 suite, 4 cases, base origin/main
                         score   base    needs   min     max_drop
 FAIL   qa/exact-answer  0.5000  0.7500  0.6500  0.4000  0.1000
        over max_drop: dropped 0.2500 from origin/main, the limit is 0.1000
-       one case changes this score by 0.2500, which is more than max_drop 0.1000
+       one case changes this score by up to 0.2500, which is more than max_drop 0.1000
        2 of 4 replies are wrong:
          q-3  expected "green"  got "I do not know."  now wrong
          q-4  expected "Mercury"  got "Venus"
