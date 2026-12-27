@@ -429,7 +429,7 @@ def test_a_grade_is_a_part_of_the_estimate(project: Project, models: Models) -> 
 def test_the_call_cap_of_all_counts_the_grades(project: Project, models: Models) -> None:
     code, text = project.run("record", "--all", "--max-calls", "5")
     assert (code, models.calls) == (4, []), text
-    assert "the run needs 6 calls, and the cap is 5" in text
+    assert "The run needs 6 calls, and the cap is 5" in text
 
 
 def test_the_call_cap_stops_the_grades_too(project: Project, models: Models) -> None:
@@ -555,5 +555,5 @@ def test_three_answers_in_a_row_stop_the_run_and_name_the_judge(
     assert (code, len(models.calls)) == (5, 5 + 3), text
     assert "error: 3 answers in a row of the judge qa/tone have no valid score." in text
     assert (
-        "grades (3): qa/q-1.tone, qa/q-2.tone, qa/q-3.tone; the last problem: the answer is" in text
+        "Grades (3): qa/q-1.tone, qa/q-2.tone, qa/q-3.tone; the last problem: the answer is" in text
     )

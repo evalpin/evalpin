@@ -196,7 +196,7 @@ def test_second_run_makes_no_call_and_changes_no_file(tmp_path: Path) -> None:
         "",
         "score  s1/g  0.0000",
         "",
-        "result: exit 0 OK (0 of 0 recordings written, 0 calls, $0.00)",
+        "result: exit 0 OK (4 recordings are fresh, 0 calls, $0.00)",
     ]
     assert snapshot(tmp_path) == before
 
@@ -228,7 +228,7 @@ def test_call_cap_stops_and_the_next_run_continues(tmp_path: Path) -> None:
     with pytest.raises(BudgetExceeded) as exc_info:
         go(config, lines, max_calls=3)
     assert exc_info.value.exit_code == 4
-    assert exc_info.value.why == "the run made 3 of 3 calls"
+    assert exc_info.value.why == "The run made 3 of 3 calls"
     assert exc_info.value.fix == "Run record again to continue. Use --max-calls to raise the cap."
     assert len(files_in(tmp_path)) == 3
     assert lines[-3:] == [

@@ -195,7 +195,7 @@ def test_a_retry_of_a_grade_can_use_the_last_call(
     assert code == 4, text
     assert server.calls[3:] == ["grade 1", "grade 2", "grade 2"]
     assert waits == [2]
-    assert "the run made 6 of 6 calls" in text
+    assert "The run made 6 of 6 calls" in text
     assert grade_texts(tmp_path) == {1: GOOD, 2: GOOD}
 
 

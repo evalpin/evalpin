@@ -322,7 +322,7 @@ def test_the_loop_stops_when_a_real_cost_is_above_the_estimate(
     assert exc_info.value.exit_code == 4
     assert exc_info.value.what == "the spend cap is reached"
     assert exc_info.value.why == (
-        "spent $0.0013 of $0.0012; the next call can cost up to $0.0003948"
+        "The run spent $0.0013 of $0.0012; the next call can cost up to $0.0003948"
     )
     assert exc_info.value.fix == "Run record again to continue. Use --max-cost to raise the cap."
     assert len(fake_openai_server.requests) == 2
@@ -345,7 +345,7 @@ def test_the_loop_stops_below_the_cap_when_the_next_call_can_pass_it(
         go(config, [], max_cost=D("0.0008"))
     assert exc_info.value.what == "the spend cap is reached"
     assert exc_info.value.why == (
-        "spent $0.0005 of $0.0008; the next call can cost up to $0.0003948"
+        "The run spent $0.0005 of $0.0008; the next call can cost up to $0.0003948"
     )
     assert len(fake_openai_server.requests) == 1
 
@@ -509,6 +509,9 @@ def test_auth_and_rate_limit_errors_cost_nothing(
         go(config, lines, max_cost=D("0.01"))
     assert exc_info.value.exit_code == 5
     assert isinstance(exc_info.value.cause, error)
+    key = "Check the API key in the environment variable that providers.llm.api_key_env names. "
+    again = "Run record again to continue."
+    assert exc_info.value.fix == (key + again if status == 401 else again)
     assert len(fake_openai_server.requests) == 1
     assert lines[-1] == ("result: exit 5 PROVIDER_ERROR (0 of 2 recordings written, 1 call, $0.00)")
     assert recordings(tmp_path) == []

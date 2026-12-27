@@ -388,7 +388,8 @@ The output has these parts:
 - The last line, for example `result: exit 4 BUDGET_EXCEEDED (3 of 10 recordings written, 3 calls, $0.0004)`.
   The recordings that a stopped run wrote stay. An error goes to stderr. If an error occurs before the
   first part, there is no last line. After `--dry-run` the line is, for example,
-  `result: exit 0 OK (dry run, 10 calls, at most $0.0039 with no retry)`.
+  `result: exit 0 OK (dry run, 10 calls, at most $0.0039 with no retry)`. If there is nothing to record, it is, for
+  example, `result: exit 0 OK (10 recordings are fresh, 0 calls, $0.00)`.
 
 In a terminal with color, one line shows the current call and the cost, and each suite has one row. The
 table with the forms of the output is in [evalpin check](#evalpin-check), and it also applies to `record`.
@@ -693,6 +694,8 @@ HTTP 401, a timeout, or a failed connection, the run stops with exit 5.
 
 - A retry can cost money. An attempt with a 5xx error adds its worst-case cost, because the provider can bill it. An
   attempt with HTTP 429 adds 0.
+- A timeout or a failed connection also adds the worst-case cost of the call. `record` cannot know if the provider got
+  the request.
 - The highest possible cost at the start does not include retries. But the two caps apply to all attempts together.
   `record` looks at them before each wait. If a cap does not permit the next attempt, the run stops at once (exit 4).
 - To turn retries off, set `retries: 0`.

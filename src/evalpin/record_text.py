@@ -175,7 +175,10 @@ def result_text(progress: Progress, code: int) -> str:
         return f"exit {code} {name} (dry run, {calls}, at most {cost} with no retry)"
     total = progress.total
     calls = count(total.calls, "call")
-    return f"exit {code} {name} ({written_text(total)} written, {calls}, {usd(total.cost_usd)})"
+    done = f"{written_text(total)} written"
+    if plan is not None and code == ExitCode.OK and not total.planned:
+        done = f"{count(plan.fresh, 'recording is', 'recordings are')} fresh"
+    return f"exit {code} {name} ({done}, {calls}, {usd(total.cost_usd)})"
 
 
 class RecordOutput:

@@ -526,10 +526,11 @@ def _stop_error(
     ``again`` says what to do next. ``reason`` is the text of the failed attempt before a retry.
     """
     stop = ledger.stop_reason(worst)
+    the = "the" if reason else "The"
     if stop is StopReason.CALL_CAP:
         return BudgetExceeded(
             "the call cap is reached",
-            why=f"{reason}the run made {ledger.attempts} of {ledger.max_calls} calls",
+            why=f"{reason}{the} run made {ledger.attempts} of {ledger.max_calls} calls",
             fix=f"{again} Use --max-calls to raise the cap.",
         )
     if stop is StopReason.SPEND_CAP:
@@ -537,7 +538,7 @@ def _stop_error(
         return BudgetExceeded(
             "the spend cap is reached",
             why=(
-                f"{reason}spent {usd(ledger.spent_usd)} of {'no cap' if cap is None else usd(cap)}; "
+                f"{reason}{the} run spent {usd(ledger.spent_usd)} of {'no cap' if cap is None else usd(cap)}; "
                 f"the next call can cost up to {usd(worst)}"
             ),
             fix=f"{again} Use --max-cost to raise the cap.",
@@ -598,6 +599,9 @@ def _call(
         cost = _failed_attempt_cost(exc, worst, price)
         ledger.add_cost(cost)
         if not _gives_no_text(call, exc):
+            if isinstance(exc, providers.AuthError):  # a new run alone cannot help
+                variable = f"the environment variable that {_key_field(call.provider_id)} names"
+                again = f"Check the API key in {variable}. {again}"
             raise ProviderFailure(
                 f"{where}: the provider call failed",
                 cause=exc,
@@ -757,7 +761,7 @@ def run_record(
         emit(event)
         raise BudgetExceeded(
             "the call cap is too low for --all",
-            why=f"the run needs {len(planned)} calls, and the cap is {ledger.max_calls}",
+            why=f"The run needs {len(planned)} calls, and the cap is {ledger.max_calls}",
             fix="Raise --max-calls, or use --suite to record fewer suites.",
         )
     if cap is not None and estimate > cap:
@@ -766,9 +770,9 @@ def run_record(
         raise BudgetExceeded(
             "the worst-case estimate is above the spend cap",
             why=(
-                f"the estimated cost of the planned calls is {usd(estimate)}; the cap is {usd(cap)}"
+                f"The estimated cost of the planned calls is {usd(estimate)}; the cap is {usd(cap)}"
                 if plan.waiting
-                else f"the planned calls can cost up to {usd(estimate)}; the cap is {usd(cap)}"
+                else f"The planned calls can cost up to {usd(estimate)}; the cap is {usd(cap)}"
             ),
             fix="Raise --max-cost or record fewer suites.",
         )
@@ -847,7 +851,7 @@ def _known_grades(plan: _Plan, ledger: Ledger, emit: _Emit) -> list[_GradeCall]:
         raise BudgetExceeded(
             "the grades do not fit in the spend cap",
             why=(
-                f"spent {usd(ledger.spent_usd)} of {usd(cap)}; "
+                f"The run spent {usd(ledger.spent_usd)} of {usd(cap)}; "
                 f"{count(len(grades), 'grade')} can cost up to {usd(worst)}"
             ),
             fix=(
@@ -910,7 +914,7 @@ def _no_valid_grades(
     return ProviderFailure(
         what,
         cause=cause,
-        why=f"grades {path_list(invalid)}; the last problem: {cause.problem}",
+        why=f"Grades {path_list(invalid)}; the last problem: {cause.problem}",
         fix=(
             "Raise max_tokens of the grader, change the rubric, or remove the case. "
             f"Then run record again{' without --all' if plan.replace_all else ''}. "
