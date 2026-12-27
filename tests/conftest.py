@@ -1,4 +1,4 @@
-"""Shared fixtures. Every test runs with no GITHUB_* variable and no network (04 section 22)."""
+"""Shared fixtures. Every test runs with no GITHUB_* variable and no network."""
 
 from __future__ import annotations
 

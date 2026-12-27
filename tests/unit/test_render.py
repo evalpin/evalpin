@@ -298,7 +298,7 @@ def test_normalize_is_linear_on_cr_without_lf(text: str) -> None:
     assert normalize(text) == text
 
 
-# --- 03 section 9.4: every bad input is a ConfigError ---
+# --- every bad input is a ConfigError ---
 
 
 @pytest.mark.parametrize(

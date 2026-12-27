@@ -1,8 +1,19 @@
-# The tests of ci.yml on Windows. They are not required checks.
+# The tests of ci.yml on Windows. They are not required checks, as in macos.yml. The steps are the same as in
+# ci.yml. The tests of the bash scripts do not run here.
+# A pull request that changes none of these paths does not run them. Each push to main does.
 name: windows
 
 on:
   pull_request:
+    paths:
+      - src/**
+      - tests/**
+      - scripts/** # the integration tests run the files of these three too
+      - examples/**
+      - action.yml
+      - pyproject.toml
+      - uv.lock
+      - .github/workflows/windows.yml
   push:
     branches: [main]
   workflow_dispatch:
@@ -36,56 +47,6 @@ jobs:
           save-cache: ${{ github.ref == 'refs/heads/main' }}
       - run: uv sync --locked
       - run: uv run pytest tests/unit
-
-  windows-probe: # a trial for the report file, not for merge
-    runs-on: windows-latest
-    timeout-minutes: 5
-    strategy:
-      fail-fast: false
-      matrix:
-        python: ["3.12", "3.13", "3.14", "3.15"]
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: ${{ env.UV_VERSION }}
-          python-version: ${{ matrix.python }}
-      - run: uv sync --locked
-      - name: Write reports with the real commands
-        shell: bash
-        run: |
-          cp -r examples/quickstart "$RUNNER_TEMP/project" && cd "$RUNNER_TEMP/project"
-          evalpin="$GITHUB_WORKSPACE/.venv/Scripts/evalpin.exe"
-          unset GITHUB_BASE_REF
-          for path in report.md NUL "$RUNNER_TEMP/outside.md" .; do
-            code=0; GITHUB_STEP_SUMMARY= "$evalpin" check --report-md "$path" > /dev/null || code=$?
-            echo "FACT $path: exit $code"
-          done
-          echo "FACT number of CR bytes in report.md: $(tr -cd '\r' < report.md | wc -c)"
-          echo "FACT files: $(ls | tr '\n' ' ')"
-          "$evalpin" check > /dev/null; echo "FACT summary: $(head -1 "$GITHUB_STEP_SUMMARY")"
-      - run: uv run pytest tests/integration/test_report_links.py
-      - name: Close the pipe before and after the correction
-        if: always()
-        shell: bash
-        run: |
-          t=tests/integration/test_module_entry.py
-          sed -i 's/^_WINDOWS = .*/_WINDOWS = False/' src/evalpin/cli.py
-          uv run pytest -q $t -k closed_pipe 2>&1 | grep "passed\|failed\|returncode=" | sed 's/^/FACT before: /' || true
-          sed -i 's/^_WINDOWS = .*/_WINDOWS = os.name == "nt"/' src/evalpin/cli.py
-          uv run pytest -q $t 2>&1 | grep "passed\|failed\|returncode=" | sed 's/^/FACT after: /' || true
-          unset GITHUB_BASE_REF
-          cp -r examples/quickstart "$RUNNER_TEMP/pipe" && cd "$RUNNER_TEMP/pipe"
-          evalpin="$GITHUB_WORKSPACE/.venv/Scripts/evalpin.exe"
-          set +e
-          "$evalpin" check | head -1 > /dev/null; echo "FACT gate passes, head -1: exit ${PIPESTATUS[0]}"
-          sed -i 's/min: 0.7/min: 0.8/' evalpin.yaml; "$evalpin" record > /dev/null
-          "$evalpin" check | head -1 > /dev/null; echo "FACT gate fails, head -1: exit ${PIPESTATUS[0]}"
-          "$evalpin" check | true; echo "FACT gate fails, true: exit ${PIPESTATUS[0]}"
 
   windows-integration:
     runs-on: windows-latest
