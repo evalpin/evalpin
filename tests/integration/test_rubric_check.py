@@ -6,8 +6,10 @@ The tests write the recordings with the code of evalpin, but not with ``record``
 from __future__ import annotations
 
 import json
+import os
+import subprocess
 from decimal import Decimal
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -246,3 +248,64 @@ def test_the_json_report_names_the_grader(tmp_path: Path) -> None:
     assert {key: stale[key] for key in ("case_id", *grade)} == {**grade, "case_id": "q-1"}
     assert stale["reason"] == "no_valid_grade"
     assert stale["stored_key"] == stale["current_key"]
+
+
+@pytest.fixture
+def committed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A project in a git repository. The base has the grades 5 and 5 for two cases."""
+    for name in [name for name in os.environ if name.startswith("GIT_")]:
+        monkeypatch.delenv(name)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    root = tmp_path / "repo"
+    root.mkdir()
+    config = project(root, CONFIG.replace("{min: 0.6}", "{max_drop: 0.1}"))
+    record(config, [score(5), score(5)])
+    identity = ("-c", "user.name=Test", "-c", "user.email=test@example.invalid")
+    for command in (["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "base"]):
+        subprocess.run(["git", *identity, *command], cwd=root, check=True, capture_output=True)  # noqa: S603, S607
+    return config
+
+
+def reports(config: Path) -> tuple[int, str, dict[str, Any]]:
+    """Run ``check`` with the base ref and return the Markdown and the JSON report."""
+    markdown, data = config.parent / "report.md", config.parent / "report.json"
+    flags = ["--base-ref", "HEAD", "--report-md", str(markdown), "--report-json", str(data)]
+    code = main(["check", "--config", str(config), *flags])
+    return code, markdown.read_text(encoding="utf-8"), json.loads(data.read_text(encoding="utf-8"))
+
+
+def test_both_reports_compare_the_grades_with_the_base(committed: Path) -> None:
+    record(committed, [score(5), score(3)])  # 0.75, and 1 on the base
+    code, markdown, data = reports(committed)
+    assert code == 1
+    assert "| **FAIL**" in markdown
+    assert "| `qa/tone` | 0.7500 | 1.0000 | -0.2500 | 0.9000 |" in markdown
+    assert "### Changed recordings (1)" in markdown
+    assert "- modified: `.evalpin/recordings/qa/q-2.tone.json`" in markdown
+    (metric,) = data["suites"][0]["metrics"]
+    assert (metric["id"], metric["result"]) == ("tone", "fail")
+    assert (metric["score_e4"], metric["base_score_e4"], metric["delta_e4"]) == (7500, 10000, -2500)
+    assert data["changed_recordings"] == [
+        {"path": ".evalpin/recordings/qa/q-2.tone.json", "change": "modified"}
+    ]
+    assert (data["stale"], data["missing"], data["orphans"]) == ([], [], [])
+
+
+def test_both_reports_show_a_grade_that_is_not_valid_or_not_there(committed: Path) -> None:
+    record(committed, ["I refuse.", score(5)])
+    (committed.parent / ".evalpin/recordings/qa/q-2.tone.json").unlink()
+    code, markdown, data = reports(committed)
+    assert code == 3
+    assert "### Stale recordings (1)" in markdown
+    assert "`qa/q-1.tone`: `no valid grade: the answer is not one JSON object" in markdown
+    assert "### Missing recordings (1)" in markdown
+    assert "- `qa/q-2.tone`" in markdown
+    (stale,), (missing,) = data["stale"], data["missing"]
+    assert (stale["case_id"], stale["grader_id"], stale["reason"]) == (
+        "q-1",
+        "tone",
+        "no_valid_grade",
+    )
+    assert (missing["case_id"], missing["grader_id"], missing["kind"]) == ("q-2", "tone", "grading")
+    assert data["suites"][0]["metrics"][0]["result"] == "skipped"

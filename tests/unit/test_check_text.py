@@ -12,6 +12,10 @@ from evalpin import errors
 from evalpin.baseref import ChangedRecording
 from evalpin.check_result import (
     CheckResult,
+    GradeCause,
+    GradeChange,
+    GradeReview,
+    JudgeGrade,
     Move,
     Note,
     NoteKind,
@@ -401,3 +405,56 @@ def test_the_report_gets_each_different_change() -> None:
     groups = stale_groups(items, max_blocks=None)
     assert [group.labels for group in groups] == [(f"qa/c-{n}", f"qa/c-{n + 5}") for n in range(5)]
     assert {group.example for group in groups} == {None}
+
+
+# --- the grades of a judge ---
+
+
+def test_the_changed_grades_have_all_totals_and_a_short_list() -> None:
+    same, new = GradeCause.SAME_REQUEST, GradeCause.NEW_REPLY
+    changes = (
+        *(GradeChange(f"qa/c-{n}.tone", same, 1, JudgeGrade(3, 5, "Good.")) for n in range(1, 5)),
+        GradeChange("qa/c-10.tone", new, 5, JudgeGrade(4, 5, None)),
+        GradeChange("qa/c-11.tone", new, 5, JudgeGrade(1, 5, "Rude.")),
+    )
+    lines = check_lines(replace(result(), grades=GradeReview(changes, files=8, not_compared=1)))
+    at = lines.index("8 grades are different from main")
+    assert lines[at + 1 : lines.index("", at)] == [
+        "       4 grades changed with the same request: 4 higher",
+        "       2 grades changed with a new reply: 2 lower",
+        "       1 grade has nothing to compare",
+        "       1 grade has the same points as before",
+        "       `check` cannot find an edited grade. To check them, run `evalpin record --all` "
+        "in a trusted place.",
+        '       higher  qa/c-1.tone   was 1/5  now 3/5  same request  "Good."',
+        '       higher  qa/c-2.tone   was 1/5  now 3/5  same request  "Good."',
+        '       higher  qa/c-3.tone   was 1/5  now 3/5  same request  "Good."',
+        '       higher  qa/c-4.tone   was 1/5  now 3/5  same request  "Good."',
+        "       lower   qa/c-10.tone  was 5/5  now 4/5  new reply",
+        "       and 1 more",
+    ]
+
+
+def test_a_judge_that_fails_has_its_lowest_grades() -> None:
+    failed = gated(5000, gate=GateUnits(9000, None), grader_id="tone")
+    points = {"c-1": 4, "c-2": 1, "c-3": 5, "c-4": 1}
+    grades = {name: JudgeGrade(n, 5, "Why." if n == 4 else None) for name, n in points.items()}
+    found = replace(
+        result(failed),
+        suites=(SuiteResult("qa", 4, (failed,), REPLIES, 1, {"tone": grades}),),
+        reply_changes=(ReplyChange("qa/c-4", Move.LOWER, "yes", "no", ("tone",)),),
+    )
+    lines = [line.strip() for line in check_lines(found)]
+    at = lines.index("3 of 4 grades are below the best score:")
+    assert lines[at + 1 : at + 4] == [
+        'c-4  1/5  got "no"  lower grade',
+        'c-2  1/5  got "no"',
+        'c-1  4/5  "Why."  got "no"',
+    ]
+    many = {f"c-{n}": JudgeGrade(1, 5, None) for n in range(1, 9)}
+    replies = dict.fromkeys(many, REPLIES["c-1"])
+    longer = replace(found, suites=(SuiteResult("qa", 8, (failed,), replies, 1, {"tone": many}),))
+    assert "and 3 more" in [line.strip() for line in check_lines(longer)]
+    best = {"c-1": JudgeGrade(5, 5, None)}
+    none = replace(found, suites=(SuiteResult("qa", 4, (failed,), REPLIES, 1, {"tone": best}),))
+    assert not [line for line in check_lines(none) if "below the best" in line]
