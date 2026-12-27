@@ -13,6 +13,7 @@ import contextlib
 import os
 import re
 import stat
+import sys
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Final
@@ -343,24 +344,72 @@ def _opened(path: Path, project: Path) -> Iterator[int]:
         os.close(fd)
 
 
-def _is_file(fd: int, path: str) -> bool:
-    """Return True if ``path`` names the open file."""
+def _is_output(info: os.stat_result, output: int | None) -> bool:
+    """Return whether ``info`` is of the file of the standard output.
+
+    On Windows a pipe, a console, and NUL all have the file number 0, so it proves nothing.
+    """
+    return output is not None and info.st_ino != 0 and os.path.samestat(info, os.fstat(output))
+
+
+def _is_summary(info: os.stat_result, path: Path, summary: str) -> bool:
+    """Return whether ``path``, an open file with ``info``, is the job summary."""
+    if not summary:
+        return False
     try:
-        return bool(path) and os.path.samestat(os.fstat(fd), os.stat(path))  # noqa: PTH116
-    except OSError:  # there is no such file
+        if os.path.realpath(path) == os.path.realpath(summary):
+            return True
+        return info.st_ino != 0 and os.path.samestat(info, Path(summary).stat())
+    except (OSError, ValueError):  # there is no such file
         return False
 
 
-def write_file(data: bytes, path: Path, project: Path, summary: str = "") -> bool:
+@contextlib.contextmanager
+def standard_output() -> Iterator[int | None]:
+    """Give a second descriptor of the standard output for the run, or None if there is none.
+
+    It has the same position in the file. It still names the file after a write error, when the
+    command puts the null device on the output.
+    """
+    output = None
+    with contextlib.suppress(OSError, ValueError):  # the output has no descriptor
+        if sys.__stdout__ is not None:  # None if the caller closed it
+            output = os.dup(sys.__stdout__.fileno())
+    try:
+        yield output
+    finally:
+        if output is not None:
+            os.close(output)
+
+
+def _write(fd: int, data: bytes, output: int | None, *, append: bool) -> None:
+    """Write to the file of ``fd``. If it is the file of the output, its text always stays.
+
+    The data then goes through the descriptor of the output. ``fd`` has its own position, so the
+    next line of the output would replace a part of the data.
+    """
+    if output is not None and _is_output(os.fstat(fd), output):
+        paths.write_output(output, data)
+    elif append:
+        _append(fd, data)
+    else:
+        _replace(fd, data)
+
+
+def write_file(
+    data: bytes, path: Path, project: Path, summary: str = "", output: int | None = None
+) -> bool:
     """Write a report file. Return True if it is the job summary, and then append to it.
+
+    ``output`` is the descriptor of ``standard_output``.
 
     A file that cannot be written is exit 2, because the user asked for it.
     """
     fix = "Use a path in a folder that exists and that you can write to."
     try:
         with _opened(path, project) as fd:
-            same = _is_file(fd, summary)
-            (_append if same else _replace)(fd, data)
+            same = _is_summary(os.fstat(fd), path, summary)
+            _write(fd, data, output, append=same)
             return same
     except OSError as exc:
         if isinstance(exc, paths.RefusedOutputError):
@@ -372,7 +421,32 @@ def write_file(data: bytes, path: Path, project: Path, summary: str = "") -> boo
         ) from None
 
 
-def deliver(data: bytes, report_md: Path | None, summary: str, project: Path = Path()) -> list[str]:
+def keeps_text(path: Path, summary: str, output: int | None) -> bool:
+    """Return whether a report at ``path`` replaces no text of the file.
+
+    This opens the file, because on macOS ``stat`` of ``/dev/stdout`` does not give the numbers of
+    the open file. It does not open a pipe: the reader would see an end.
+    """
+    try:
+        if not path.is_file():
+            return False
+        fd = os.open(path, os.O_WRONLY)
+    except (OSError, ValueError):
+        return False
+    try:
+        info = os.fstat(fd)
+        return _is_output(info, output) or _is_summary(info, path, summary)
+    finally:
+        os.close(fd)
+
+
+def deliver(
+    data: bytes,
+    report_md: Path | None,
+    summary: str,
+    project: Path = Path(),
+    output: int | None = None,
+) -> list[str]:
     """Write the report file and append to the job summary. Return the warnings to print.
 
     A report file that cannot be written is exit 2, because the user asked for it. A job summary
@@ -384,12 +458,12 @@ def deliver(data: bytes, report_md: Path | None, summary: str, project: Path = P
     No write goes through a symbolic link that a pull request can add. ``project`` is the folder
     of the config. See ``paths.open_output``.
     """
-    same = report_md is not None and write_file(data, report_md, project, summary)
+    same = report_md is not None and write_file(data, report_md, project, summary, output)
     if not summary or same:
         return []
     try:
         with _opened(Path(summary), project) as fd:
-            _append(fd, data)
+            _write(fd, data, output, append=True)
     except OSError as exc:
         reason = exc.strerror or type(exc).__name__
         return [f"warning: cannot write the job summary ({SUMMARY_VARIABLE}): {reason}"]
@@ -402,14 +476,18 @@ def bug_warning(exc: Exception) -> str:
 
 
 def deliver_error(
-    exc: Exception, report_md: Path | None, summary: str, project: Path = Path()
+    exc: Exception,
+    report_md: Path | None,
+    summary: str,
+    project: Path = Path(),
+    output: int | None = None,
 ) -> list[str]:
     """Write the report of a failed run. Return the warnings. A second error never gets out."""
     try:
         data = render_error(exc)
         try:
-            return deliver(data, report_md, summary, project)
+            return deliver(data, report_md, summary, project, output)
         except errors.UsageError:  # the report file; the job summary can still show the error
-            return deliver(data, None, summary, project)
+            return deliver(data, None, summary, project, output)
     except Exception as bug:
         return [bug_warning(bug)]
