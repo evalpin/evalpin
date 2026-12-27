@@ -22,6 +22,10 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
 
+pytestmark = pytest.mark.skipif(
+    not hasattr(signal, "setitimer"), reason="evalpin refuses a regex grader on this system"
+)
+
 CONFIG = """\
 version: 1
 providers: {d: {type: fake}}
@@ -164,14 +168,6 @@ def test_a_pattern_of_200_characters_is_permitted(tmp_path: Path) -> None:
     graders = f"{{id: g, type: regex, options: {{pattern: '{'a' * 200}'}}}}"
     path = write_config(tmp_path, graders)
     assert load_config(path).config.suites[0].graders[0].type == "regex"
-
-
-def test_a_system_with_no_timer_is_exit_2(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delattr(signal, "setitimer")
-    assert config_lines(tmp_path, "{id: g, type: regex, options: {pattern: 'a'}}") == [
-        'suites[0].graders[0].options.pattern: grader "g": evalpin cannot limit the time of a '
-        "pattern on this system. Use Linux or macOS."
-    ]
 
 
 def test_a_config_with_no_regex_grader_starts_no_process(

@@ -12,6 +12,10 @@ from pathlib import Path
 
 import pytest
 
+pytestmark = pytest.mark.skipif(
+    not hasattr(signal, "setitimer"), reason="evalpin refuses a regex grader on this system"
+)
+
 CONFIG = """\
 version: 1
 providers:
@@ -69,6 +73,32 @@ def test_a_reply_that_the_pattern_does_not_match_any_more_fails_the_gate(project
     result = evalpin(project, "check", "--base-ref", "main")
     assert result.returncode == 1
     assert "3 replies changed from main: 3 now wrong" in result.stdout
+
+
+def test_the_comparison_with_the_base_leaves_out_a_judge(project: Path) -> None:
+    """The grade of the old reply is not known, so only ``regex`` decides if a reply is worse."""
+
+    def add_judge() -> None:
+        path = project / "evalpin.yaml"
+        text = path.read_text(encoding="utf-8")
+        judge = "  judge: {type: fake, default_reply: '{\"score\": 5}'}\n"
+        grader = "      - {id: j, type: llm-rubric, provider: judge, model: m, options: {rubric: Good.}}\n"
+        text = text.replace("suites:\n", judge + "suites:\n") + grader
+        path.write_text(text, encoding="utf-8")
+
+    git = ("git", *IDENTITY)
+    add_judge()
+    assert evalpin(project, "record").returncode == 0
+    for args in (["init", "-q", "-b", "main"], ["add", "."], ["commit", "-qm", "base"]):
+        assert run(project, *git, *args).returncode == 0
+    write(project, "no number", "[0-9]+")
+    add_judge()
+    for path in (project / ".evalpin" / "recordings").rglob("*.json"):
+        path.unlink()
+    assert evalpin(project, "record").returncode == 0
+    result = evalpin(project, "check", "--base-ref", "main")
+    assert (result.returncode, result.stderr) == (1, "")
+    assert "3 now wrong" in result.stdout
 
 
 def test_a_slow_pattern_is_exit_2_with_one_line(project: Path) -> None:

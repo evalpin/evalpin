@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import signal
 import socket
 import textwrap
 from decimal import Decimal
@@ -603,6 +604,18 @@ def test_unknown_grader_type(tmp_path: Path, grader_type: str) -> None:
     issue = single_issue(load_error(write_project(tmp_path, text)))
     assert issue.path == "suites[0].graders[0].type"
     assert issue.problem == "Input should be 'exact', 'contains', 'regex' or 'llm-rubric'"
+
+
+def test_a_regex_grader_on_a_system_with_no_timer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delattr(signal, "setitimer", raising=False)
+    text = mutated("type: exact", "type: regex\n        options: {pattern: a}")
+    issue = single_issue(load_error(write_project(tmp_path, text)))
+    assert issue.path == "suites[0].graders[0].options.pattern"
+    assert issue.problem.endswith(
+        "evalpin cannot limit the time of a pattern on this system. Use Linux or macOS."
+    )
 
 
 def test_grader_that_is_not_a_mapping(tmp_path: Path) -> None:
