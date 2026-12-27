@@ -475,7 +475,7 @@ def test_an_expected_text_that_is_too_large_for_the_judge_costs_nothing(
     code, text = project.run("record", "--max-cost", "1000")
     assert (code, models.calls) == (2, []), text
     assert "q-1.tone.json: the request is larger than 7 MiB" in text
-    assert "smaller max_tokens of the suite" in text
+    assert "smaller output limit of the suite" in text
 
 
 def test_a_reply_that_is_too_large_for_the_judge_stops_before_the_first_grade(

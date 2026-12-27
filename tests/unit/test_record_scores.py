@@ -213,7 +213,8 @@ def test_exit_5_writes_no_score_file(tmp_path: Path, monkeypatch: pytest.MonkeyP
     )
     # The same request can give the same reply, and the user pays for each one.
     assert info.value.fix == (
-        "Raise max_tokens or change the prompt. A new run calls the provider for this case again, "
+        "Raise the output limit (max_tokens or max_completion_tokens) or change the prompt. "
+        "A new run calls the provider for this case again, "
         "and you pay for the call again."
     )
     assert lines[2:] == [
