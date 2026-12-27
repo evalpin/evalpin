@@ -309,11 +309,23 @@ def _opened(path: Path, project: Path) -> Iterator[int]:
         os.close(fd)
 
 
-def _is_file(fd: int, path: str) -> bool:
-    """Return True if ``path`` names the open file."""
+def _is_output(info: os.stat_result, output: int | None) -> bool:
+    """Return whether ``info`` is of the file of the standard output.
+
+    On Windows a pipe, a console, and NUL all have the file number 0, so it proves nothing.
+    """
+    return output is not None and info.st_ino != 0 and os.path.samestat(info, os.fstat(output))
+
+
+def _is_summary(info: os.stat_result, path: Path, summary: str) -> bool:
+    """Return whether ``path``, a file with ``info``, is the job summary."""
+    if not summary:
+        return False
     try:
-        return bool(path) and os.path.samestat(os.fstat(fd), os.stat(path))  # noqa: PTH116
-    except OSError:  # there is no such file
+        if info.st_ino:
+            return os.path.samestat(info, Path(summary).stat())
+        return os.path.realpath(path) == os.path.realpath(summary)
+    except (OSError, ValueError):  # there is no such file
         return False
 
 
@@ -341,7 +353,7 @@ def _write(fd: int, data: bytes, output: int | None, *, append: bool) -> None:
     The data then goes through the descriptor of the output. ``fd`` has its own position, so the
     next line of the output would replace a part of the data.
     """
-    if output is not None and os.path.samestat(os.fstat(fd), os.fstat(output)):
+    if output is not None and _is_output(os.fstat(fd), output):
         paths.write_output(output, data)
     elif append:
         _append(fd, data)
@@ -361,7 +373,7 @@ def write_file(
     fix = "Use a path in a folder that exists and that you can write to."
     try:
         with _opened(path, project) as fd:
-            same = _is_file(fd, summary)
+            same = _is_summary(os.fstat(fd), path, summary)
             _write(fd, data, output, append=same)
             return same
     except OSError as exc:
@@ -378,10 +390,8 @@ def keeps_text(path: Path, summary: str, output: int | None) -> bool:
     """Return whether a report at ``path`` replaces no text of the file."""
     try:
         info = path.stat()
-        if output is not None and os.path.samestat(info, os.fstat(output)):
-            return True
-        return bool(summary) and os.path.samestat(info, Path(summary).stat())
-    except (OSError, ValueError):  # one of them does not exist
+        return _is_output(info, output) or _is_summary(info, path, summary)
+    except (OSError, ValueError):  # there is no such file
         return False
 
 
