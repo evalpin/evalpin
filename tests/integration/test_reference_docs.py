@@ -381,7 +381,10 @@ def test_each_notice_is_on_the_page_and_each_row_is_real(
 
     git("init", "-q")
     git("commit", "-q", "--allow-empty", "-m", "empty")
-    path.write_text(text + suite.replace("name: math", "name: old"), encoding="utf-8")
+    limit = "        gate:\n          min: 0.5\n"
+    assert limit in suite
+    old = suite.replace("name: math", "name: old").replace(limit, "")
+    path.write_text(text + old, encoding="utf-8")
     assert cli.main(["record", "--config", str(path)]) == 0
     check(base=None, summary=str(tmp_path))  # no base ref, and the summary is a folder
     check()  # no base score file

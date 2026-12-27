@@ -75,7 +75,8 @@ def names(monkeypatch: pytest.MonkeyPatch, listed: list[str]) -> list[str]:
 
     def cases_file(_root: object, _commit: object, files: list[str]) -> dict[str, bytes]:
         assert files == ["c.jsonl"]
-        rows = [json.dumps({"id": name}) for name in listed]
+        # U+2028 is a line end for str.splitlines, but not in a cases file.
+        rows = [json.dumps({"id": name, "a": "\u2028"}, ensure_ascii=False) for name in listed]
         return {"c.jsonl": "\n".join([*rows, "", "[1]", '{"id": 1}', "no JSON"]).encode()}
 
     monkeypatch.setattr(baseref, "read_base_files", cases_file)
@@ -139,6 +140,8 @@ def test_what_had_no_gate_does_not_make_the_gate_weaker(tmp_path: Path) -> None:
         (2, ["old.json"], ["q-1", "q-2"], None),  # the orphan q-3 has a case now
         # Without the file, the names of the orphans would be in the line.
         (4, ["a.json", "old.json"], ["q-1", "q-2", "q-3", "a"], "1 of 4 cases is removed: a"),
+        # The score file on the base is older than the case a.
+        (3, ["a.json"], ["q-1", "q-2", "q-3", "a"], "1 of 4 cases is removed: a"),
         # A case with no recording on the base is only in the number.
         (
             5,

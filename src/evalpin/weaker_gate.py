@@ -95,7 +95,7 @@ def _listed_cases(root: Path, commit: baseref.BaseCommit, cases: str) -> set[str
     contents = baseref.read_base_files(root, commit, paths.with_links(root, cases))
     ids: set[str] = set()
     for content in contents.values():
-        for line in content.decode("utf-8-sig", errors="replace").splitlines():
+        for line in content.decode("utf-8-sig", errors="replace").split("\n"):
             try:
                 row = json.loads(line)
             except (ValueError, RecursionError):  # an empty line, or a link and not the file
@@ -120,9 +120,11 @@ def _cases(
     gone = recorded - now
     count = total - len(recorded & now)
     if gone:
-        removed = gone & _listed_cases(root, commit, files.suite.cases)
-        if len(removed) >= max(count, 1):
-            gone, count = removed, len(removed)
+        old = recorded & _listed_cases(root, commit, files.suite.cases)
+        if len(old - now) >= max(count, 1):
+            gone = old - now
+            count = len(gone)
+            total = max(total, len(old))  # the score file can be older than the cases file
     if count <= 0:
         return []
     suite, cases = files.suite.name, tuple(sorted(gone))
