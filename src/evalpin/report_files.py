@@ -23,6 +23,7 @@ class ReportFiles:
     markdown: Path | None
     json: Path | None
     summary: str
+    output: int | None = None  # see report.standard_output
     inputs_known: bool = False
 
     def refuse_own_files(self) -> None:
@@ -54,7 +55,7 @@ class ReportFiles:
         # If this write fails, the write at the end fails too, and it reports the error.
         with contextlib.suppress(OSError, UsageError):
             if self.json is not None and self.json.is_file():  # a pipe would see an end here
-                report.write_file(b"", self.json, self.config.parent)
+                report.write_file(b"", self.json, self.config.parent, output=self.output)
 
     def write_error(self, exc: Exception) -> list[str]:
         """Write the reports of a run that stopped with an error. Return the warnings.
@@ -64,17 +65,21 @@ class ReportFiles:
         """
         markdown, json, warnings = self.markdown, self.json, list[str]()
         if not self.inputs_known:
-            appends = markdown is not None and self.summary and _same_file(markdown, self.summary)
-            if markdown is not None and not appends and not _may_replace(markdown):
+            if markdown is not None and not self._can_write(markdown):
                 warnings.append(_kept(markdown))
                 markdown = None
-            if json is not None and not _may_replace(json):
+            if json is not None and not self._can_write(json):
                 warnings.append(_kept(json))
                 json = None
-        warnings += report.deliver_error(exc, markdown, self.summary, self.config.parent)
+        warnings += report.deliver_error(
+            exc, markdown, self.summary, self.config.parent, self.output
+        )
         if json is not None:
-            warnings += json_report.deliver_error(exc, json, self.config.parent)
+            warnings += json_report.deliver_error(exc, json, self.config.parent, self.output)
         return warnings
+
+    def _can_write(self, path: Path) -> bool:
+        return report.keeps_text(path, self.summary, self.output) or _may_replace(path)
 
     def _drop(self, is_wrong: Callable[[Path], bool]) -> str:
         """Forget each path that is wrong, and return the flag of the first one."""

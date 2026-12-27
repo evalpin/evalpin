@@ -123,6 +123,9 @@ the wrong and the changed replies, the stale, missing, and changed recordings, a
 - If the environment variable `GITHUB_STEP_SUMMARY` is set, `check` also appends the report to that file.
   GitHub Actions sets the variable. If `check` cannot write this file, it prints a warning.
 - If the two files are the same, `check` appends the report one time.
+- If the report file is the file of the standard output, for example with `--report-md /dev/stdout >> log`,
+  the report comes after the output, and the text in the file stays. This is also true for `--report-json`
+  and for the job summary.
 - If `check` stops with an error, the report shows the error. An unknown flag, or a flag with no value, gives no
   report, and an old report stays. An unknown suite name gives a report with the error.
 - A report never replaces a file of the project: the config, a prompt or cases file of a suite, or a file in
@@ -1038,7 +1041,7 @@ All numbers in this file are integers. The keys are sorted, and the indent is 2 
 | 2 | `USAGE_ERROR` | `check`, `record` | You can correct the problem. See the list below. |
 | 3 | `STALE` | `check` | A recording is stale or missing, or the score file does not match the recordings. Run `evalpin record` and commit the result. |
 | 4 | `BUDGET_EXCEEDED` | `record` | The worst-case cost is above the spend cap, or the run reached the spend cap or the call cap. With `--all`: the call cap is below the number of cases. |
-| 5 | `PROVIDER_ERROR` | `record` | A call failed, also after its [retries](#retries), or evalpin cannot store the reply. |
+| 5 | `PROVIDER_ERROR` | `record` | A call failed, also after its [retries](#retries), or evalpin cannot store the reply. A reply cannot be stored if it has a lone surrogate (one half of a character). A low `max_tokens` can cause this. |
 | 70 | `INTERNAL_ERROR` | `check`, `record` | evalpin has a bug. The message shows where to report it. Add the output of `--verbose` to your report. |
 | 130 | None | `check`, `record` | You stopped the run with Ctrl-C. |
 

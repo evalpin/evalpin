@@ -622,7 +622,8 @@ def _call(
                 f"{where}: the provider response cannot be stored",
                 cause=exc,
                 why=str(exc),
-                fix=again,
+                fix="Raise max_tokens or change the prompt. A new run calls the provider for "
+                "this case again, and you pay for the call again.",
             ) from exc
         problem = str(exc)
         response = _no_text(response.usage)

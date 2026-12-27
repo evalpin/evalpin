@@ -702,7 +702,10 @@ def test_a_loop_of_links_outside_the_project_is_exit_2(repo: Path, tmp_path: Pat
         assert "Too many levels of symbolic links" in result.stderr
 
 
-@pytest.mark.skipif(not Path("/dev/stdout").exists(), reason="needs /dev/stdout")
+needs_dev_stdout = pytest.mark.skipif(not Path("/dev/stdout").exists(), reason="needs /dev/stdout")
+
+
+@needs_dev_stdout
 def test_dev_stdout_works_with_a_pipe_and_with_a_file(repo: Path) -> None:
     result = evalpin(repo, "check", "--report-md", "/dev/stdout")
     assert (result.returncode, result.stderr) == (0, "")
@@ -710,7 +713,92 @@ def test_dev_stdout_works_with_a_pipe_and_with_a_file(repo: Path) -> None:
     with (repo / "log.txt").open("wb") as log:
         result = evalpin(repo, "check", "--report-md", "/dev/stdout", stdout=log.fileno())
     assert (result.returncode, result.stderr) == (0, "")
-    assert (repo / "log.txt").read_text(encoding="utf-8").startswith(TITLE)
+    assert f"{RESULT}\n{TITLE}" in (repo / "log.txt").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("path", [pytest.param("/dev/stdout", marks=needs_dev_stdout), "log.txt"])
+@pytest.mark.parametrize("mode", ["wb", "ab"])
+@pytest.mark.parametrize(("flag", "start"), [("--report-md", TITLE), ("--report-json", "{")])
+def test_a_report_in_the_file_of_the_output_deletes_no_text(
+    repo: Path, tmp_path: Path, path: str, mode: str, flag: str, start: str
+) -> None:
+    """The file has text of an earlier command, and ``check`` prints a warning after the report."""
+    with (repo / "log.txt").open(mode) as log:
+        log.write(b"earlier\n")
+        log.flush()
+        argv = ["check", flag, path]
+        result = evalpin(repo, *argv, stdout=log.fileno(), GITHUB_STEP_SUMMARY=str(tmp_path))
+    assert (result.returncode, result.stderr) == (0, "")
+    text = (repo / "log.txt").read_text(encoding="utf-8")
+    assert text.startswith("earlier\n")
+    assert text.count(f"{RESULT}\n{start}") == 1
+    assert text.splitlines()[-1].startswith("warning: cannot write the job summary")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no size limit for a process")
+@pytest.mark.parametrize("path", ["/dev/stdout", "log.txt"])
+@pytest.mark.parametrize("flag", ["--report-md", "--report-json"])
+def test_a_full_disk_does_not_delete_the_file_of_the_output(
+    repo: Path, flag: str, path: str
+) -> None:
+    """The file is at the size limit of the process, so each write of new text fails."""
+    old = b"earlier\n" * 500
+    (repo / "log.txt").write_bytes(old)
+    start = (
+        "import os, resource, sys; size = int(sys.argv[1]);"
+        "resource.setrlimit(resource.RLIMIT_FSIZE, (size, size));"
+        "os.execv(sys.executable, [sys.executable, '-m', 'evalpin', *sys.argv[2:]])"
+    )
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "GITHUB_"))}
+    with (repo / "log.txt").open("ab") as log:
+        result = subprocess.run(  # noqa: S603 - fixed command, no user input
+            [sys.executable, "-c", start, str(len(old)), "check", flag, path],
+            cwd=repo,
+            env=env,
+            stdout=log,
+            stderr=subprocess.PIPE,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+    assert result.returncode == 2
+    assert result.stderr.startswith("error: cannot write to the standard output")
+    assert (repo / "log.txt").read_bytes() == old
+
+
+@pytest.mark.parametrize("mode", ["wb", "ab"])
+def test_a_job_summary_in_the_file_of_the_output_keeps_its_place(repo: Path, mode: str) -> None:
+    """The next command writes to the same output. It must not replace a part of the summary."""
+    path = repo / "log.txt"
+    with path.open(mode) as log:
+        log.write(b"earlier\n")
+        log.flush()
+        result = evalpin(repo, "check", stdout=log.fileno(), GITHUB_STEP_SUMMARY=str(path))
+        os.write(log.fileno(), b"next command\n")
+    assert (result.returncode, result.stderr) == (0, "")
+    text = path.read_text(encoding="utf-8")
+    assert text.startswith("earlier\n")
+    assert text.count(f"{RESULT}\n{TITLE}") == 1
+    assert text.endswith("\nnext command\n")
+
+
+@needs_dev_stdout
+@pytest.mark.parametrize("flag", ["--report-md", "--report-json"])
+def test_an_error_report_in_the_file_of_the_output_deletes_no_text(
+    repo: Path, tmp_path: Path, flag: str
+) -> None:
+    """The config cannot be read, and there is no file for the job summary yet."""
+    env = {"GITHUB_STEP_SUMMARY": str(tmp_path / "new-summary")}
+    (repo / "evalpin.yaml").write_text("version: [", encoding="utf-8")
+    with (repo / "log.txt").open("ab") as log:
+        log.write(b"earlier\n")
+        log.flush()
+        result = evalpin(repo, "check", flag, "/dev/stdout", stdout=log.fileno(), **env)
+    assert result.returncode == 2
+    text = (repo / "log.txt").read_text(encoding="utf-8")
+    assert text.startswith("earlier\n")
+    assert "USAGE_ERROR" in text
+    assert "has no report" not in text
 
 
 @pytest.mark.skipif(not Path("/proc/self/fd").exists(), reason="/dev/stdout is not a link")
@@ -722,7 +810,7 @@ def test_dev_stdout_is_the_open_file_and_not_its_name(repo: Path) -> None:
         result = evalpin(repo, "check", "--report-md", "/dev/stdout", stdout=log.fileno())
         assert (result.returncode, result.stderr) == (0, "")
         log.seek(0)
-        assert log.read().decode().startswith(TITLE)
+        assert f"{RESULT}\n{TITLE}" in log.read().decode()
     assert set(repo.iterdir()) == before
 
 
