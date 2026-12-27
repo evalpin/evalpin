@@ -402,6 +402,9 @@ These sizes have a limit:
 | The same for a call to a [judge](#llm-rubric), whose messages contain the reply | 7 MiB | `record` exits with 2 before the first call to a judge. |
 | A [recording](#recording) | 16 MiB | The recording is stale (`unreadable`). |
 
+The config file, a prompt template file, and one line of a cases file can have at most 64 nested levels of
+lists and mappings. The file, or the line, is the first level. More levels are an error (exit 2).
+
 ## Config file
 
 In a git checkout, a symbolic link in the path of the config file must not leave the checkout. Such a link is

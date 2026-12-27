@@ -255,6 +255,7 @@ MIB: Final = 1024 * 1024
 MAX_CONFIG_BYTES: Final = MIB
 MAX_PROMPT_BYTES: Final = MIB
 MAX_CASES_BYTES: Final = 16 * MIB
+MAX_DEPTH: Final = 64  # nested levels of a YAML file, and of one line of a cases file
 
 
 def read_text(path: Path, display: str, limit: int) -> str:
@@ -385,7 +386,13 @@ def _decimal_form(text: str) -> str:
 
 
 class _StrictLoader(yaml.SafeLoader):
-    """``SafeLoader`` with strict rules: no duplicate key, anchor, alias, merge key, or tag."""
+    """``SafeLoader`` with strict rules: no duplicate key, anchor, alias, merge key, or tag.
+
+    It also has a limit for nested levels. Without it, the limit is that of the Python stack, which
+    is not the same in each run.
+    """
+
+    _depth = 0
 
     def compose_node(self, parent: yaml.Node | None, index: object) -> yaml.Node | None:
         event: Any = self.peek_event()  # type: ignore[no-untyped-call]
@@ -397,7 +404,16 @@ class _StrictLoader(yaml.SafeLoader):
             raise _strict(
                 event.start_mark, f'the tag "{_tag_text(tag)}" is not allowed. Remove the tag.'
             )
-        return super().compose_node(parent, index)  # type: ignore[arg-type]
+        if isinstance(event, yaml.CollectionStartEvent) and self._depth == MAX_DEPTH:
+            raise _strict(
+                event.start_mark,
+                f"the file is nested too deeply. Use at most {MAX_DEPTH} nested levels.",
+            )
+        self._depth += 1
+        try:
+            return super().compose_node(parent, index)  # type: ignore[arg-type]
+        finally:
+            self._depth -= 1
 
     def construct_object(self, node: yaml.Node, deep: bool = False) -> object:
         plain = isinstance(node, yaml.ScalarNode) and node.style is None
@@ -467,9 +483,6 @@ def load_yaml(text: str, display: str) -> object:
         else:
             detail = str(exc).splitlines()[0] if str(exc) else "unknown error"
         message = f"the file is not valid YAML: {detail}. Correct the YAML syntax."
-        raise ConfigError([_issue(display, "", message)]) from exc
-    except RecursionError as exc:
-        message = "the file is nested too deeply. Use fewer nested levels."
         raise ConfigError([_issue(display, "", message)]) from exc
     except (ValueError, OverflowError) as exc:
         first = str(exc).splitlines()[0] if str(exc) else "unknown error"
@@ -840,26 +853,24 @@ def _has_lone_surrogate(value: object) -> bool:
     return False
 
 
-MAX_CASE_DEPTH: Final = 64
-
 # A JSON string (also one with no end), or one bracket. Each character is read one time.
 _STRING_OR_BRACKET: Final = re.compile(r'"(?:[^"\\]++|\\.)*+"?|[\[\]{}]', re.DOTALL)
 
 
 def _is_too_deep(line: str) -> bool:
-    """Return True if the line has more than ``MAX_CASE_DEPTH`` nested objects and arrays.
+    """Return True if the line has more than ``MAX_DEPTH`` nested objects and arrays.
 
     The limit of the JSON parser differs between Python versions. This check runs before the
     parser, so the same file gives the same result in each version.
     """
-    if line.count("[") + line.count("{") <= MAX_CASE_DEPTH:
+    if line.count("[") + line.count("{") <= MAX_DEPTH:
         return False
     depth = 0
     for match in _STRING_OR_BRACKET.finditer(line):
         token = match.group()
         if token in ("[", "{"):
             depth += 1
-            if depth > MAX_CASE_DEPTH:
+            if depth > MAX_DEPTH:
                 return True
         elif token in ("]", "}"):
             depth -= 1
@@ -870,7 +881,7 @@ def _parse_case_line(line: str, n: int) -> tuple[Case | None, list[ConfigIssue]]
     """Parse one non-blank line of a cases file. Return the case, or the issues of the line."""
     where = f"line {n}"
     if _is_too_deep(line):
-        message = f"the line is nested too deeply. Use at most {MAX_CASE_DEPTH} nested levels."
+        message = f"the line is nested too deeply. Use at most {MAX_DEPTH} nested levels."
         return None, [ConfigIssue(file="", path=where, problem=message)]
     try:
         obj = json.loads(
