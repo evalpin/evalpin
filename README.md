@@ -257,13 +257,14 @@ live:
   max_cost_usd: 0.01
 ```
 
-In the suite, set `provider: openai`, `model: your-model`, and `params: {max_tokens: 300}`. Replace
-`your-model` with the name of a model of your provider, in the suite and in `prices`. Put your API
-key in the environment variable `OPENAI_API_KEY`. Then run `evalpin record`.
+In the suite, set `provider: openai`, `model: your-model`, and `params: {max_completion_tokens: 2000}`.
+Replace `your-model` with the name of a model of your provider, in the suite and in `prices`. If your
+provider does not know `max_completion_tokens`, use `max_tokens`. Put your API key in the environment
+variable `OPENAI_API_KEY`. Then run `evalpin record`.
 
 - `record` calculates the worst-case cost before the first call. If it is above the cap, `record`
   makes no call and exits with 4.
-- With these example prices, a live run of the 4-case example costs about USD 0.001 or less. This
+- With these example prices, a live run of the 4-case example costs less than USD 0.005. This
   is a calculation, not a bill. Use the real prices of your provider.
 - The cap uses the prices in your config. It cannot include a parameter that a provider bills
   separately. Set a limit in the account of your provider too.
@@ -341,7 +342,7 @@ new recordings.
 - Recordings have no signature. If a pull request changes the text of a recorded reply, `check`
   finds that only when the scores no longer match the score file. Read each change in `.evalpin/`
   before you merge.
-- The spend cap needs a provider that obeys the output limit, such as `max_tokens`. If a provider
+- The spend cap needs a provider that obeys the output limit in `params`. If a provider
   ignores it, one call can cost more than the cap.
 - Recordings hold your prompts and the model replies as plain text. Do not record private data.
 - A small number of cases gives a coarse score. With 4 cases, one wrong reply changes the score by

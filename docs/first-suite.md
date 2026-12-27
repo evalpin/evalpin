@@ -70,7 +70,7 @@ suites:
     provider: openai
     model: your-model
     params:
-      max_tokens: 20
+      max_completion_tokens: 2000
     prompt: prompt.yaml
     cases: cases.jsonl
     graders:
@@ -80,7 +80,13 @@ suites:
 
 - For a different provider, change `base_url`, and put its host in the environment variable
   [`EVALPIN_ALLOWED_HOSTS`](reference.md#providers).
-- A model that thinks before it answers needs a larger `max_tokens`.
+- The output limit has two names. The example uses `max_completion_tokens`, because some models of OpenAI
+  [refuse `max_tokens`](reference.md#params). A different provider can know only `max_tokens`. Then
+  use that name.
+- The limit includes the tokens that a model uses to think. If it is too low, the reply can be empty, and you pay
+  for the call. For such a model, OpenAI
+  [recommends](https://developers.openai.com/api/docs/guides/reasoning#allocating-space-for-reasoning) 25,000 tokens or
+  more at the start. A higher limit also gives a higher worst-case cost, so you can need a higher `max_cost_usd`.
 
 ## 4. Look at the cost before you pay
 
@@ -92,10 +98,10 @@ evalpin record --dry-run     # exit 0
 <!-- output: plan -->
 ```text
 evalpin record  5 calls
-highest possible cost $0.0001227 with no retry, spend cap $0.05
+highest possible cost $0.0050727 with no retry, spend cap $0.05
 provider openai: host api.openai.com, key from providers.openai.api_key_env
 
-result: exit 0 OK (dry run, 5 calls, at most $0.0001227 with no retry)
+result: exit 0 OK (dry run, 5 calls, at most $0.0050727 with no retry)
 ```
 
 This makes no call, and it needs no API key. The cost is the highest possible cost with no retry. If it is above
