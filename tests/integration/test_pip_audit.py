@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
+
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the script needs bash")
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "pip_audit.sh"
 # Two versions of one package, as uv.lock has them for different Python versions.

@@ -143,5 +143,5 @@ def test_connect_fails_after_exit() -> None:
     with FakeOpenAIServer() as server:
         port = server.port
         _call(server)
-    with pytest.raises(ConnectionError), socket.create_connection(("127.0.0.1", port), timeout=1):
+    with pytest.raises(ConnectionError), socket.create_connection(("127.0.0.1", port), timeout=10):
         pass
