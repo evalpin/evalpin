@@ -104,11 +104,19 @@ def test_each_uv_step_has_the_same_folder() -> None:
             assert each["working-directory"] == "${{ runner.temp }}"
 
 
+def test_the_fetch_is_only_for_an_event_with_a_base_branch() -> None:
+    (condition,) = [s["if"] for s in STEPS if "if" in s]
+    assert condition == "github.base_ref != ''"
+
+
 def test_the_action_runs_only_check() -> None:
     commands = [
         line for s in STEPS for line in s.get("run", "").splitlines() if "bin/evalpin" in line
     ]
-    assert commands == ['"$RUNNER_TEMP/evalpin/bin/evalpin" check --config "$CONFIG"']
+    assert commands == [
+        '"$RUNNER_TEMP/evalpin/bin/evalpin" check --config "$CONFIG" '
+        '${BASE_REF:+--base-ref "$BASE_REF"}'
+    ]
 
 
 def test_the_action_passes_zizmor() -> None:
@@ -182,6 +190,7 @@ def test_a_shallow_checkout_gets_the_base_branch(origin: Path, tmp_path: Path) -
     folder = clone(origin, "--depth=1")
     assert check(folder).returncode == 2
     assert step("Fetch the base branch", folder, GITHUB_BASE_REF="main").returncode == 0
+    assert shell(folder, "git rev-list --count origin/main").stdout == "1\n"  # not the full history
     summary = tmp_path / "summary.md"
     result = check(folder, GITHUB_STEP_SUMMARY=str(summary))
     assert result.returncode == 0, result.stdout + result.stderr
@@ -195,6 +204,33 @@ def test_a_full_checkout_keeps_its_history(origin: Path) -> None:
     count = shell(folder, "git rev-parse --is-shallow-repository; git rev-list --count origin/main")
     assert count.stdout.split() == ["false", "2"]
     assert check(folder).returncode == 0
+
+
+def test_a_checkout_of_some_commits_keeps_them(origin: Path) -> None:
+    result = shell(
+        origin,
+        """
+        git switch -q main && for i in 1 2 3 4 5; do git commit -q --allow-empty -m "$i"; done
+        git switch -q -C change && git commit -q --allow-empty -m change
+        """,
+    )
+    assert result.returncode == 0, result.stderr
+    folder = clone(origin, "--depth=4")
+    assert step("Fetch the base branch", folder, GITHUB_BASE_REF="main").returncode == 0
+    assert shell(folder, "git rev-list --count HEAD").stdout == "4\n"
+    assert check(folder).returncode == 0
+
+
+def test_base_ref_is_the_base_of_an_event_with_no_base_branch(origin: Path) -> None:
+    folder = clone(origin)
+    base = shell(folder, "git rev-parse HEAD~1").stdout.strip()
+    no_base = check(folder, GITHUB_BASE_REF="", BASE_REF="")
+    assert "no base ref" in no_base.stdout
+    result = check(folder, GITHUB_BASE_REF="", BASE_REF=base)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert f"base {base[:7]}" in result.stdout
+    assert "no base ref" not in result.stdout
+    assert check(folder, GITHUB_BASE_REF="", BASE_REF="none; exit 0").returncode == 2
 
 
 def test_a_fetch_that_fails_gives_exit_2_of_check_with_the_command(origin: Path) -> None:

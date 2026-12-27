@@ -12,6 +12,9 @@ inputs:
   version:
     description: An exact version of evalpin on PyPI, such as 0.2.0. If it is empty, the Action installs its own code.
     default: ""
+  base-ref:
+    description: The base for an event with no base branch, such as a merge queue. In a pull request, leave it empty.
+    default: ""
 
 runs:
   using: composite
@@ -40,14 +43,14 @@ runs:
         export UV_TOOL_DIR="$RUNNER_TEMP/evalpin/tool" UV_TOOL_BIN_DIR="$RUNNER_TEMP/evalpin/bin"
         uv tool install --no-config --force --python 3.13 "$package"
 
-    # In a full clone, --depth would remove the history. If the base branch is missing after this step,
+    # --depth removes history, so it is only for a checkout that has one commit. If the base branch is missing after this step,
     # check exits with 2 and shows the command.
     - name: Fetch the base branch
       if: github.base_ref != ''
       shell: bash
       run: |
         depth=()
-        if [[ "$(git rev-parse --is-shallow-repository)" == true ]]; then
+        if [[ "$(git rev-parse --is-shallow-repository) $(git rev-list --count HEAD)" == "true 1" ]]; then
           depth=(--depth=1)
         fi
         git fetch --no-tags --no-recurse-submodules ${depth[@]+"${depth[@]}"} origin \
@@ -58,4 +61,6 @@ runs:
       shell: bash
       env:
         CONFIG: ${{ inputs.config }}
-      run: '"$RUNNER_TEMP/evalpin/bin/evalpin" check --config "$CONFIG"'
+        BASE_REF: ${{ inputs.base-ref }}
+      run: |
+        "$RUNNER_TEMP/evalpin/bin/evalpin" check --config "$CONFIG" ${BASE_REF:+--base-ref "$BASE_REF"}
