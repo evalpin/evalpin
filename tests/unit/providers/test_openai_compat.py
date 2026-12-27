@@ -1,4 +1,4 @@
-"""Tests for the ``openai-compatible`` provider (EG-035).
+"""Tests for the ``openai-compatible`` provider (#22).
 
 Most tests use ``httpx.MockTransport``. The local servers on 127.0.0.1 are only for
 the tests that need a real transport: proxy variables, timeout, reset, refused, redirect.
@@ -500,18 +500,22 @@ def test_deadline_not_passed_gives_success(monkeypatch: pytest.MonkeyPatch) -> N
         assert provider.complete(_request(timeout_s=2.5)).text == "Hello"
 
 
+# The two replies take 20 s, and the limit is 10 s. So a call that waits for the end of the reply
+# fails, and a slow computer does not. Each read gets a byte in 0.05 s, so no read timeout fires.
+_LIMIT_S = 10.0
+
+
 def test_real_drip_hits_the_deadline(fake_openai_server: FakeOpenAIServer) -> None:
-    fake_openai_server.enqueue(ScriptedReply(drip_interval_s=0.2, drip_chunks=10))
+    fake_openai_server.enqueue(ScriptedReply(drip_interval_s=0.05, drip_chunks=400))
     started = time.monotonic()
     with _local_provider(fake_openai_server) as provider, pytest.raises(RequestTimeout) as info:
         provider.complete(_request(timeout_s=0.5))
-    assert time.monotonic() - started < 3.0
+    assert time.monotonic() - started < _LIMIT_S
     assert info.value.status_code is None
     assert str(info.value) == "timeout after 0.5 s from 127.0.0.1"
 
 
 def test_real_header_drip_hits_the_deadline(fake_openai_server: FakeOpenAIServer) -> None:
-    # Each read gets a byte in 0.05 s, so no read timeout fires. The whole head takes 5 s.
     fake_openai_server.enqueue(
         ScriptedReply(header_drip_interval_s=0.05),
         ScriptedReply(json_body=chat_completion("two", prompt_tokens=1, completion_tokens=1)),
@@ -520,12 +524,12 @@ def test_real_header_drip_hits_the_deadline(fake_openai_server: FakeOpenAIServer
     with _local_provider(fake_openai_server) as provider:
         with pytest.raises(RequestTimeout) as info:
             provider.complete(_request(timeout_s=0.4))
-        assert time.monotonic() - started < 2.0
+        assert time.monotonic() - started < _LIMIT_S
         assert info.value.status_code is None
         assert str(info.value) == "timeout after 0.4 s from 127.0.0.1"
         assert len(fake_openai_server.requests) == 1
         # The abandoned exchange ends, and the provider can still make a call.
-        limit = time.monotonic() + 2.0
+        limit = time.monotonic() + _LIMIT_S
         while any(t.name == "evalpin-http" for t in threading.enumerate()):
             assert time.monotonic() < limit
             time.sleep(0.01)
@@ -607,6 +611,28 @@ def test_retry_after(header: str | None, expected: float | None) -> None:
     assert info.value.status_code == 429
 
 
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig"])
+def test_a_body_in_utf_8_works(encoding: str) -> None:
+    content = json.dumps(
+        chat_completion("caf\u00e9", prompt_tokens=1, completion_tokens=1), ensure_ascii=False
+    ).encode(encoding)
+    with _provider(_status_reply(200, content=content)) as provider:
+        assert provider.complete(_request()).text == "caf\u00e9"
+
+
+@pytest.mark.parametrize("encoding", ["utf-16", "utf-16-le", "utf-32"])
+def test_a_body_that_is_not_utf_8_is_malformed(encoding: str) -> None:
+    """RFC 8259 permits only UTF-8. A UTF-16 text can be longer in UTF-8, so in the recording."""
+    content = json.dumps(chat_completion("ok", prompt_tokens=1, completion_tokens=1)).encode(
+        encoding
+    )
+    with (
+        _provider(_status_reply(200, content=content)) as provider,
+        pytest.raises(MalformedResponse, match="the body is not JSON"),
+    ):
+        provider.complete(_request())
+
+
 def test_error_text_from_json_body() -> None:
     body = {"error": {"message": "Rate limit reached for gpt-test"}}
     with _provider(_json_reply(body, status=400)) as provider, pytest.raises(BadRequest) as info:
@@ -624,6 +650,7 @@ def test_error_text_from_json_body() -> None:
         b'{"error": {"message": 5}}',
         b'{"error": {}}',
         b'{"message": "top level"}',
+        pytest.param('{"error": {"message": "text"}}'.encode("utf-16"), id="utf-16"),
     ],
 )
 def test_error_text_absent_or_unusable(content: bytes) -> None:

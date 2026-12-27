@@ -12,6 +12,7 @@ import errno
 import os
 import re
 import signal
+import stat
 import sys
 import threading
 from dataclasses import dataclass
@@ -32,7 +33,8 @@ if TYPE_CHECKING:
 _PROG_NAME = "evalpin"
 _INTERRUPTED_TEXT = "interrupted"
 _CONFIG = Path("evalpin.yaml")
-_COMMANDS = ("check", "record")
+_COMMANDS = ("check", "record", "init")
+_WINDOWS = os.name == "nt"
 
 app = typer.Typer(
     name=_PROG_NAME,
@@ -154,7 +156,16 @@ def check(
     ] = None,
     report_md: Annotated[
         Path | None,
-        typer.Option("--report-md", metavar="PATH", help="Write the Markdown report."),
+        # evalpin only writes this file. On macOS, /dev/stdout is not readable if it is a pipe.
+        typer.Option(
+            "--report-md", metavar="PATH", readable=False, help="Write the Markdown report."
+        ),
+    ] = None,
+    report_json: Annotated[
+        Path | None,
+        typer.Option(
+            "--report-json", metavar="PATH", help="Write the JSON report.", readable=False
+        ),
     ] = None,
 ) -> int:
     """Replay recordings, verify them, and apply the gate. This is the CI command."""
@@ -167,6 +178,7 @@ def check(
         suites=suite or [],
         base_ref=base_ref,
         report_md=report_md,
+        report_json=report_json,
         emit=_write_stdout,
         form=pick_form(sys.stdout, os.environ),
     )
@@ -208,6 +220,14 @@ def record(
         bool,
         typer.Option("--all", help="Replace every recording, also the fresh ones."),
     ] = False,
+    dry_run: Annotated[
+        bool,
+        typer.Option("--dry-run", help="Print the highest possible cost. Make no call."),
+    ] = False,
+    prune: Annotated[
+        bool,
+        typer.Option("--prune", help="Delete the recordings that no case uses."),
+    ] = False,
 ) -> int:
     """Call providers for stale or missing recordings, or for all. Write recordings and scores."""
     cost = None if max_cost is None else _parse_max_cost(max_cost)
@@ -227,6 +247,8 @@ def record(
             environ=os.environ,
             emit=output.show,
             replace_all=replace_all,
+            dry_run=dry_run,
+            prune=prune,
         )
         code = int(errors.ExitCode.OK)
     except errors.EvalpinError as exc:
@@ -245,6 +267,20 @@ def record(
                 _write_stderr(line)
             output.result(code)
     return code
+
+
+@app.command()
+def init(
+    folder: Annotated[
+        Path,
+        typer.Argument(metavar="DIR", help="The folder for the example.", show_default=False),
+    ] = Path(),
+) -> int:
+    """Write a small example project. It needs no API key and no network, and it replaces no file."""
+    from evalpin.run_init import run_init
+
+    run_init(folder, _write_stdout)
+    return int(errors.ExitCode.OK)
 
 
 # ---------------------------------------------------------------- top-level handler
@@ -315,8 +351,7 @@ class _SafeStream:
         try:
             self._stream.flush()
         except OSError as exc:
-            self._keep(exc)
-            raise
+            raise self._keep(exc) from None
 
     def _send(self, end: int) -> None:
         text, self._line = self._line[:end], self._line[end:]
@@ -326,11 +361,20 @@ class _SafeStream:
             # A stream with no encoding, such as StringIO, takes every text.
             self._stream.write(_safe_text(text, self._stream.encoding or "utf-8"))
         except OSError as exc:
-            self._keep(exc)
-            raise
+            raise self._keep(exc) from None
 
-    def _keep(self, exc: OSError) -> None:
+    def _keep(self, exc: OSError) -> OSError:
+        """Store the error, and return it. A closed pipe is a ``BrokenPipeError`` on Windows too."""
+        if _WINDOWS and exc.errno == errno.EINVAL and self._is_pipe():
+            exc = BrokenPipeError(errno.EPIPE, os.strerror(errno.EPIPE))
         self.error = exc
+        return exc
+
+    def _is_pipe(self) -> bool:
+        try:
+            return stat.S_ISFIFO(os.fstat(self._stream.fileno()).st_mode)
+        except (AttributeError, OSError, ValueError):  # no file, or a closed file
+            return False
 
 
 def _safe_stream(stream: TextIO | None) -> _SafeStream | None:

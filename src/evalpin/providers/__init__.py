@@ -14,7 +14,7 @@ from evalpin.providers.fake import FakeProvider
 
 
 class Provider(Protocol):
-    """A model provider. ``evalpin record`` calls it once for each request."""
+    """A model provider. ``evalpin record`` calls it one time for each attempt."""
 
     type_name: ClassVar[str]
 

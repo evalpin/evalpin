@@ -17,6 +17,7 @@ classifiers = [
   "Development Status :: 3 - Alpha",
   "Environment :: Console",
   "Intended Audience :: Developers",
+  "Operating System :: MacOS",
   "Operating System :: POSIX :: Linux",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3 :: Only",
@@ -42,6 +43,8 @@ evalpin = "evalpin.__main__:main"
 
 [project.urls]
 Homepage = "https://github.com/evalpin/evalpin"
+Documentation = "https://github.com/evalpin/evalpin#documentation"
+Changelog = "https://github.com/evalpin/evalpin/blob/main/CHANGELOG.md"
 Source = "https://github.com/evalpin/evalpin"
 Issues = "https://github.com/evalpin/evalpin/issues"
 Security = "https://github.com/evalpin/evalpin/security/policy"
@@ -62,12 +65,33 @@ dev = [
 release = [
   "twine>=7.0.0",
 ]
+# The docs site: uv run --locked --only-group docs sphinx-build ...
+docs = [
+  "furo>=2025.12.19",
+  "myst-parser>=5.2.1",
+  "sphinx>=9.2.0",
+  "sphinx-copybutton>=0.5.2",
+  "sphinxcontrib-mermaid>=1.0.0",
+]
+
+[tool.uv]
+# An editable install has a copy of the example. So a change of the example builds it again.
+cache-keys = [{ file = "pyproject.toml" }, { file = "examples/quickstart/**/*" }]
+
+[tool.uv.dependency-groups]
+docs = { requires-python = ">=3.13" } # Sphinx 9.2 needs it
 
 [tool.hatch.build.targets.sdist]
-include = ["src/evalpin", "tests", "LICENSE", "NOTICE", "README.md", "pyproject.toml"]
+include = [
+  "src/evalpin", "examples/quickstart", "tests", "LICENSE", "NOTICE", "README.md", "pyproject.toml",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/evalpin"]
+
+# `evalpin init` writes this example. It is not in src/, so there is only one copy.
+[tool.hatch.build.targets.wheel.force-include]
+"examples/quickstart" = "evalpin/_example"
 
 # ---------------------------------------------------------------- ruff
 [tool.ruff]

@@ -1,7 +1,7 @@
 """Graders: the code that scores one model output (#11).
 
-Graders never import a provider or a network module. ``check`` uses only graders of kind
-``deterministic``.
+Graders never import a provider or a network module. A grader of kind ``deterministic`` scores a
+reply with no call. A grader of kind ``model`` reads the recorded answer of a judge.
 """
 
 from collections.abc import Callable, Mapping, Sequence
@@ -11,8 +11,9 @@ from typing import Any, ClassVar, Final, Literal, Protocol
 
 from pydantic import JsonValue
 
-from evalpin.config import Case, GraderConfig
+from evalpin.config import Case, DeterministicGraderConfig, LlmRubricGraderConfig, ProviderConfig
 from evalpin.graders.deterministic import ContainsGrader, ExactGrader, RegexGrader
+from evalpin.graders.rubric import LlmRubricGrader
 
 __all__ = [
     "GRADERS",
@@ -20,8 +21,10 @@ __all__ = [
     "ContainsGrader",
     "DeterministicGrader",
     "ExactGrader",
+    "LlmRubricGrader",
     "RegexGrader",
     "build_grader",
+    "build_judge",
 ]
 
 
@@ -61,6 +64,18 @@ GRADERS: Final[Mapping[str, Callable[[str, Any], DeterministicGrader]]] = {
 }
 
 
-def build_grader(config: GraderConfig) -> DeterministicGrader:
+def build_grader(config: DeterministicGraderConfig) -> DeterministicGrader:
     """Build the grader of a config entry."""
     return GRADERS[config.type](config.id, config.options)
+
+
+def build_judge(config: LlmRubricGraderConfig, provider: ProviderConfig) -> LlmRubricGrader:
+    """Build the grader of a config entry that needs a judge. ``provider`` is the one it names."""
+    return LlmRubricGrader(
+        config.id,
+        rubric=config.options.rubric,
+        scale=config.options.scale,
+        provider=provider,
+        model=config.model,
+        params=config.params,
+    )

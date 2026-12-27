@@ -1,4 +1,4 @@
-"""Tests for the score file (#11). Expected values come from 02 sections 7.6 and 9.2, by hand."""
+"""Tests for the score file (#11). The expected values are written by hand."""
 
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ from evalpin.scoring import GateUnits, MetricScore, gate_units, score_metric
 FP_A = "sha256:21468f42b541ae9167c3db020e66b704e5da96f646e60e2fba9c7deb902bd710"
 FP_B = "sha256:5ed1d31ca3961de156b70e74cb083b80802b7cf3ecbaebf5584e341fa0dc6712"
 
-# 02 section 7.6, adapted: evalpin_version, version 0.1.0, a real fingerprint, only exact-answer.
+# With evalpin_version, version 0.1.0, a real fingerprint, only exact-answer.
 GOLDEN_BYTES = (
     b"{\n"
     b'  "evalpin_version": "0.1.0",\n'
@@ -253,7 +253,7 @@ def test_read_rejects_a_bad_file_with_a_one_line_message(tmp_path: Path, text: s
     with pytest.raises(ScoreFileError) as info:
         read_score_file(path)
     message = str(info.value)
-    assert message.startswith(f"error: {path}: the score file cannot be read. ")
+    assert message.startswith(f"error: {path.as_posix()}: the score file cannot be read. ")
     assert "\n" not in message
     assert "\r" not in message
     assert info.value.exit_code == 2
@@ -282,7 +282,7 @@ def test_another_format_version_has_its_own_error(tmp_path: Path, text: str, sho
     with pytest.raises(ScoreFileVersionError) as info:
         read_score_file(path)
     assert str(info.value) == (
-        f"error: {path}: the score file has format_version {shown}, "
+        f"error: {path.as_posix()}: the score file has format_version {shown}, "
         "and this evalpin reads format_version 1. "
         "Use the evalpin version that wrote the file, or delete the file and record again."
     )
@@ -383,13 +383,15 @@ def test_read_rejects_invalid_utf8(tmp_path: Path) -> None:
     with pytest.raises(ScoreFileError) as info:
         read_score_file(path)
     assert "\n" not in str(info.value)
-    assert str(info.value).startswith(f"error: {path}: the score file cannot be read. ")
+    assert str(info.value).startswith(f"error: {path.as_posix()}: the score file cannot be read. ")
 
 
 def test_read_a_directory_is_a_score_file_error(tmp_path: Path) -> None:
     with pytest.raises(ScoreFileError) as info:
         read_score_file(tmp_path)
-    assert str(info.value).startswith(f"error: {tmp_path}: the score file cannot be read. ")
+    assert str(info.value).startswith(
+        f"error: {tmp_path.as_posix()}: the score file cannot be read. "
+    )
     assert "\n" not in str(info.value)
 
 
@@ -672,7 +674,7 @@ def test_acceptance_hand_edited_score_file_does_not_match_the_recordings(tmp_pat
 
 
 def test_acceptance_gate_change_is_a_difference() -> None:
-    """02 US-08: a changed gate shows in the score file even if the scores are equal."""
+    """A changed gate shows in the score file even if the scores are equal."""
     grader = build_grader(ExactGraderConfig(id="g", type="exact"))
     cases = [Case(id="q", vars={}, expected="x")]
     plain = score_metric("qa", grader, cases, {"q": "x"})

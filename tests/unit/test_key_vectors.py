@@ -1,7 +1,7 @@
 """Golden vectors for the request key (#8).
 
 The expected canonical JSON and SHA-256 values in tests/vectors/request_key_v1.json were
-written by hand from the rules of 02 section 8.1 and hashed with sha256sum. They never came
+written by hand from the rules of the request key and hashed with sha256sum. They never came
 from running evalpin code. A change of any byte of the canonical form must fail this test.
 """
 

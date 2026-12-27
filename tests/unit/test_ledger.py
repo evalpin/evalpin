@@ -1,4 +1,4 @@
-"""Tests for the worst-case estimator and the ledger (EG-026 part 1, EG-036)."""
+"""Tests for the worst-case estimator and the ledger (#14, #23)."""
 
 from __future__ import annotations
 

@@ -18,9 +18,9 @@ from typing import Any, Final, NoReturn
 import pytest
 from pydantic import BaseModel
 
-from evalpin import cli, config, recordings, scorefile
+from evalpin import cli, config, json_report, recordings, render, scorefile
 from evalpin.errors import INTERRUPTED_EXIT_CODE, BaseRefError, ConfigError, ExitCode
-from evalpin.graders import GRADERS, build_grader
+from evalpin.graders import GRADERS, LlmRubricGrader, build_grader
 from evalpin.keys import build_key_material, canonical_bytes, grader_fingerprint, request_key
 from evalpin.render import make_environment, render_suite
 from evalpin.run_check import run_check
@@ -51,6 +51,7 @@ def models(module: Any) -> dict[str, type[BaseModel]]:
     }
 
 
+GRADER_TYPES: Final = {*GRADERS, LlmRubricGrader.type_name}
 MODELS: Final = models(config) | models(recordings) | models(scorefile)
 
 
@@ -114,7 +115,7 @@ def test_the_full_config_sets_every_key(tmp_path: Path) -> None:
         openai.prices["your-model"],
         suite,
     ]
-    assert {grader.type for grader in suite.graders} == set(GRADERS)
+    assert {grader.type for grader in suite.graders} == GRADER_TYPES
     for grader in suite.graders:
         parts += [grader, grader.options, grader.gate]
     for part in parts:
@@ -145,7 +146,7 @@ def test_the_key_examples(tmp_path: Path) -> None:
     vector = next(item for item in vectors if item["name"] == "fake-init")
     assert EXAMPLES["canonical"] == vector["canonical_json"] + "\n"
     assert recording["request_key"] == vector["request_key"]
-    assert set(table_after("### Key material")) == set(material) | {"object_params"}
+    assert set(table_after("### Key material")) == set(material) | {"object_params", "grader"}
 
 
 def test_the_object_params_example(tmp_path: Path) -> None:
@@ -162,7 +163,9 @@ def test_the_object_params_example(tmp_path: Path) -> None:
 
 
 def test_the_fingerprint_example(tmp_path: Path) -> None:
-    grader = build_grader(config.load_project(write_project(tmp_path)).suites[0].suite.graders[0])
+    entry = config.load_project(write_project(tmp_path)).suites[0].suite.graders[0]
+    assert isinstance(entry, config.ExactGraderConfig)
+    grader = build_grader(entry)
     data = json.loads(EXAMPLES["fingerprint"])
     metric = json.loads(EXAMPLES["scores"])["suites"]["math"]["metrics"]["exact-answer"]
     fingerprint = grader_fingerprint(grader.type_name, grader.grader_id, grader.fingerprint_data())
@@ -190,8 +193,8 @@ def test_each_table_has_every_field(name: str) -> None:
 
 
 def test_every_grader_is_on_the_page() -> None:
-    section = TEXT.split("\n### Graders\n", 1)[1].split("\n### ", 1)[0]
-    assert set(re.findall(r"^\*\*`(\w+)`\*\*", section, re.M)) == set(GRADERS)
+    section = TEXT.split("\n### Graders\n", 1)[1].split("\n### Gate\n", 1)[0]
+    assert set(re.findall(r"^\*\*`([\w-]+)`\*\*", section, re.M)) == GRADER_TYPES
 
 
 def test_the_parameters_that_are_not_supported() -> None:
@@ -256,13 +259,27 @@ def help_rows(section: str, *command: str) -> list[list[str]]:
     return [re.split(r" {2,}", line.strip(), maxsplit=1) for line in lines]
 
 
+def test_the_page_has_the_size_limits() -> None:
+    limits = (
+        config.MAX_CONFIG_BYTES,
+        config.MAX_PROMPT_BYTES,
+        config.MAX_CASES_BYTES,
+        render.MAX_MESSAGES_BYTES,
+        recordings.MAX_REQUEST_BYTES,
+        recordings.MAX_REQUEST_BYTES,  # a call to a judge
+        recordings.MAX_BYTES,
+    )
+    shown = [row[1] for row in marked_table("limits")]
+    assert shown == [f"{limit // 1024**2} MiB" for limit in limits]
+
+
 def test_the_page_has_every_command() -> None:
     assert [row[0] for row in marked_table("commands")] == [
         f"`evalpin {name}`" for name, _ in help_rows("Commands")
     ]
 
 
-@pytest.mark.parametrize("command", ["evalpin", "check", "record"])
+@pytest.mark.parametrize("command", ["evalpin", "check", "record", "init"])
 def test_the_page_has_every_flag_of_the_help(command: str) -> None:
     rows = marked_table(f"flags: {command}")
     real = help_rows("Options", *([] if command == "evalpin" else [command]))
@@ -270,6 +287,34 @@ def test_the_page_has_every_flag_of_the_help(command: str) -> None:
     for (_, default, _), (_, text) in zip(rows, real, strict=True):
         shown = re.search(r"\[default: (.*?)\]", text)
         assert shown is None or default == f"`{shown[1]}`"
+
+
+def test_the_json_report_has_the_keys_of_the_page(tmp_path: Path) -> None:
+    """Compare the tables with the reports of a stale run and of a run that stops with an error."""
+
+    def keys(*markers: str) -> set[str]:
+        cells = [row[0] for marker in markers for row in marked_table(f"json: {marker}")]
+        return {name for cell in cells for name in re.findall(r"`(\w+)`", cell)}
+
+    path = write_project(tmp_path)
+    out = tmp_path / "out.json"
+    argv = ["check", "--config", str(path), "--report-json", str(out)]
+    assert cli.main(["record", "--config", str(path)]) == 0
+    assert cli.main(argv) == 0
+    metric = json.loads(out.read_bytes())["suites"][0]["metrics"][0]
+    assert set(metric) == keys("metric")
+    prompt = tmp_path / "prompts/math.yaml"
+    prompt.write_text(prompt.read_text(encoding="utf-8") + " \n  - {role: user, content: x}\n")
+    assert cli.main(argv) == 3
+    document = json.loads(out.read_bytes())
+    assert set(document) == keys("all", "result")
+    case_keys = {"suite", "case_id", "kind", "grader_id"}
+    assert set(document["stale"][0]) == case_keys | keys("stale")
+    path.write_text("version: 2\n", encoding="utf-8")
+    assert cli.main(argv) == 2
+    assert set(json.loads(out.read_bytes())) == keys("all") | {"errors"}
+    assert keys("words") == {*json_report.RESULTS.values(), "skipped"}
+    assert keys("reasons") == {*json_report.REASONS.values(), json_report.UNREADABLE}
 
 
 def test_each_notice_is_on_the_page_and_each_row_is_real(
@@ -333,6 +378,15 @@ def test_each_notice_is_on_the_page_and_each_row_is_real(
     monkeypatch.setattr("evalpin.run_check.find_orphans", broken)
     monkeypatch.setattr("evalpin.report.render", broken)
     check(summary="summary.md")
+
+    other = tmp_path / "other"
+    other.mkdir()
+    path = write_project(other, "config full")
+    text = path.read_text(encoding="utf-8")
+    judge = "provider: openai\n        model: your-judge"
+    assert text.count(judge) == 1
+    path.write_text(text.replace(judge, judge.replace("openai", "demo")), encoding="utf-8")
+    check(base=None)  # a live suite with a scripted judge
 
     printed = {line for line in lines if line.startswith(("notice: ", "warning: "))}
     patterns = [

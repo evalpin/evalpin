@@ -1,4 +1,4 @@
-"""Tests for EG-040: no symbolic link under .evalpin/ is followed, and the template sandbox.
+"""Tests for #27: no symbolic link under .evalpin/ is followed, and the template sandbox.
 
 A fork pull request can plant a symbolic link under ``.evalpin/``. ``record`` runs on a
 maintainer machine. So no read or write may leave ``.evalpin/``.
@@ -63,6 +63,13 @@ def _block_network(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(socket.socket, "connect", blocked)
     monkeypatch.setattr(socket, "getaddrinfo", blocked)
+
+
+@pytest.fixture(params=["O_NOFOLLOW", "compare"])
+def each_open(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run the test with the open function of Linux and macOS, and with the one of Windows."""
+    if request.param == "compare":
+        monkeypatch.setattr(paths, "_NO_FOLLOW", 0)
 
 
 def material() -> dict[str, JsonValue]:
@@ -152,6 +159,7 @@ def test_suite_folder_link_is_refused(tmp_path: Path) -> None:
 
 
 @needs_symlink
+@pytest.mark.usefixtures("each_open")
 def test_recording_file_link_is_refused_and_target_is_not_returned(tmp_path: Path) -> None:
     root = tmp_path / "proj"
     suite = root / DATA_DIR / "recordings" / "s"
@@ -170,6 +178,7 @@ def test_recording_file_link_is_refused_and_target_is_not_returned(tmp_path: Pat
 
 
 @needs_symlink
+@pytest.mark.usefixtures("each_open")
 def test_dangling_link_is_refused_not_missing(tmp_path: Path) -> None:
     root = tmp_path / "proj"
     suite = root / DATA_DIR / "recordings" / "s"
@@ -196,6 +205,36 @@ def test_last_part_link_race_gives_the_same_error(
     assert_link_error(info.value, link)
 
 
+@needs_symlink
+@pytest.mark.parametrize(
+    ("back", "error"), [(True, "The path changed while"), (False, "is a symbolic link")]
+)
+def test_a_file_that_becomes_a_link_for_the_open_call_is_refused_on_windows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, back: bool, error: str
+) -> None:
+    suite = tmp_path / DATA_DIR / "recordings" / "s"
+    suite.mkdir(parents=True)
+    path, moved = suite / "q-1.json", suite / "moved"
+    path.write_bytes(b"inside")
+    outside = make_outside(tmp_path)
+    real = os.open
+
+    def swapped(file: Path, flags: int, mode: int = 0o777) -> int:
+        path.rename(moved)
+        path.symlink_to(outside / "q-1.json")
+        fd = real(file, flags, mode)
+        if back:
+            path.unlink()
+            moved.rename(path)
+        return fd
+
+    monkeypatch.setattr(paths, "_NO_FOLLOW", 0)
+    monkeypatch.setattr(os, "open", swapped)
+    with pytest.raises((ConfigError, paths.ChangedPathError), match=error):
+        read_bytes_nofollow(path)
+
+
+@pytest.mark.usefixtures("each_open")
 def test_regular_file_is_read(tmp_path: Path) -> None:
     root = tmp_path / "proj"
     path = recording_path(root, "s", "q-1")
@@ -268,6 +307,7 @@ def test_fifo_raises_os_error_not_config_error(tmp_path: Path) -> None:
     assert info.value.errno == errno.EINVAL
 
 
+@pytest.mark.usefixtures("each_open")
 def test_directory_as_recording_file_is_unreadable(tmp_path: Path) -> None:
     path = tmp_path / DATA_DIR / "recordings" / "s" / "q-1.json"
     path.mkdir(parents=True)
@@ -281,6 +321,7 @@ def test_directory_as_recording_file_is_unreadable(tmp_path: Path) -> None:
 # --- missing files and paths outside the data folder ---
 
 
+@pytest.mark.usefixtures("each_open")
 def test_missing_file_is_missing(tmp_path: Path) -> None:
     path = recording_path(tmp_path, "s", "q-1")
     assert classify(path, key_of_material()) == Missing()
@@ -290,6 +331,16 @@ def test_missing_file_is_missing(tmp_path: Path) -> None:
 
 def test_missing_data_dir_is_not_an_error(tmp_path: Path) -> None:
     refuse_symlinks(tmp_path / DATA_DIR / "recordings" / "s" / "q-1.json")
+
+
+def test_a_junction_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only Windows has junctions. ``lstat`` does not show them as a symbolic link."""
+    folder = tmp_path / DATA_DIR / "recordings"
+    folder.mkdir(parents=True)
+    monkeypatch.setattr(Path, "is_junction", lambda path: path == folder)
+    with pytest.raises(ConfigError) as info:
+        refuse_symlinks(folder / "s" / "q-1.json")
+    assert_link_error(info.value, folder)
 
 
 @needs_symlink
@@ -436,7 +487,7 @@ def test_random_filter_fails_at_compile_time() -> None:
 
 
 def test_environment_has_only_the_allowed_names() -> None:
-    """03 sections 7.1 and 9.4. If a Jinja upgrade adds a name, check that its output is the
+    """If a Jinja upgrade adds a name, check that its output is the
     same on every run and that it is safe. Then add it here.
     """
     env = make_environment()

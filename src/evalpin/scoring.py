@@ -13,7 +13,7 @@ from typing import Final
 from evalpin import keys
 from evalpin.config import Case, Gate
 from evalpin.errors import UsageError
-from evalpin.graders import DeterministicGrader
+from evalpin.graders import DeterministicGrader, LlmRubricGrader
 
 UNITS_PER_ONE: Final = 10000
 
@@ -93,6 +93,15 @@ class MetricScore:
     case_scores: tuple[tuple[str, Fraction], ...]
 
 
+@dataclass(frozen=True, slots=True)
+class UnscoredMetric:
+    """A metric with no score, because a recording of its suite is stale or missing."""
+
+    suite: str
+    grader_id: str
+    gate: GateUnits | None
+
+
 def gate_units(gate: Gate | None) -> GateUnits | None:
     """Convert a gate. Return ``None`` for no gate or a gate with no key set."""
     if gate is None or (gate.min is None and gate.max_drop is None):
@@ -123,7 +132,17 @@ def score_metric(
 ) -> MetricScore:
     """Score every case and return the metric. ``outputs`` maps case id to output text."""
     scores = score_replies(suite, grader, [(case, outputs[case.id]) for case in cases])
-    case_scores = tuple((case.id, score) for case, score in zip(cases, scores, strict=True))
+    ids = [case.id for case in cases]
+    return metric_score(suite, grader, list(zip(ids, scores, strict=True)), gate)
+
+
+def metric_score(
+    suite: str,
+    grader: DeterministicGrader | LlmRubricGrader,
+    case_scores: Sequence[tuple[str, Fraction]],
+    gate: Gate | None = None,
+) -> MetricScore:
+    """Return the metric of a grader from the case ids and their scores."""
     return MetricScore(
         suite=suite,
         grader_id=grader.grader_id,
@@ -133,7 +152,7 @@ def score_metric(
             grader.type_name, grader.grader_id, grader.fingerprint_data()
         ),
         gate=gate_units(gate),
-        case_scores=case_scores,
+        case_scores=tuple(case_scores),
     )
 
 

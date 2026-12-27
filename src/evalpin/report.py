@@ -14,24 +14,34 @@ import os
 import re
 import stat
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Final, Protocol
+from typing import Final
 
 from evalpin import errors, paths
+from evalpin.baseref import ChangedRecording
+from evalpin.check_result import CheckResult, Move, ReplyChange, WrongReply
+from evalpin.check_text import (
+    case_names,
+    move_counts,
+    next_step,
+    quoted,
+    result_text,
+    stale_groups,
+)
 from evalpin.config import one_line
 from evalpin.scoring import (
     GatedMetric,
-    GateUnits,
     NotCompared,
+    UnscoredMetric,
     delta_text,
     format_units,
     units_or_dash,
 )
-from evalpin.stale import crop
+from evalpin.stale import change_lines, crop
 
 SUMMARY_VARIABLE: Final = "GITHUB_STEP_SUMMARY"
 # GitHub refuses a job summary of more than 1 MiB for one step.
+TITLE: Final = "## evalpin check: "  # each report starts with it
 MAX_BYTES: Final = 500 * 1024
 # The sections of a report that is too long share this. The rest is for the titles and the fixed
 # text. No section can use all of it: many stale recordings must not hide the changed recordings.
@@ -51,71 +61,6 @@ _CHANGED_POLICY: Final = (
     "Maintainer: read the diff of each changed recording, or record it again, before you merge. "
     "A recording has no signature, so `check` cannot find a changed reply if the scores match."
 )
-
-
-class _Changed(Protocol):
-    """A changed recording file, see ``baseref.ChangedRecording``."""
-
-    @property
-    def status(self) -> str: ...
-    @property
-    def path(self) -> str: ...
-
-
-@dataclass(frozen=True, slots=True)
-class UnscoredMetric:
-    """A metric with no score, because a recording of its suite is stale or missing."""
-
-    suite: str
-    grader_id: str
-    gate: GateUnits | None
-
-
-@dataclass(frozen=True, slots=True)
-class StaleItem:
-    """The stale recordings with one change. ``lines`` are the lines of ``stale.change_lines``."""
-
-    names: str
-    count: int
-    reason: str
-    lines: Sequence[str]
-
-
-@dataclass(frozen=True, slots=True)
-class WrongItem:
-    """A wrong reply of a metric that fails. The two texts are in quotes, and short."""
-
-    label: str
-    expected: str | None
-    reply: str
-    word: str
-
-
-@dataclass(frozen=True, slots=True)
-class ReplyItem:
-    """A reply that changed from the base. The two texts are in quotes, and short."""
-
-    label: str
-    word: str
-    before: str
-    after: str
-
-
-@dataclass(frozen=True, slots=True)
-class Report:
-    """What the report shows. ``changed`` is ``None`` if there is no base ref."""
-
-    result: str
-    next_step: str | None
-    metrics: Sequence[GatedMetric | UnscoredMetric]
-    wrong: Sequence[WrongItem]
-    replies: Sequence[ReplyItem]
-    reply_counts: str
-    stale: Sequence[StaleItem]
-    missing: Sequence[str]
-    differences: Sequence[str]
-    changed: Sequence[_Changed] | None
-    notes: Sequence[str]
 
 
 def _longest_run(text: str) -> int:
@@ -142,7 +87,8 @@ def code_block(lines: Sequence[str]) -> str:
     return f"{fence}text\n{text}\n{fence}"
 
 
-def _result_text(item: GatedMetric) -> str:
+def result_reasons(item: GatedMetric) -> list[str]:
+    """Return why the metric fails, or why it is not compared with the base branch."""
     reasons = []
     if item.below_min:
         reasons.append("below min")
@@ -153,6 +99,11 @@ def _result_text(item: GatedMetric) -> str:
         item.not_compared is not NotCompared.NO_BASE_REF or item.max_drop_skipped
     ):
         reasons.append(str(item.not_compared))
+    return reasons
+
+
+def _result_text(item: GatedMetric) -> str:
+    reasons = result_reasons(item)
     word = f"**{item.result}**" if item.result == "FAIL" else item.result
     return f"{word} ({', '.join(reasons)})" if reasons else word
 
@@ -175,25 +126,37 @@ def _row(item: GatedMetric | UnscoredMetric) -> str:
     return f"| {' | '.join([result, f'`{name}`', *numbers, *map(units_or_dash, limits)])} |"
 
 
-def _wrong_line(item: WrongItem) -> str:
-    expected = "" if item.expected is None else f"expected {code_span(item.expected)}, "
-    word = f" (**{item.word}**)" if item.word else ""
-    return f"- {code_span(item.label)}: {expected}got {code_span(item.reply)}{word}"
+def _wrong_line(item: WrongReply) -> str:
+    want = item.reply.expected
+    expected = "" if want is None else f"expected {code_span(quoted(want))}, "
+    word = f" (**{Move.WORSE}**)" if item.now_wrong else ""
+    return f"- {code_span(item.label)}: {expected}got {code_span(quoted(item.reply.text))}{word}"
 
 
-def _reply_line(item: ReplyItem) -> str:
-    texts = f"was {code_span(item.before)}, now {code_span(item.after)}"
-    return f"- **{item.word}**: {code_span(item.label)} {texts}"
+def _reply_line(item: ReplyChange) -> str:
+    texts = f"was {code_span(quoted(item.before))}, now {code_span(quoted(item.after))}"
+    return f"- **{item.move}**: {code_span(item.label)} {texts}"
 
 
-def _stale_block(item: StaleItem) -> str:
-    line = f"{code_span(item.names)}: {code_span(crop(item.reason))}"
-    return f"{line}\n\n{code_block(item.lines)}\n" if item.lines else f"{line}\n"
+def _stale_blocks(result: CheckResult) -> list[str]:
+    """Return a block for each different change of the stale recordings, with all names."""
+    sizes = {suite.name: suite.case_count for suite in result.suites}
+    blocks: list[str] = []
+    for group in stale_groups(result.stale, max_blocks=None):
+        names = case_names(group.labels, sizes, limit=len(group.labels))
+        line = f"{code_span(names)}: {code_span(crop(group.reason))}\n"
+        diff = change_lines(group.changes)
+        blocks.append(f"{line}\n{code_block(diff)}\n" if diff else line)
+    return blocks
 
 
-def _changed_line(change: _Changed) -> str:
-    word = _STATUS_WORDS.get(change.status, "changed")
-    return f"- {word}: {code_span(crop(change.path))}"
+def status_word(status: str) -> str:
+    """Return the word for a status letter of git."""
+    return _STATUS_WORDS.get(status, "changed")
+
+
+def _changed_line(change: ChangedRecording) -> str:
+    return f"- {status_word(change.status)}: {code_span(crop(change.path))}"
 
 
 def _size(block: str) -> int:
@@ -235,22 +198,22 @@ def _section_limit(sizes: Sequence[int], total: int) -> int:
     return total
 
 
-def _lists(report: Report) -> dict[str, list[str]]:
+def _lists(result: CheckResult) -> dict[str, list[str]]:
     """Return the blocks of each section. The key is the name in the line of a cut."""
     return {
-        "metrics": [_row(item) for item in report.metrics],
-        "wrong replies": [_wrong_line(item) for item in report.wrong],
-        "changed replies": [_reply_line(item) for item in report.replies],
-        "changes of stale recordings": [_stale_block(item) for item in report.stale],
-        "missing recordings": [f"- {code_span(crop(label))}" for label in report.missing],
+        "metrics": [_row(item) for item in result.metrics],
+        "wrong replies": [_wrong_line(item) for item in result.wrong_replies],
+        "changed replies": [_reply_line(item) for item in result.reply_changes],
+        "changes of stale recordings": _stale_blocks(result),
+        "missing recordings": [f"- {code_span(crop(label))}" for label in result.missing],
         # Not cropped: the new value is at the end of the line.
-        "differences": [f"- {code_span(line)}" for line in report.differences],
-        "changed recordings": [_changed_line(change) for change in report.changed or ()],
-        "warnings and notices": [f"- {code_span(note)}" for note in report.notes],
+        "differences": [f"- {code_span(line)}" for line in result.differences],
+        "changed recordings": [_changed_line(change) for change in result.changed or ()],
+        "warnings and notices": [f"- {code_span(note.line)}" for note in result.sorted_notes],
     }
 
 
-def _render(report: Report, lists: Mapping[str, Sequence[str]], limit: int | None) -> str:
+def _render(result: CheckResult, lists: Mapping[str, Sequence[str]], limit: int | None) -> str:
     def section(what: str, visible: int | None = VISIBLE) -> str:
         return _fit(lists[what], what, limit, visible)
 
@@ -258,35 +221,34 @@ def _render(report: Report, lists: Mapping[str, Sequence[str]], limit: int | Non
         "| Result | Metric | Score | Base | Change | Needs | min | max_drop |\n"
         "|---|---|---|---|---|---|---|---|\n"
     )
-    parts = [f"## evalpin check: {report.result}"]
-    if report.next_step is not None:
-        parts.append(f"**Next:** {report.next_step}")
+    parts = [f"{TITLE}{result_text(result)}"]
+    if (step := next_step(result)) is not None:
+        parts.append(f"**Next:** {step}")
     parts.append(header + section("metrics", None))
-    if report.wrong:
-        parts += [f"### Wrong replies ({len(report.wrong)})", section("wrong replies")]
-    if report.replies:
+    if wrong := lists["wrong replies"]:
+        parts += [f"### Wrong replies ({len(wrong)})", section("wrong replies")]
+    if result.reply_changes:
         parts += [
-            f"### Changed replies ({len(report.replies)}): {report.reply_counts}",
+            f"### Changed replies ({len(result.reply_changes)}): {move_counts(result)}",
             section("changed replies"),
         ]
-    if report.stale:
-        number = sum(item.count for item in report.stale)
+    if result.stale:
         parts += [
-            f"### Stale recordings ({number})",
+            f"### Stale recordings ({len(result.stale)})",
             section("changes of stale recordings", None),
         ]
-    if report.missing:
-        parts += [f"### Missing recordings ({len(report.missing)})", section("missing recordings")]
-    if report.stale or report.missing:
+    if result.missing:
+        parts += [f"### Missing recordings ({len(result.missing)})", section("missing recordings")]
+    if result.stale or result.missing:
         parts.append(_STALE_POLICY)
-    if report.differences:
+    if result.differences:
         parts += ["### The score file does not match the recordings", section("differences")]
-    if report.changed is None:
+    if result.changed is None:
         parts.append("Changed recordings: not known (no base ref)")
-    elif report.changed:
-        parts += [f"### Changed recordings ({len(report.changed)})", section("changed recordings")]
+    elif result.changed:
+        parts += [f"### Changed recordings ({len(result.changed)})", section("changed recordings")]
         parts.append(_CHANGED_POLICY)
-    if report.notes:
+    if result.notes:
         parts += ["### Warnings and notices", section("warnings and notices", None)]
     return "\n\n".join(part.rstrip("\n") for part in parts) + "\n"
 
@@ -296,22 +258,27 @@ def _to_bytes(text: str) -> bytes:
     return errors.redact(text).encode("utf-8", "backslashreplace")
 
 
-def render(report: Report) -> bytes:
+def render(result: CheckResult) -> bytes:
     """Return the report as UTF-8, at most ``MAX_BYTES`` long."""
-    lists = _lists(report)
-    data = _to_bytes(_render(report, lists, None))
+    lists = _lists(result)
+    data = _to_bytes(_render(result, lists, None))
     if len(data) <= MAX_BYTES:
         return data
     sizes = [sum(map(_size, blocks)) for blocks in lists.values()]
-    return _to_bytes(_render(report, lists, _section_limit(sizes, _LISTS_BYTES)))
+    return _to_bytes(_render(result, lists, _section_limit(sizes, _LISTS_BYTES)))
+
+
+def error_facts(exc: Exception) -> tuple[errors.ExitCode, list[str]]:
+    """Return the exit code and the error lines of a run that stopped with an error."""
+    if isinstance(exc, errors.EvalpinError) and exc.exit_code != errors.ExitCode.INTERNAL_ERROR:
+        return exc.exit_code, errors.error_lines(exc)
+    return errors.ExitCode.INTERNAL_ERROR, [errors.internal_error_line(exc)]
 
 
 def render_error(exc: Exception) -> bytes:
     """Return the report of a run that stopped with an error: the code and the error lines."""
-    code, lines = errors.ExitCode.INTERNAL_ERROR, [errors.internal_error_line(exc)]
-    if isinstance(exc, errors.EvalpinError) and exc.exit_code != code:
-        code, lines = exc.exit_code, errors.error_lines(exc)
-    title = f"## evalpin check: exit {int(code)} {code.name}"
+    code, lines = error_facts(exc)
+    title = f"{TITLE}exit {int(code)} {code.name}"
     data = _to_bytes(f"{title}\n\n{code_block(lines)}\n")
     if len(data) <= MAX_BYTES:
         return data
@@ -328,6 +295,7 @@ def _append(fd: int, data: bytes) -> None:
 def _replace(fd: int, data: bytes) -> None:
     if stat.S_ISREG(os.fstat(fd).st_mode):  # not a pipe or a terminal, such as /dev/stdout
         os.ftruncate(fd, 0)
+        os.lseek(fd, 0, os.SEEK_SET)  # on macOS, /dev/stdout has the position of the output
     paths.write_output(fd, data)
 
 
@@ -348,6 +316,27 @@ def _is_file(fd: int, path: str) -> bool:
         return False
 
 
+def write_file(data: bytes, path: Path, project: Path, summary: str = "") -> bool:
+    """Write a report file. Return True if it is the job summary, and then append to it.
+
+    A file that cannot be written is exit 2, because the user asked for it.
+    """
+    fix = "Use a path in a folder that exists and that you can write to."
+    try:
+        with _opened(path, project) as fd:
+            same = _is_file(fd, summary)
+            (_append if same else _replace)(fd, data)
+            return same
+    except OSError as exc:
+        if isinstance(exc, paths.RefusedOutputError):
+            fix = exc.fix
+        raise errors.UsageError(
+            f"cannot write the report {one_line(path.as_posix())}",
+            why=one_line(exc.strerror or type(exc).__name__),
+            fix=fix,
+        ) from None
+
+
 def deliver(data: bytes, report_md: Path | None, summary: str, project: Path = Path()) -> list[str]:
     """Write the report file and append to the job summary. Return the warnings to print.
 
@@ -360,21 +349,7 @@ def deliver(data: bytes, report_md: Path | None, summary: str, project: Path = P
     No write goes through a symbolic link that a pull request can add. ``project`` is the folder
     of the config. See ``paths.open_output``.
     """
-    same = False
-    if report_md is not None:
-        fix = "Use a path in a folder that exists and that you can write to."
-        try:
-            with _opened(report_md, project) as fd:
-                same = _is_file(fd, summary)
-                (_append if same else _replace)(fd, data)
-        except OSError as exc:
-            if isinstance(exc, paths.OutputLinkError):
-                fix = "Delete the link, or use a path with no link."
-            raise errors.UsageError(
-                f"cannot write the report {one_line(str(report_md))}",
-                why=one_line(exc.strerror or type(exc).__name__),
-                fix=fix,
-            ) from None
+    same = report_md is not None and write_file(data, report_md, project, summary)
     if not summary or same:
         return []
     try:

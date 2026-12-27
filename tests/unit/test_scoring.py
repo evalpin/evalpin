@@ -1,4 +1,4 @@
-"""Tests for scoring (#11). Expected values come from 02 sections 9.1 and 9.2, written by hand."""
+"""Tests for scoring (#11). The expected values are written by hand."""
 
 from __future__ import annotations
 
@@ -355,7 +355,7 @@ def test_mean_of_0_and_1_scores_is_the_ratio(scores: list[Fraction]) -> None:
     assert to_units(mean(scores)) == oracle(int(sum(scores)), len(scores))
 
 
-# --- max_drop (02 sections 9.2 to 9.4) ---
+# --- max_drop ---
 
 
 def metric_with(score_e4: int, gate: GateUnits | None, fingerprint: str = "a") -> MetricScore:
