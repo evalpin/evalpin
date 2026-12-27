@@ -1,0 +1,73 @@
+# The tests of ci.yml on Windows. They are not required checks, as in macos.yml. The steps are the same as in
+# ci.yml. The tests of the bash scripts do not run here.
+# A pull request that changes none of these paths does not run them. Each push to main does.
+name: windows
+
+on:
+  pull_request:
+    paths:
+      - src/**
+      - tests/**
+      - scripts/** # the integration tests run the files of these three too
+      - examples/**
+      - action.yml
+      - pyproject.toml
+      - uv.lock
+      - .github/workflows/windows.yml
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: windows-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  UV_VERSION: "0.13.15"
+  FORCE_COLOR: "1"
+
+jobs:
+  # This job has the fixed examples of the request key (tests/unit/test_key_vectors.py).
+  windows-test:
+    name: windows-test (${{ matrix.python-version }})
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.13", "3.14"]
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ matrix.python-version }}
+          enable-cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+      - run: uv sync --locked
+      - run: uv run pytest tests/unit
+
+  windows-integration:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: "3.13"
+          enable-cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+      - run: uv sync --locked
+      - run: uv run pytest tests/integration
