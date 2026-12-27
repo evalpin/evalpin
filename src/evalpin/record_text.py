@@ -1,5 +1,6 @@
 """The totals and the plain text of ``record``. No I/O: the caller gives a function that writes."""
 
+from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -13,6 +14,7 @@ from evalpin.record_events import (
     CallDone,
     CallFailed,
     CallRetried,
+    GradesPlanned,
     Planned,
     Pruned,
     RecordEvent,
@@ -70,6 +72,10 @@ class Progress:
                 for suite, case_id in event.cases:
                     self.suites.setdefault(suite, SuiteCalls()).planned += 1
                     self.name_width = max(self.name_width, len(f"{suite}/{case_id}"))
+            case GradesPlanned():
+                left = Counter(suite for suite, _ in event.cases)
+                for suite, calls in self.suites.items():
+                    calls.planned = calls.written + left[suite]
             case CallDone():
                 calls = self.suites[event.suite]
                 calls.written += 1
@@ -90,8 +96,8 @@ class Progress:
                 calls = self.suites[event.suite]
                 calls.failed += 1
                 calls.cost_usd += event.cost_usd
-                self.case_usd += event.cost_usd
-                self.failed = event
+                self.case_usd = Decimal(0) if event.goes_on else self.case_usd + event.cost_usd
+                self.failed = None if event.goes_on else event
                 self.spent_usd = event.spent_usd
             case Scored():
                 self.scored = event
@@ -139,10 +145,18 @@ def retry_text(event: CallRetried) -> str:
 
 def title_text(plan: Planned) -> str:
     """Return ``4 calls, 46 recordings are fresh``."""
-    text = count(len(plan.cases), "call")
+    text = f"{'up to ' if plan.waiting else ''}{count(len(plan.cases), 'call')}"
     if plan.fresh:
         text += f", {count(plan.fresh, 'recording is', 'recordings are')} fresh"
     return text
+
+
+def grades_text(event: GradesPlanned, plan: Planned | None) -> str:
+    """Return the calls that are left, when each reply is known. With a spend cap, also the cost."""
+    text = f"grades: {count(len(event.cases), 'call')}"
+    if plan is None or plan.cap_usd is None:
+        return text
+    return f"{text}, highest possible cost {usd(event.worst_case_usd)} with no retry"
 
 
 def written_text(total: SuiteCalls) -> str:
@@ -155,8 +169,10 @@ def result_text(progress: Progress, code: int) -> str:
     name = "INTERRUPTED" if code == INTERRUPTED_EXIT_CODE else ExitCode(code).name
     plan = progress.plan
     if plan is not None and plan.dry_run:
-        most = usd(plan.worst_case_usd)
-        return f"exit {code} {name} (dry run, {count(len(plan.cases), 'call')}, at most {most} with no retry)"
+        calls, cost = count(len(plan.cases), "call"), usd(plan.worst_case_usd)
+        if plan.waiting:
+            return f"exit {code} {name} (dry run, up to {calls}, about {cost} with no retry)"
+        return f"exit {code} {name} (dry run, {calls}, at most {cost} with no retry)"
     total = progress.total
     calls = count(total.calls, "call")
     return f"exit {code} {name} ({written_text(total)} written, {calls}, {usd(total.cost_usd)})"
@@ -189,6 +205,8 @@ class RecordOutput:
         match event:
             case Planned():
                 return self._plan_lines(event)
+            case GradesPlanned():
+                return [grades_text(event, self.progress.plan)]
             case CallDone():
                 name = self._name(event.suite, event.case_id)
                 return [f"DONE   {name}  {tokens_text(event.usage)}  {usd(event.cost_usd)}"]
@@ -197,7 +215,8 @@ class RecordOutput:
                 return [f"RETRY  {name}  {retry_text(event)}  {usd(event.cost_usd)}"]
             case CallFailed():
                 name = self._name(event.suite, event.case_id)
-                return [f"STOP   {name}  no recording  {usd(event.cost_usd)}"]
+                word = "SKIP" if event.goes_on else "STOP"
+                return [f"{word}   {name}  no recording  {usd(event.cost_usd)}"]
             case Pruned():
                 word = "DELETE" if event.deleted else "ORPHAN"
                 return [f"{word} {name}" for name in event.names]
@@ -250,7 +269,11 @@ def plan_facts(plan: Planned) -> list[str]:
     lines: list[str] = []
     if plan.cases and (plan.dry_run or plan.cap_usd is not None):
         cap = "no spend cap" if plan.cap_usd is None else f"spend cap {usd(plan.cap_usd)}"
-        lines.append(f"highest possible cost {usd(plan.worst_case_usd)} with no retry, {cap}")
+        kind = "estimated cost" if plan.waiting else "highest possible cost"
+        lines.append(f"{kind} {usd(plan.worst_case_usd)} with no retry, {cap}")
+    if plan.waiting:
+        grades = count(plan.waiting, "grade needs", "grades need")
+        lines.append(f"{grades} a reply that is not known yet")
     return lines + [
         f"provider {provider.name}: host {provider.host}, key from {provider.key_field}"
         for provider in plan.providers

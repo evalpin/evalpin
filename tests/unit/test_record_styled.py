@@ -19,6 +19,7 @@ from evalpin.record_events import (
     CallRetried,
     CallsEnded,
     CallStarted,
+    GradesPlanned,
     LiveProvider,
     Planned,
     Pruned,
@@ -548,3 +549,46 @@ def test_a_line_of_a_call_does_not_read_all_cases(
         output.show(event)
 
     assert cases.reads == after_the_plan
+
+
+def test_the_real_number_of_grades_replaces_the_upper_limit() -> None:
+    """Two replies did not change, so only one of the three possible grades is made."""
+    start = replace(
+        plan(("qa", 3)),
+        cases=[("qa", name) for name in ("a", "b", "c", "a.tone", "b.tone", "c.tone")],
+        waiting=3,
+    )
+    replies = [CallDone("qa", name, None, CENT, CENT) for name in "abc"]
+    grade = CallDone("qa", "b.tone", None, CENT, CENT)
+    events: list[RecordEvent] = [start, *replies, GradesPlanned([("qa", "b.tone")], CENT), grade]
+    for form in (RecordOutput, LogOutput):
+        lines: list[str] = []
+        output = form(lines.append)
+        for event in events:
+            output.show(event)
+        text = "\n".join(lines)
+        assert "up to 6 calls" in text
+        assert "estimated cost $0.04 with no retry, spend cap $0.05" in text
+        assert "3 grades need a reply that is not known yet" in text
+        assert "grades: 1 call, highest possible cost $0.01 with no retry" in text
+        assert (output.progress.total.written, output.progress.total.planned) == (4, 4)
+
+
+def test_a_call_that_does_not_stop_the_run_is_no_stop() -> None:
+    start = replace(plan(("qa", 3)), cases=[("qa", "a.tone"), ("qa", "b.tone")])
+    events: list[RecordEvent] = [
+        start,
+        CallFailed("qa", "a.tone", D(0), D(0), goes_on=True),
+        CallDone("qa", "b.tone", None, CENT, CENT),
+    ]
+    for form in (RecordOutput, LogOutput):
+        lines: list[str] = []
+        output = form(lines.append)
+        for event in events:
+            output.show(event)
+        text = re.sub(r"\x1b\[[\d;]*m", "", "\n".join(lines))
+        assert re.search(r"SKIP +qa/a.tone  no recording  \$0.00", text)
+        assert "STOP" not in text
+        assert "✕" not in text
+        assert output.progress.failed is None
+        assert (output.progress.total.calls, output.progress.total.written) == (2, 1)

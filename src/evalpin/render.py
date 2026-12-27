@@ -96,7 +96,8 @@ class _Iterator(_Opaque):
     __slots__ = ()
 
     def __iter__(self) -> Iterator[Any]:
-        return iter(self._value)
+        items: Iterator[Any] = iter(self._value)
+        return items
 
 
 def _not_printable(value: object) -> str:

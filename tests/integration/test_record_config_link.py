@@ -9,12 +9,9 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
-from typing import TYPE_CHECKING
+from pathlib import Path
 
 import pytest
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 CONFIG = """\
 version: 1
@@ -71,13 +68,13 @@ def repo(tmp_path: Path) -> Path:
 
 def replace_by_link(path: Path, target: str) -> None:
     path.rename(path.parent.parent / "moved")
-    path.symlink_to(target)
+    path.symlink_to(Path(target))  # Windows does not follow a target with "/"
 
 
 def refused(result: subprocess.CompletedProcess[str], config: str, link: Path) -> None:
     assert (result.returncode, result.stdout) == (2, "")
     assert result.stderr == (
-        f"error: cannot record with the config {config}. {link} is a symbolic link, and a pull "
+        f"error: cannot record with the config {Path(config).as_posix()}. {link.as_posix()} is a symbolic link, and a pull "
         "request can add such a link. Use a path with no link.\n"
     )
 
@@ -103,7 +100,7 @@ def test_a_config_folder_that_is_a_link_is_refused(repo: Path, tmp_path: Path, t
 def test_a_link_in_place_of_a_folder_above_the_config_folder_is_refused(
     repo: Path, tmp_path: Path
 ) -> None:
-    (repo / "a").symlink_to("../other")
+    (repo / "a").symlink_to(Path("../other"))
     config = f"a/evals/{CONFIG_FILE}"
     refused(evalpin(repo, "record", "--config", config), config, repo / "a")
     assert not recorded(tmp_path / "other/evals")
@@ -142,12 +139,12 @@ def test_links_of_the_user_outside_the_checkout_work(repo: Path, tmp_path: Path)
 
 def test_a_loop_of_links_through_the_checkout_is_exit_2(repo: Path, tmp_path: Path) -> None:
     """The link goes into the checkout, out of it, and to itself."""
-    (tmp_path / "loop").symlink_to("repo/../loop")
+    (tmp_path / "loop").symlink_to(Path("repo/../loop"))
     for cwd, folder in ((tmp_path, "loop"), (repo, "../loop"), (repo, str(tmp_path / "loop"))):
         result = evalpin(cwd, "record", "--config", f"{folder}/{CONFIG_FILE}")
         assert (result.returncode, result.stdout) == (2, "")
         assert result.stderr == (
-            f"error: cannot follow the path {folder}. It leaves a git checkout more than 40 times, "
+            f"error: cannot follow the path {Path(folder).as_posix()}. It leaves a git checkout more than 40 times, "
             "for example because of a loop of symbolic links. Use a path with no link.\n"
         )
 
@@ -168,7 +165,7 @@ def test_a_path_that_leaves_the_checkout_many_times(repo: Path, tmp_path: Path) 
 def test_links_that_stay_in_the_checkout_work(repo: Path) -> None:
     """``check`` writes nothing there. A link of the file does not move the folder of the config."""
     (repo / "evals" / CONFIG_FILE).rename(repo / "shared.yaml")
-    (repo / "evals" / CONFIG_FILE).symlink_to("../shared.yaml")
+    (repo / "evals" / CONFIG_FILE).symlink_to(Path("../shared.yaml"))
     config = f"evals/{CONFIG_FILE}"
     assert evalpin(repo, "record", "--config", config).returncode == 0
     assert recorded(repo / "evals")
@@ -181,7 +178,7 @@ def test_check_refuses_a_config_folder_that_is_a_link_out_of_the_checkout(
 ) -> None:
     """The project there is valid and has its recordings, so only the link stops the run."""
     assert evalpin(tmp_path / "other/evals", "record").returncode == 0
-    (repo / "theirs").symlink_to("../other/evals")
+    (repo / "theirs").symlink_to(Path("../other/evals"))
     config = f"theirs/{CONFIG_FILE}"
     result = evalpin(repo, "check", "--config", config)
     assert (result.returncode, result.stdout) == (2, "")
@@ -198,7 +195,7 @@ def test_a_config_file_that_is_a_link_out_of_the_checkout_is_refused(
     """The file is valid, so only the rule for the link stops the run. More: test_config_link.py."""
     file = repo / "evals" / CONFIG_FILE
     file.rename(tmp_path / "outside.yaml")
-    file.symlink_to("../../outside.yaml")
+    file.symlink_to(Path("../../outside.yaml"))
     result = evalpin(repo, command, "--config", f"evals/{CONFIG_FILE}")
     assert (result.returncode, result.stdout) == (2, "")
     assert result.stderr == (

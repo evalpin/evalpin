@@ -31,8 +31,8 @@ def run_init(folder: Path, emit: Callable[[str], None]) -> None:
     link = link_in_checkout(folder)
     if link is not None:  # `record` refuses a config in such a folder
         raise UsageError(
-            f"cannot write the example to {folder}",
-            why=f"{link} is a symbolic link, and a pull request can add such a link",
+            f"cannot write the example to {folder.as_posix()}",
+            why=f"{link.as_posix()} is a symbolic link, and a pull request can add such a link",
             fix="Use a path with no link.",
         )
     files = example_files()
@@ -42,23 +42,23 @@ def run_init(folder: Path, emit: Callable[[str], None]) -> None:
             _create(folder, files)
     except OSError as exc:
         raise UsageError(
-            f"cannot write the example to {folder}",
-            why=f"{exc.filename or folder}: {exc.strerror}",
+            f"cannot write the example to {folder.as_posix()}",
+            why=f"{Path(exc.filename or folder).as_posix()}: {exc.strerror}",
             fix="Use a different folder.",
         ) from exc
     if taken:
         raise UsageError(
-            f"cannot write the example to {folder}",
+            f"cannot write the example to {folder.as_posix()}",
             why=f"{', '.join(taken)}: already there, and init does not replace a file or follow a link",
             fix="Name a new folder, as in `evalpin init NEW_FOLDER`, or move these files first.",
         )
-    emit(one_line(f"evalpin init  {folder}"))
+    emit(one_line(f"evalpin init  {folder.as_posix()}"))
     emit("")
     for name, _ in files:
-        emit(one_line(f"NEW    {folder / name}"))
+        emit(one_line(f"NEW    {(folder / name).as_posix()}"))
     emit("")
     config = folder / "evalpin.yaml"
-    flag = "" if folder == Path() else f" --config {shlex.quote(str(config))}"
+    flag = "" if folder == Path() else f" --config {shlex.quote(config.as_posix())}"
     emit(one_line(f"next: Run `evalpin check{flag}`."))
     emit("")
     emit(f"result: exit 0 OK ({count(len(files), 'file')} written)")

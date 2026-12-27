@@ -6,7 +6,6 @@ import ast
 import contextlib
 import errno
 import io
-import os
 import signal
 import subprocess
 import sys
@@ -324,7 +323,7 @@ def test_sigint_exits_130_reports_once_and_restores_the_handler(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     def action() -> NoReturn:
-        os.kill(os.getpid(), signal.SIGINT)
+        signal.raise_signal(signal.SIGINT)  # on Windows, os.kill ends the process
         raise AssertionError("the SIGINT handler must raise KeyboardInterrupt")  # pragma: no cover
 
     _replace_check(monkeypatch, action)
@@ -418,8 +417,12 @@ def test_stdout_is_restored_after_main(monkeypatch: pytest.MonkeyPatch) -> None:
     assert stream.getvalue() == f"evalpin {version('evalpin')}\n"
 
 
+# Windows gives EINVAL for a pipe that is closed.
+_PIPE_ERROR = "OSError" if sys.platform == "win32" else "BrokenPipeError"
+
+
 def _epipe_to_a_dead_child() -> NoReturn:
-    """Write 100 KB to a child that has already exited. This raises BrokenPipeError."""
+    """Write 100 KB to a child that has already exited. This raises ``_PIPE_ERROR``."""
     child = subprocess.Popen([sys.executable, "-c", "pass"], stdin=subprocess.PIPE)
     assert child.stdin is not None
     child.wait(timeout=60)
@@ -427,7 +430,7 @@ def _epipe_to_a_dead_child() -> NoReturn:
         child.stdin.write(b"x" * 100_000)
         child.stdin.flush()
     finally:
-        with contextlib.suppress(BrokenPipeError):
+        with contextlib.suppress(OSError):
             child.stdin.close()
     raise AssertionError("the write must fail")  # pragma: no cover
 
@@ -440,7 +443,7 @@ def test_broken_pipe_to_a_child_process_is_an_internal_error(
     assert cli.main(["check"]) == 70
     captured = capsys.readouterr()
     assert captured.out == ""
-    assert captured.err.startswith("internal error: BrokenPipeError")
+    assert captured.err.startswith(f"internal error: {_PIPE_ERROR}")
     assert "SystemExit" not in captured.err
     assert captured.err.count("\n") == 1
 
@@ -463,7 +466,7 @@ def test_dead_child_after_a_broken_stdout_is_an_internal_error_not_a_pass(
     assert cli.main(["check"]) == 70
     broken.gone = False
     sys.stdout.close()  # the null device
-    assert capsys.readouterr().err.startswith("internal error: BrokenPipeError")
+    assert capsys.readouterr().err.startswith(f"internal error: {_PIPE_ERROR}")
 
 
 def test_epipe_raised_by_a_command_is_an_internal_error_not_a_pass(
