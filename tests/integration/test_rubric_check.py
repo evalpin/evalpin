@@ -302,6 +302,29 @@ def reports(config: Path) -> tuple[int, str, dict[str, Any]]:
     return code, markdown.read_text(encoding="utf-8"), json.loads(data.read_text(encoding="utf-8"))
 
 
+def test_a_judge_has_the_step_of_one_point(
+    committed: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two cases and the scale 5: one point is 1/(2 * 4) = 0.125, and ``max_drop`` is 0.1."""
+    line = "one point changes this score by up to 0.1250, which is more than max_drop 0.1000"
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    record(committed, [score(5), score(4)])
+    capsys.readouterr()
+    code, markdown, data = reports(committed)
+    assert code == 1
+    assert line in markdown
+    assert "changes this score" not in json.dumps(data)
+    assert f"       {line}" in capsys.readouterr().out.splitlines()
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    assert reports(committed)[0] == 1
+    assert line in capsys.readouterr().out
+    record(committed, [score(5), score(5)])
+    capsys.readouterr()
+    code, markdown, _ = reports(committed)
+    assert code == 0
+    assert "one point" not in markdown + capsys.readouterr().out
+
+
 def test_both_reports_compare_the_grades_with_the_base(committed: Path) -> None:
     record(committed, [score(5), score(3)])  # 0.75, and 1 on the base
     code, markdown, data = reports(committed)
