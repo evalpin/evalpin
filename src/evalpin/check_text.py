@@ -322,7 +322,10 @@ def _low_lines(result: CheckResult, suite: SuiteResult, item: GatedMetric) -> li
     if not low:
         return []
     total = count(item.metric.case_count, "grade")
-    where = "above the lowest score" if item.lower_is_better else "below the best score"
+    if low[0].grade.pass_at is None:
+        where = "above the lowest score" if item.lower_is_better else "below the best score"
+    else:
+        where = "at pass_at or above" if item.lower_is_better else "below pass_at"
     lines = [f"{len(low)} of {total} {'is' if len(low) == 1 else 'are'} {where}:"]
     shown = low[:MAX_WRONG]
     names = [grade.label.removeprefix(f"{suite.name}/").partition(".")[0] for grade in shown]
@@ -345,8 +348,9 @@ def grades_word(grades: Sequence[BadGrade]) -> str:
 
 
 def grade_text(grade: JudgeGrade) -> str:
-    """Return the points and the scale: ``2/5``."""
-    return f"{grade.points}/{grade.scale}"
+    """Return the points and the scale, and the limit if there is one: ``2/5 (pass_at 4)``."""
+    limit = "" if grade.pass_at is None else f" (pass_at {grade.pass_at})"
+    return f"{grade.points}/{grade.scale}{limit}"
 
 
 def reason_text(grade: JudgeGrade) -> str:

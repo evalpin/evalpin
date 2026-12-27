@@ -53,7 +53,7 @@ from evalpin.errors import (
     UsageError,
 )
 from evalpin.graders import LlmRubricGrader, build_grader, build_judge
-from evalpin.graders.rubric import Grade, InvalidGradeError
+from evalpin.graders.rubric import Grade, InvalidGradeError, limit_text
 from evalpin.keys import build_key_material, request_key
 from evalpin.messages import JsonValue, Message
 from evalpin.recordings import (
@@ -532,10 +532,44 @@ def _changed_grades(project: Project, evaluation: Evaluation, base: Base) -> lis
     ]
 
 
+def _new_pass_at(project: Project, gated: Sequence[GatedMetric], base: Base) -> dict[str, str]:
+    """Return the old and the new value for each judge with only a new ``pass_at``.
+
+    The gate can be weaker with a lower value, so a reviewer must see it.
+    """
+    providers = project.loaded.config.providers
+    judges = {
+        f"{files.suite.name}/{config.id}": build_judge(config, providers[config.provider])
+        for files in project.suites
+        for config in files.suite.judges
+    }
+    found: dict[str, str] = {}
+    for item in gated:
+        suite, grader = item.metric.suite, item.metric.grader_id
+        judge = judges.get(f"{suite}/{grader}")
+        if (
+            judge is None
+            or base.scores is None
+            or item.not_compared is not NotCompared.GRADER_CHANGED
+        ):
+            continue
+        old = judge.old_pass_at(base.scores.suites[suite].metrics[grader].grader_fingerprint)
+        if old is not None:
+            text = f"pass_at: was {old}, now {limit_text(judge.pass_at)}"
+            found[f"{suite}/{grader}"] = text
+    return found
+
+
 def _together_notes(
-    project: Project, gated: Sequence[GatedMetric], replies: Sequence[ReplyChange]
+    project: Project,
+    gated: Sequence[GatedMetric],
+    replies: Sequence[ReplyChange],
+    new_pass_at: Mapping[str, str],
 ) -> list[Note]:
-    """Return a warning if a judge and the replies that it grades changed together."""
+    """Return a warning if a judge and the replies that it grades changed together.
+
+    With only a new ``pass_at``, it is the same judge, so its points are comparable.
+    """
     judges = {(files.suite.name, j.id) for files in project.suites for j in files.suite.judges}
     notes: list[Note] = []
     for item in gated:
@@ -545,6 +579,7 @@ def _together_notes(
             changed
             and (suite, grader) in judges
             and item.not_compared is NotCompared.GRADER_CHANGED
+            and f"{suite}/{grader}" not in new_pass_at
         ):
             what = count(changed, "reply", "replies")
             text = f"{suite}/{grader}: the grader and {what} changed together; no comparison shows"
@@ -915,6 +950,7 @@ def collect(
     orphans, orphan_notes = _orphans(project, all_suites=not suites)
     not_checked = _not_checked(project)
     weaker, weaker_notes = _weaker(project, base)
+    new_pass_at = _new_pass_at(project, gated, base)
     return CheckResult(
         suites=_suite_results(project, evaluation, gated),
         base_ref=ref,
@@ -923,8 +959,8 @@ def collect(
         differences=differences,
         changed=None if base.ref is None else base.changed,
         notes=(
-            *_base_notes(base, gated, compared_grades.changed_parts),
-            *_together_notes(project, gated, reply_changes),
+            *_base_notes(base, gated, {**compared_grades.changed_parts, **new_pass_at}),
+            *_together_notes(project, gated, reply_changes, new_pass_at),
             *map(_warning, compared_grades.warnings),
             *_cases_notes(base, gated),
             *reply_notes,

@@ -557,3 +557,24 @@ def test_three_answers_in_a_row_stop_the_run_and_name_the_judge(
     assert (
         "Grades (3): qa/q-1.tone, qa/q-2.tone, qa/q-3.tone; the last problem: the answer is" in text
     )
+
+
+def test_a_new_pass_at_needs_new_scores_and_no_call(project: Project, models: Models) -> None:
+    """The grades are 5, 4, 3. The mean is 0.75, and with ``pass_at: 4`` it is 2/3."""
+    models.answers = lambda n: json.dumps({"score": 6 - n})
+    scores = project.root / ".evalpin/scores.json"
+    assert "score  qa/tone  0.7500" in project.run("record")[1]
+    before = scores.read_bytes()
+    models.calls.clear()
+    project.write(CONFIG.replace("polite.}", "polite., pass_at: 4}"))
+    code, text = project.run("check")
+    assert code == 3
+    assert "qa/tone: the file has the scores of a different grader config" in text
+    code, text = project.run("record")
+    assert code == 0, text
+    assert "score  qa/tone  0.6667" in text
+    assert project.run("check")[0] == 0
+    project.write()
+    assert project.run("record")[0] == 0
+    assert scores.read_bytes() == before
+    assert models.calls == []

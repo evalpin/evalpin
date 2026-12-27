@@ -11,7 +11,7 @@ from fractions import Fraction
 from typing import ClassVar, Final, Literal
 
 from evalpin.config import Case, ProviderConfig
-from evalpin.keys import build_grading_material
+from evalpin.keys import build_grading_material, grader_fingerprint
 from evalpin.messages import JsonValue, Message, json_text
 from evalpin.render import normalize
 from evalpin.strict_json import DuplicateKeyError, no_duplicates
@@ -70,10 +70,16 @@ class LlmRubricGrader:
         provider: ProviderConfig,
         model: str,
         params: Mapping[str, JsonValue],
+        pass_at: int | None = None,
     ) -> None:
-        """Take the rubric, and the provider, the model and the params of the judge."""
+        """Take the rubric, and the provider, the model and the params of the judge.
+
+        With ``pass_at``, a grade gives 1 if it has this number of points or more, and 0 if not.
+        The judge does not see it, so a change of it makes no recording stale.
+        """
         self.grader_id = grader_id
         self.scale = scale
+        self.pass_at = pass_at
         self._rubric = rubric
         self._provider = provider
         self._model = model
@@ -98,10 +104,27 @@ class LlmRubricGrader:
         return build_grading_material(how, self._provider, self._model, self._params, messages)
 
     def fingerprint_data(self) -> dict[str, JsonValue]:
-        """Return all that decides a grade and is the same for each case, also the judge."""
+        """Return all that decides a score and is the same for each case, also the judge.
+
+        ``pass_at`` is there only if it is set, so a score file from before this option stays valid.
+        """
         judge = self.key_material(())
         del judge["messages"], judge["key_version"]
-        return {**judge, "rubric": self._rubric, "scale": self.scale}
+        limit: dict[str, JsonValue] = {} if self.pass_at is None else {"pass_at": self.pass_at}
+        return {**judge, "rubric": self._rubric, "scale": self.scale, **limit}
+
+    def old_pass_at(self, fingerprint: str) -> str | None:
+        """Return the old ``pass_at`` as a text, or ``None`` if more than ``pass_at`` changed.
+
+        ``fingerprint`` is the one of the base. It is a hash, so this tries each possible value.
+        """
+        data = self.fingerprint_data()
+        data.pop("pass_at", None)
+        for old in (None, *range(2, self.scale + 1)):
+            options = data if old is None else {**data, "pass_at": old}
+            if grader_fingerprint(self.type_name, self.grader_id, options) == fingerprint:
+                return limit_text(old)
+        return None
 
     def grade(self, answer: str, reply: str) -> Grade:
         """Read the answer of the judge. Raise ``InvalidGradeError`` if it has no valid score.
@@ -128,9 +151,16 @@ class LlmRubricGrader:
         if type(points) is not int or not 1 <= points <= scale:
             raise InvalidGradeError(f'"score" is not an integer from 1 to {scale}')
         reason = found.get("reason")
-        return Grade(
-            points, Fraction(points - 1, scale - 1), reason if isinstance(reason, str) else None
-        )
+        if self.pass_at is None:
+            score = Fraction(points - 1, scale - 1)
+        else:
+            score = Fraction(points >= self.pass_at)
+        return Grade(points, score, reason if isinstance(reason, str) else None)
+
+
+def limit_text(pass_at: int | None) -> str:
+    """Return the value of ``pass_at`` for a message."""
+    return "not set" if pass_at is None else str(pass_at)
 
 
 def _data_text(data: dict[str, JsonValue]) -> str:

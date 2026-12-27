@@ -203,6 +203,7 @@ class LlmRubricOptions(_Model):
 
     rubric: str = Field(pattern=NOT_EMPTY_PATTERN)
     scale: int = Field(default=5, ge=2, le=10)
+    pass_at: int | None = Field(default=None, ge=2, le=10)
 
 
 class LlmRubricGraderConfig(_Model):
@@ -749,6 +750,9 @@ def _check_suite(
             issues.append(_issue(display, f"{base}.id", _reserved_problem(grader.id)))
         if isinstance(grader, LlmRubricGraderConfig):
             issues.extend(_check_model(config, display, base, grader))
+            if (grader.options.pass_at or 0) > grader.options.scale:
+                message = "`pass_at` is above `scale`, so no grade can pass. Correct one of them."
+                issues.append(_issue(display, f"{base}.options.pass_at", message))
         if grader.gate is not None:
             issues.extend(
                 _issue(display, f"{base}.gate.{field}", _GATE_DECIMALS)

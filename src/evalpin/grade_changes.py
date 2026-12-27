@@ -37,8 +37,8 @@ _FIELDS: Final = {
 class Comparison:
     """The result for all suites.
 
-    ``new_replies`` maps ``<suite>/<case>`` to the change in points of each grader whose reply is
-    new. It is above 0 if the new reply is better. ``changed_parts`` maps ``<suite>/<grader>`` to what is different in the grader.
+    ``new_replies`` maps ``<suite>/<case>`` to the change of the score of each grader whose reply is
+    new, in steps. It is above 0 if the new reply is better. ``changed_parts`` maps ``<suite>/<grader>`` to what is different in the grader.
     """
 
     review: GradeReview = field(default_factory=GradeReview)
@@ -64,7 +64,8 @@ def judge_grade(item: "EvaluatedGrade") -> JudgeGrade | None:
     """Return the grade for the output, or ``None`` if there is no valid one."""
     if item.grade is None:
         return None
-    return JudgeGrade(item.grade.points, item.prepared.grader.scale, item.grade.reason)
+    grader = item.prepared.grader
+    return JudgeGrade(item.grade.points, grader.scale, item.grade.reason, grader.pass_at)
 
 
 def compare(
@@ -110,10 +111,7 @@ def compare(
         )
         changes.append(change)
         if match.cause is GradeCause.NEW_REPLY:
-            size = abs(change.delta)
-            new_replies.setdefault(prepared.case.label, {})[grader] = (
-                size if change.helps else -size
-            )
+            new_replies.setdefault(prepared.case.label, {})[grader] = change.gain
     warnings += [
         f"{metric}: {count(len(pairs), 'grade comes', 'grades come')} from a different model than "
         f"on the base: was {quoted(pairs[0][0])}, now {quoted(pairs[0][1])}"

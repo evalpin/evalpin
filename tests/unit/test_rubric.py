@@ -200,6 +200,33 @@ def test_the_scale_decides_the_score() -> None:
     assert grader(scale=2).grade('{"score": 1}', REPLY).score == 0
 
 
+@pytest.mark.parametrize(
+    ("scale", "pass_at", "scores"),
+    [
+        (5, 4, [0, 0, 0, 1, 1]),  # the numbers of the issue
+        (5, 2, [0, 1, 1, 1, 1]),
+        (5, 5, [0, 0, 0, 0, 1]),
+        (2, 2, [0, 1]),
+    ],
+)
+def test_with_pass_at_a_grade_gives_0_or_1(scale: int, pass_at: int, scores: list[int]) -> None:
+    judge = grader(scale=scale, pass_at=pass_at)
+    grades = [judge.grade(json.dumps({"score": n}), REPLY) for n in range(1, scale + 1)]
+    assert [grade.score for grade in grades] == scores
+    assert [grade.points for grade in grades] == list(range(1, scale + 1))
+
+
+def test_pass_at_is_in_the_fingerprint_and_not_in_the_request() -> None:
+    """The judge never sees it. The hashes come from sha256sum of a text made by hand."""
+    assert key(grader(pass_at=4)) == KEY
+    assert fingerprint(grader()) == (
+        "sha256:418abcdcf37aa5a62572ec10de6db5ee8f8da3224ced453c17ac4c8d2be68048"
+    )
+    assert fingerprint(grader(pass_at=4)) == (
+        "sha256:0476af19455f7460106a9f7e9f0e405847598d475c60ebac9dad9ce14be338cb"
+    )
+
+
 NOT_ONE_OBJECT = "the answer is not one JSON object with no other text"
 NO_SCORE = '"score" is not an integer from 1 to 5'
 

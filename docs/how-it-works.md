@@ -241,7 +241,7 @@ if one reply contains a forbidden text.
 by 1/n. So a `max_drop` below 1/n fails when only one case becomes wrong. If the gate fails with such a
 `max_drop`, `check` says it.
 
-With a `scale` above 2, a judge has more than two possible scores, so its steps are smaller. The reference has
+With a `scale` above 2 and no `pass_at`, a judge has more than two possible scores, so its steps are smaller. The reference has
 [the size of a step](reference.md#gate-of-a-judge).
 
 To permit k wrong cases more than the base branch, set `max_drop` to k/n. Round it up to 4 decimal
