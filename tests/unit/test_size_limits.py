@@ -9,18 +9,30 @@ from typing import TYPE_CHECKING
 import pytest
 
 from evalpin import paths, recordings, render
-from evalpin.config import MIB, load_cases, load_project, load_prompt
-from evalpin.errors import ConfigError
-from evalpin.messages import JsonValue, ProviderResponse
+from evalpin.config import MIB, load_cases, load_config, load_project, load_prompt
+from evalpin.errors import ConfigError, UsageError
+from evalpin.messages import JsonValue, ProviderResponse, Usage
 from evalpin.providers import openai_compat
 from evalpin.recordings import Stale, classify, make_recording, recording_bytes
 from evalpin.run_check import prepare
+from evalpin.run_record import run_record
 
 if TYPE_CHECKING:
     from pathlib import Path
 
 PROMPT = "messages: [{role: user, content: hi}]\n"
 CASE = '{"id": "a", "vars": {}}\n'
+CONFIG = """\
+version: 1
+providers: {d: {type: fake}}
+suites:
+  - name: qa
+    provider: d
+    model: m
+    prompt: p.yaml
+    cases: c.jsonl
+    graders: [{id: g, type: exact}]
+"""
 
 
 def error_line(info: pytest.ExceptionInfo[ConfigError]) -> str:
@@ -67,6 +79,21 @@ def test_a_recording_at_the_limit_works_and_one_byte_more_is_unreadable(tmp_path
     assert classify(path, key) == Stale("unreadable: the file is larger than 16 MiB", None)
 
 
+def test_a_config_at_the_limit_works_and_one_byte_more_is_exit_2(tmp_path: Path) -> None:
+    path = tmp_path / "evalpin.yaml"
+    (tmp_path / "p.yaml").write_text(PROMPT, encoding="utf-8")
+    (tmp_path / "c.jsonl").write_text(CASE, encoding="utf-8")
+    path.write_text(CONFIG + "#" * (1024 * 1024 - len(CONFIG)), encoding="utf-8")
+    assert load_config(path).config.suites[0].name == "qa"
+    with path.open("a") as file:
+        file.write("#")
+    with pytest.raises(ConfigError) as info:
+        load_config(path)
+    assert error_line(info) == (
+        f"error: {path}: the file is larger than 1 MiB. Use a smaller file."
+    )
+
+
 def test_a_huge_file_is_not_read_completely(tmp_path: Path) -> None:
     """The file has no blocks on the disk, but a complete read needs 1 TiB of memory."""
     path = tmp_path / "huge"
@@ -74,6 +101,7 @@ def test_a_huge_file_is_not_read_completely(tmp_path: Path) -> None:
         file.truncate(1024**4)
     assert paths.read_bytes_nofollow(path, 10) == b"\0" * 10
     for load in (
+        lambda: load_config(path),
         lambda: load_prompt(path, "x"),
         lambda: load_cases(path, "x", require_expected=False),
     ):
@@ -89,11 +117,7 @@ def test_the_messages_of_a_case_have_a_limit_in_bytes(
     tmp_path: Path, count: int, works: bool
 ) -> None:
     """The template is small, and its text is large. One character has 4 bytes here."""
-    (tmp_path / "evalpin.yaml").write_text(
-        "version: 1\nproviders: {d: {type: fake}}\nsuites:\n  - {name: qa, provider: d, model: m,"
-        " prompt: p.yaml, cases: c.jsonl, graders: [{id: g, type: exact}]}\n",
-        encoding="utf-8",
-    )
+    (tmp_path / "evalpin.yaml").write_text(CONFIG, encoding="utf-8")
     half, rest = count // 2, count - count // 2
     (tmp_path / "p.yaml").write_text(
         "messages:\n"
@@ -116,10 +140,45 @@ def test_the_messages_of_a_case_have_a_limit_in_bytes(
 
 
 def test_record_cannot_write_a_recording_that_check_refuses() -> None:
-    """The text with the longest JSON form: 6 bytes for each control character.
-
-    The rest is for ``params`` and the other fields.
-    """
-    assert len(json.dumps("\x01")) - 2 == 6
-    largest = 6 * render.MAX_MESSAGES_BYTES + openai_compat._MAX_BODY_BYTES
+    """The request, the largest reply, and 1 MiB for the other fields fit in a recording."""
+    largest = recordings.MAX_REQUEST_BYTES + openai_compat._MAX_BODY_BYTES
     assert largest + MIB <= recordings.MAX_BYTES
+    # Messages at their limit fit too. A control character has the longest JSON form: 6 bytes.
+    assert len(json.dumps("\x01")) - 2 == 6
+    assert 6 * render.MAX_MESSAGES_BYTES < recordings.MAX_REQUEST_BYTES
+
+
+def record(root: Path, *, dry_run: bool = False) -> None:
+    run_record(
+        config=root / "evalpin.yaml",
+        suites=(),
+        max_cost=None,
+        max_calls=None,
+        emit=lambda _event: None,
+        environ={},
+        dry_run=dry_run,
+    )
+
+
+def test_a_request_that_is_too_large_for_a_recording_stops_before_the_first_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The size is that of the file: each item of a list in ``params`` has its own line there."""
+    params = "    params: {seed: 1}\n"
+    (tmp_path / "evalpin.yaml").write_text(CONFIG + params, encoding="utf-8")
+    (tmp_path / "p.yaml").write_text(PROMPT, encoding="utf-8")
+    case = {"id": "a", "vars": {}, "expected": "y"}
+    (tmp_path / "c.jsonl").write_text(json.dumps(case), encoding="utf-8")
+    material = prepare(load_project(tmp_path / "evalpin.yaml"))[0].material
+    empty = ProviderResponse("", Usage(0, 0), None, None, {})
+    size = len(recording_bytes(make_recording(material, empty, Decimal(0))))
+    monkeypatch.setattr(recordings, "MAX_REQUEST_BYTES", size - 1)
+    for dry_run in (False, True):
+        with pytest.raises(UsageError) as info:
+            record(tmp_path, dry_run=dry_run)
+        assert info.value.exit_code == 2
+        assert "qa/a.json: the request is larger than" in str(info.value)
+    assert not (tmp_path / ".evalpin/recordings/qa").exists()
+    monkeypatch.setattr(recordings, "MAX_REQUEST_BYTES", size)
+    record(tmp_path)
+    assert (tmp_path / ".evalpin/recordings/qa/a.json").is_file()

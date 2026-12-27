@@ -258,9 +258,11 @@ def help_rows(section: str, *command: str) -> list[list[str]]:
 
 def test_the_page_has_the_size_limits() -> None:
     limits = (
+        config.MAX_CONFIG_BYTES,
         config.MAX_PROMPT_BYTES,
         config.MAX_CASES_BYTES,
         render.MAX_MESSAGES_BYTES,
+        recordings.MAX_REQUEST_BYTES,
         recordings.MAX_BYTES,
     )
     shown = [row[1] for row in marked_table("limits")]

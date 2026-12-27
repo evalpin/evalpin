@@ -41,7 +41,7 @@ from evalpin.ledger import (
     usd,
     worst_case_cost,
 )
-from evalpin.messages import JsonValue, ProviderRequest, ProviderResponse, Usage
+from evalpin.messages import JsonValue, ProviderRequest, Usage
 from evalpin.paths import link_in_checkout, score_file_path
 from evalpin.record_events import (
     CallDone,
@@ -60,6 +60,7 @@ from evalpin.recordings import (
     Fresh,
     RecordingDataError,
     classify,
+    empty_recording_text,
     make_recording,
     recording_bytes,
     write_recording,
@@ -174,16 +175,16 @@ def _close_all(built: Mapping[str, "Provider"], emit: _Emit) -> None:
         emit(Warned(text))
 
 
-def _refuse_keys_in_requests(planned: Sequence[_PlannedCall]) -> None:
-    """Raise if a recording would hold an API key with every reply, so that no call is paid.
+def _check_requests(planned: Sequence[_PlannedCall]) -> None:
+    """Raise if a recording would be too large, or would hold an API key, with every reply.
+
+    So no call is paid for a recording that ``check`` cannot read or that cannot be written.
 
     The check uses the bytes of the recording with an empty reply, and its path. They hold the
     key material and the names of the fields. The check before each write covers the reply.
     """
-    empty = ProviderResponse(text="", usage=Usage(0, 0), finish_reason=None, model=None, raw={})
     for call in planned:
-        recording = make_recording(call.material, empty, Decimal(0))
-        text = recording_bytes(recording).decode("utf-8")
+        text = empty_recording_text(call.material, where=call.display)
         ensure_no_secret(f"{call.display}\n{text}", where=call.display)
 
 
@@ -536,7 +537,7 @@ def run_record(
     live = plan.project.loaded.config.live
     cap = max_cost if max_cost is not None else live.max_cost_usd
     _live_rules(planned, cap, environ, dry_run=dry_run)
-    _refuse_keys_in_requests(planned)
+    _check_requests(planned)
     old_scores = _read_old_scores(plan)
     orphans = record_prune.find(plan.project, all_suites=not suites) if prune else None
     ledger = Ledger(

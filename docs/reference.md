@@ -357,9 +357,11 @@ These sizes have a limit:
 <!-- limits -->
 | Item | Largest size | A larger one |
 |------|--------------|--------------|
+| The [config file](#config-file) | 1 MiB | Exit 2. |
 | A [prompt template](#prompt-template) file | 1 MiB | Exit 2. |
 | A [cases file](#cases-file) | 16 MiB | Exit 2. |
 | The rendered messages of one case | 1 MiB | Exit 2, before the first call. |
+| A recording with an empty reply: the messages and `params` of one case | 7 MiB | `record` exits with 2 before the first call. |
 | A [recording](#recording) | 16 MiB | The recording is stale (`unreadable`). |
 
 ## Config file

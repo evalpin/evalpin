@@ -221,19 +221,20 @@ class LoadedConfig:
 
 
 MIB: Final = 1024 * 1024
+MAX_CONFIG_BYTES: Final = MIB
 MAX_PROMPT_BYTES: Final = MIB
 MAX_CASES_BYTES: Final = 16 * MIB
 
 
-def read_text(path: Path, display: str, limit: int | None = None) -> str:
+def read_text(path: Path, display: str, limit: int) -> str:
     """Read a UTF-8 file (a BOM is accepted). Raise ``ConfigError`` if it cannot be read.
 
     ``limit`` is the largest permitted size in bytes. No more than this and one byte is read.
     """
     try:
         with path.open("rb") as file:
-            data = file.read() if limit is None else file.read(limit + 1)
-        if limit is not None and len(data) > limit:
+            data = file.read(limit + 1)
+        if len(data) > limit:
             message = f"the file is larger than {limit // MIB} MiB. Use a smaller file."
             raise ConfigError([ConfigIssue(display, "", message)])
         return data.decode("utf-8-sig")
@@ -682,7 +683,7 @@ def _load_checked(path: Path) -> tuple[LoadedConfig, list[ConfigIssue], list[_Su
             "the path has a symbolic link that leaves the git checkout. Use a file in the checkout."
         )
         raise ConfigError([_issue(display, "", message)])
-    data = load_yaml(read_text(path, display), display)
+    data = load_yaml(read_text(path, display, MAX_CONFIG_BYTES), display)
     if not isinstance(data, dict):
         message = 'the config must be a YAML mapping with the key "version".'
         raise ConfigError([_issue(display, "", message)])
