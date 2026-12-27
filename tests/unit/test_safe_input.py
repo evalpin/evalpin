@@ -292,6 +292,16 @@ def test_missing_data_dir_is_not_an_error(tmp_path: Path) -> None:
     refuse_symlinks(tmp_path / DATA_DIR / "recordings" / "s" / "q-1.json")
 
 
+def test_a_junction_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only Windows has junctions. ``lstat`` does not show them as a symbolic link."""
+    folder = tmp_path / DATA_DIR / "recordings"
+    folder.mkdir(parents=True)
+    monkeypatch.setattr(Path, "is_junction", lambda path: path == folder)
+    with pytest.raises(ConfigError) as info:
+        refuse_symlinks(folder / "s" / "q-1.json")
+    assert_link_error(info.value, folder)
+
+
 @needs_symlink
 def test_path_without_data_dir_part_is_not_checked(tmp_path: Path) -> None:
     real = tmp_path / "real"

@@ -323,7 +323,7 @@ def deliver(data: bytes, report_md: Path | None, summary: str, project: Path = P
             if isinstance(exc, paths.RefusedOutputError):
                 fix = exc.fix
             raise errors.UsageError(
-                f"cannot write the report {one_line(str(report_md))}",
+                f"cannot write the report {one_line(report_md.as_posix())}",
                 why=one_line(exc.strerror or type(exc).__name__),
                 fix=fix,
             ) from None
