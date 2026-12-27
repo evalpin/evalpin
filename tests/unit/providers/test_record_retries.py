@@ -102,6 +102,44 @@ def test_an_attempt_with_no_usable_answer_is_not_made_again(
 
 
 @pytest.mark.parametrize(
+    ("reply", "max_cost", "max_calls"),
+    [
+        (ScriptedReply(drop_connection=True), WORST, 100),  # it adds the worst case to the cost
+        (status(401), D(1), 1),
+    ],
+    ids=["spend cap", "call cap"],
+)
+def test_a_failure_at_the_cap_is_still_the_error_of_the_provider(
+    reply: ScriptedReply,
+    max_cost: Decimal,
+    max_calls: int,
+    tmp_path: Path,
+    fake_openai_server: FakeOpenAIServer,
+) -> None:
+    """A higher cap does not help here, so exit 4 would send the user the wrong way."""
+    live = f"  max_calls: {max_calls}\n"
+    config = make_project(tmp_path, fake_openai_server.base_url, live=live)
+    fake_openai_server.enqueue(reply)
+    lines: list[str] = []
+    with pytest.raises(ProviderFailure):
+        go(config, lines, max_cost=max_cost)
+    assert lines[-1].startswith("result: exit 5 PROVIDER_ERROR (0 of 1 recording written, 1 call, ")
+
+
+def test_each_retry_line_has_only_the_cost_of_its_attempt(
+    tmp_path: Path, fake_openai_server: FakeOpenAIServer
+) -> None:
+    config = make_project(tmp_path, fake_openai_server.base_url, live=CAP)
+    fake_openai_server.enqueue(status(500), status(500), _reply())
+    lines: list[str] = []
+    go(config, lines)
+    assert lines[4:6] == [
+        "RETRY  s1/c001  HTTP 500, retry 1 of 3 in 2 s  $0.0003948",
+        "RETRY  s1/c001  HTTP 500, retry 2 of 3 in 4 s  $0.0003948",
+    ]
+
+
+@pytest.mark.parametrize(
     ("retries", "expected"),
     [(None, [2, 4, 8]), (0, []), (1, [2]), (10, [2, 4, 8, 16, 30, 30, 30, 30, 30, 30])],
 )
