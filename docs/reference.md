@@ -850,6 +850,22 @@ A change of the rubric, the scale, or the judge makes all grades of the grader s
 [fingerprint](#grader-fingerprint) of the grader, so `max_drop` does not apply in that pull request. Change the
 grader and the prompt in two pull requests.
 
+#### Gate of a judge
+
+We did not measure the noise of a judge, so this page recommends no value for `min` or `max_drop`. These facts help
+you to find your own values:
+
+- **The size of a step.** If the grade of one case changes by 1 point, the score changes by `1 / (n * (scale - 1))`,
+  where n is the number of cases. With 20 cases and the scale 5, this is 0.0125. If one case falls from the best
+  grade to the worst, the score falls by 1/n, which is 0.05. So a `max_drop` below 0.0125 fails after 1 point.
+- **Only recorded grades count.** `check` gives the same score each time. `record` does not ask the judge again for
+  a grade that is fresh.
+- **New grades can move the score with no better or worse reply.** You get new grades after a new reply, a
+  different question or `expected` text, a different judge or rubric, and `record --all`.
+- **To see the noise of your judge,** commit the recordings. Delete only the files of the grades, which are
+  `.evalpin/recordings/<suite>/*.<grader id>.json`. Then run `evalpin record` and `evalpin check --base-ref HEAD`.
+  The replies stay, so only the judge can cause a changed grade. Do this two or three times. It costs money.
+
 ### Gate
 
 <!-- fields: Gate -->
@@ -1117,7 +1133,7 @@ All numbers in this file are integers. The keys are sorted, and the indent is 2 
 | 1 | `GATE_FAILED` | `check` | A score is below `min`, or it dropped by more than `max_drop`. |
 | 2 | `USAGE_ERROR` | `check`, `record` | You can correct the problem. See the list below. |
 | 3 | `STALE` | `check` | A recording is stale or missing, or the score file does not match the recordings. Run `evalpin record` and commit the result. |
-| 4 | `BUDGET_EXCEEDED` | `record` | The worst-case cost is above the spend cap, or the run reached the spend cap or the call cap. With `--all`: the call cap is below the number of cases. |
+| 4 | `BUDGET_EXCEEDED` | `record` | The worst-case cost is above the spend cap, or the run reached the spend cap or the call cap. With `--all`: the call cap is below the number of cases and grades. |
 | 5 | `PROVIDER_ERROR` | `record` | A call failed, also after its [retries](#retries), or evalpin cannot store the reply. A reply cannot be stored if it has a lone surrogate (one half of a character). A low `max_tokens` can cause this. |
 | 70 | `INTERNAL_ERROR` | `check`, `record` | evalpin has a bug. The message shows where to report it. |
 | 130 | None | `check`, `record` | You stopped the run with Ctrl-C. |

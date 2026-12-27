@@ -26,13 +26,15 @@ If you did not use evalpin before, start with the [quickstart](../README.md#quic
 | request | The exact provider request for one case: provider, model, params, and rendered messages. |
 | key material | The canonical form of a request, without secrets. |
 | request key | `sha256:` plus the SHA-256 hex digest of the canonical key material. |
-| recording | A file that stores one request key, its key material, and the provider response for one case. |
+| recording | A file that stores one request key, its key material, and the provider response for one case or for one grade. |
 | grader | A function that gives a score from 0 to 1 to one output. |
 | deterministic grader | A grader that does not call a model: `exact`, `contains`, and `regex`. |
+| judge | A model that grades the replies of a different model with your rubric. The grader `llm-rubric` uses it. |
+| grade | The recorded answer of a judge for one reply. |
 | replay run | `evalpin check`. It uses only recordings. It never calls a provider. |
 | live run | `evalpin record`. It calls providers inside the spend cap and writes recordings. |
 | stale recording | A recording whose stored request key is not equal to the request key that evalpin calculates now. |
-| missing recording | A case that has no recording. |
+| missing recording | A case or a grade that has no recording. |
 | score file | `.evalpin/scores.json`. It stores the scores that the recordings give. |
 | base score | The score file on the base branch of the pull request. |
 | gate | The pass or fail decision of `evalpin check`. |
@@ -58,6 +60,7 @@ flowchart LR
 
 1. You change a prompt, a model, a parameter, or a case.
 2. You run `evalpin record`. It calls the model only for the cases with a stale or missing recording.
+   If a suite has a judge, it then calls the judge only for the stale or missing grades.
    Then it writes the score file.
 3. You commit the recordings and the score file with your change.
 4. `evalpin check` runs in CI. It does these steps with no network call and no API key:
@@ -83,7 +86,7 @@ run the program again. A recording has a different purpose: it is evidence for o
 | | HTTP cassette | evalpin recording |
 |---|---|---|
 | Content | Requests and responses with their URLs, headers, and bodies | The [key material](reference.md#key-material), the text of the reply, and the token counts |
-| Unit | The traffic of a test | One file for each case, with the case id as its name |
+| Unit | The traffic of a test | One file for each case, with the case id as its name, and one file for each grade |
 | Who makes the request | Your program, when the test runs | evalpin, from the config, the prompt template, and the case |
 | A new HTTP header or client version | Can change the file | Changes nothing |
 | A changed prompt | The tool finds it when your program sends the request | `check` finds it from the files and shows the difference |
@@ -105,7 +108,7 @@ mistakes. It does not stop a person who wants to deceive the reviewer.
 ### What a green check proves
 
 - Each case has a recording, and its request key is the key of the request that your files give now.
-- The graders in the config give the scores in the score file, from the committed replies.
+- The graders in the config give the scores in the score file, from the committed replies and grades.
 - Each score obeys the gate in the config of this commit.
 - If the line of a metric has a number after `delta`, the score also obeys `max_drop`.
 
@@ -114,6 +117,11 @@ mistakes. It does not stop a person who wants to deceive the reviewer.
 - **It does not prove that the model gave the reply.** A recording has no signature. A person can change
   the reply in a recording and then run `evalpin record`. `record` keeps the changed file, because its
   request key is correct. Then it writes the new score, and the check passes.
+- **It does not prove that the judge gave the grade.** One different digit in a recording is sufficient to change
+  a grade. `check` shows [the grades that are different](reference.md#changed-grades) from the base branch. To
+  check them, run `evalpin record --all` in a trusted place.
+- **It does not prove that a grade is correct.** A judge is a model, and it can be wrong. A text in a case or in a
+  reply can also convince it to give a high grade.
 - **It does not prove that the gate is as strict as before.** `check` reads the gate from the pull request.
   A pull request can lower `min`, raise `max_drop`, or remove a gate, a grader, a suite, or a case.
   It can also make a grader less strict, change an `expected` value, or add easy cases. `check` still
@@ -139,7 +147,7 @@ Read the diff of these files before you merge. The check cannot do this work.
 | `evalpin.yaml` | A lower `min`, a higher `max_drop`, or a removed gate, grader, or suite. Changed grader options. A changed `base_url`, `api_key_env`, `prices`, or `live`. |
 | Cases | Removed cases and changed `expected` values. |
 | Prompt templates | The change itself, and text that does not belong there. |
-| `.evalpin/recordings/` | Each changed `response.text`. Is it a probable reply of this model to this prompt? |
+| `.evalpin/recordings/` | Each changed `response.text`. Is it a probable reply of this model to this prompt? In the file of a grade: is the score correct for this reply and this rubric? |
 | `.evalpin/scores.json` | A changed `score_e4`, `case_count`, `gate`, or `grader_fingerprint`. |
 | `.github/workflows/` | A change of the check, its triggers, or the version of evalpin. |
 
@@ -150,6 +158,7 @@ Read the diff of these files before you merge. The check cannot do this work.
   - each comparison that did not occur
   - a number of cases that is different from the base score file, and each changed cases file
   - removed suites and graders, and the suites that `--suite` left out
+  - what changed in a judge, a judge that changed together with the replies, and grades of different models
   - the number of replies with a `finish_reason` that is not `stop`, for example a reply that the output
     limit cut
 
@@ -228,6 +237,9 @@ Use both. Ten pull requests can each make a small drop that `max_drop` permits. 
 `exact`, `contains`, and `regex` give 0 or 1 for each case. In a suite with n cases, one changed case moves the score
 by 1/n. So a `max_drop` below 1/n fails when only one case becomes wrong.
 
+With a `scale` above 2, a judge has more than two possible scores, so its steps are smaller. The reference has
+[the size of a step](reference.md#gate-of-a-judge).
+
 To permit k wrong cases more than the base branch, set `max_drop` to k/n. Round it up to 4 decimal
 places. A drop that is equal to `max_drop` passes.
 
@@ -261,18 +273,22 @@ With 7 cases, 1/7 is 0.142857. Round it up, and set `max_drop: 0.1429`.
 - With 4 cases, one reply is 0.25 of the score. That is too coarse for `max_drop`. Use 20 cases or more.
 - A score has 4 decimal places, and a half is rounded up. With 20,000 cases or more, one wrong reply can
   give the score 1.0000, and `min: 1.0` passes. Use more than one suite for so many cases.
-- The graders are deterministic. The same recording always gives the same score.
+- `check` is deterministic. The same recordings always give the same score, also with a judge.
 - The model is not deterministic. A new recording of the same request can give a different reply, also with
   `temperature: 0`. This noise enters the score when you run `record`.
-- To measure the noise, run `evalpin record --all --suite NAME`. It makes each call of the suite again. Do this
-  two or three times, and compare the scores. This costs money. If k cases change, a `max_drop` below k/n can fail
-  with no real cause.
+- A judge is also not deterministic. A new recording of a grade can give different points to the same reply. We did
+  not measure this noise.
+- To measure the noise, run `evalpin record --all --suite NAME`. It makes each call of the suite again, also the
+  calls to a judge. Do this two or three times, and compare the scores. This costs money. If k cases change, a
+  `max_drop` below k/n can fail with no real cause.
 - Do not raise `max_drop` only to make a check pass. Read the replies that changed first.
 
 ## Privacy
 
 - A recording holds the messages, the parameters, the URL of the provider, and the reply. The cases and the
   prompts are also in the repository.
+- If a suite has a judge, the provider of the judge gets the last `user` message, the `expected` text, and the reply
+  of each case. This can be a second company.
 - Do not put secrets, customer data, or personal data in cases or prompts. Use invented data.
 - `record` does not write a file that contains your API key. It does not look for other secrets or for
   personal data.
