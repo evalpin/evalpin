@@ -7,6 +7,7 @@ Start with the [quickstart](../README.md#quickstart) in the README. Then read th
 ```{toctree}
 :maxdepth: 2
 
+first-suite
 how-it-works
 write-a-rubric
 reference

@@ -215,12 +215,52 @@ def test_other_yaml_error_keeps_the_old_text(tmp_path: Path) -> None:
     assert lines[0].endswith(". Correct the YAML syntax.")
 
 
-def test_deep_nesting_keeps_the_recursion_text(tmp_path: Path) -> None:
-    text = "version: " + "[" * 3000 + "]" * 3000 + "\n"
-    config_path, lines = strict_lines(tmp_path, text)
+def nested_param(levels: int, style: str) -> str:
+    """Return a config with this number of nested levels. The suite and ``params`` are 4 of them."""
+    more = levels - 4
+    if style == "flow":
+        return with_params("      x: " + "[" * more + "]" * more + "\n")
+    lines = [" " * (6 + n) + "x:\n" for n in range(more)]
+    return with_params("".join(lines) + " " * (6 + more) + "x: 1\n")
+
+
+@pytest.mark.parametrize("style", ["flow", "block"])
+def test_64_nested_levels_are_accepted(tmp_path: Path, style: str) -> None:
+    config_path = write_project(tmp_path, nested_param(64, style))
+    assert len(load_project(config_path).suites) == 1
+
+
+@pytest.mark.parametrize("levels", [65, 400, 1000])
+@pytest.mark.parametrize(
+    ("style", "where"), [("flow", "line 10, column 70"), ("block", "line 71, column 68")]
+)
+def test_more_nested_levels_are_an_error(
+    tmp_path: Path, style: str, where: str, levels: int
+) -> None:
+    """The message shows the place where level 65 starts."""
+    config_path, lines = strict_lines(tmp_path, nested_param(levels, style))
     assert lines == [
-        f"error: {config_path.as_posix()}: the file is nested too deeply. Use fewer nested levels."
+        f"error: {config_path.as_posix()}: {where}: the file is nested too deeply. "
+        "Use at most 64 nested levels."
     ]
+
+
+def test_deep_yaml_with_no_end_is_too_deep(tmp_path: Path) -> None:
+    _, lines = strict_lines(tmp_path, "version: " + "[" * 3000 + "\n")
+    assert len(lines) == 1
+    assert lines[0].endswith("nested too deeply. Use at most 64 nested levels.")
+
+
+def test_levels_that_are_not_nested_have_no_limit(tmp_path: Path) -> None:
+    config_path = write_project(tmp_path, with_params("      x: [" + "[], " * 200 + "[]]\n"))
+    assert len(load_project(config_path).suites) == 1
+
+
+def test_a_prompt_file_has_the_same_limit(tmp_path: Path) -> None:
+    path = tmp_path / "p.yaml"
+    path.write_text("messages: " + "[" * 64 + "]" * 64, encoding="utf-8")
+    with pytest.raises(ConfigError, match=r"p\.yaml: line 1, column 74: the file is nested too"):
+        load_prompt(path, "p.yaml")
 
 
 # ---------------------------------------------------------------------------
