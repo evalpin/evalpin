@@ -213,7 +213,8 @@ These rules of `record` help you:
   with the environment variable `EVALPIN_ALLOWED_HOSTS`. The config cannot do it. Add a host only if you
   trust it with your key.
 - It has a spend cap and a call cap. The spend cap uses the prices in the config. If a pull request
-  changes `prices`, the cap is wrong. Set a limit in the account of your provider too.
+  changes `prices`, the cap is wrong. It can also raise `max_cost_usd`, so use `--max-cost`.
+  Set a limit in the account of your provider too.
 
 The reference has all the rules for [the API key](reference.md#providers) and for
 [the caps](reference.md#live).

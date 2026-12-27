@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import errno
+import io
 from pathlib import Path
 
 import pytest
@@ -137,6 +139,27 @@ def test_after_an_error_it_deletes_only_what_it_made(here: Path) -> None:
     with pytest.raises(FileExistsError):
         run_init._create(here, files)
     assert tree(here) == before
+
+
+def test_a_full_disk_leaves_no_part_of_a_file(here: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    class FullDisk(io.FileIO):
+        def write(self, data: object, /) -> int:
+            assert data == b"deep"
+            super().write(b"de")
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+    real = Path.open
+
+    def open_file(path: Path, mode: str) -> object:
+        return FullDisk(path, mode) if path.name == "c.txt" else real(path, mode)
+
+    monkeypatch.setattr(Path, "open", open_file)
+    lines: list[str] = []
+    with pytest.raises(UsageError) as caught:
+        run_init.run_init(Path("demo"), lines.append)
+    assert caught.value.why == "demo: No space left on device"
+    assert lines == []
+    assert tree(here) == {}
 
 
 def test_the_cleanup_goes_on_if_one_folder_is_not_empty(

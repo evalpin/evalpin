@@ -119,12 +119,15 @@ def test_find_divides_the_files(root: Path) -> None:
     temporary.write_bytes(b"")
     score = root / ".evalpin" / ".scores.json.0123456789abcdef.tmp"
     score.write_bytes(b"")
-    (qa / ".b.json.short.tmp").write_bytes(b"")  # not a name that evalpin gives
+    in_removed = root / DATA / "gone" / ".x.json.0123456789abcdef.tmp"
+    in_removed.write_bytes(b"")
+    for name in ("0123456789abcde", "0123456789abcdef0", "0123456789abcdeg"):
+        (qa / f".b.json.{name}.tmp").write_bytes(b"")  # evalpin gives 16 hexadecimal characters
 
     found = record_prune.find(project(root), all_suites=True)
     assert list(found.recordings) == [orphan, removed]
     assert found.others == (other,)
-    assert found.temporary == (temporary, score)
+    assert found.temporary == (temporary, in_removed, score)
 
     found = record_prune.find(project(root), all_suites=False)
     assert list(found.recordings) == [orphan]
@@ -133,6 +136,33 @@ def test_find_divides_the_files(root: Path) -> None:
 
 def test_find_in_a_project_with_no_recordings(root: Path) -> None:
     assert record_prune.find(project(root), all_suites=True) == Orphans(root, {}, (), ())
+
+
+def test_the_look_for_temporary_files_follows_no_link(tmp_path: Path) -> None:
+    target = tmp_path / "target"
+    target.mkdir()
+    (target / ".b.json.0123456789abcdef.tmp").write_bytes(b"")
+    (tmp_path / DATA).mkdir(parents=True)
+    (tmp_path / DATA / "qa").symlink_to(target, target_is_directory=True)
+    with pytest.raises(UsageError):
+        record_prune._temporary_files(tmp_path / DATA / "qa")
+
+
+def test_a_file_in_the_place_of_a_folder_has_no_temporary_files(tmp_path: Path) -> None:
+    (tmp_path / "qa").write_bytes(b"")
+    assert record_prune._temporary_files(tmp_path / "qa") == []
+
+
+def test_a_file_that_cannot_be_read_does_not_count_as_gone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(path: Path) -> None:
+        raise PermissionError(errno.EACCES, "Permission denied", str(path))
+
+    with monkeypatch.context() as patch:
+        patch.setattr("os.lstat", refuse)
+        with pytest.raises(PermissionError):
+            record_prune._state(tmp_path / "b.json")
 
 
 def test_a_folder_that_cannot_be_read_is_one_clear_error(
