@@ -646,7 +646,7 @@ def test_a_run_with_no_json_report_does_not_keep_the_old_one(
     assert out.read_bytes() == b""
 
 
-@pytest.mark.skipif(not Path("/dev/stdout").exists(), reason="needs /dev/stdout")
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no /dev/stdout")
 def test_json_report_to_stdout_has_no_github_command(repo: Path) -> None:
     orphan = repo / ".evalpin/recordings/qa/##[error]x.json"
     orphan.write_text("{}", encoding="utf-8")

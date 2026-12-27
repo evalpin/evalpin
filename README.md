@@ -79,7 +79,8 @@ check proves, and what it does not prove.
 
 You need `git` and [`uv`](https://docs.astral.sh/uv/). You do not need an API key.
 
-CI tests Linux and macOS. Windows is not tested.
+CI tests the `main` branch on Linux, macOS, and Windows Server 2025. Version 0.1.0 does not have the
+corrections for Windows. The commands below are for bash.
 
 ### 1. Install evalpin and get the example
 
