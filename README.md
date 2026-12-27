@@ -300,6 +300,7 @@ jobs:
         with:
           version: "0.13.15"
           working-directory: ${{ runner.temp }}
+          enable-cache: false
       - run: uvx evalpin==0.1.0 check
 ```
 

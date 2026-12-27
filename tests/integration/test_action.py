@@ -96,10 +96,11 @@ def test_each_action_has_a_sha_and_no_input_goes_into_a_script() -> None:
             assert each["shell"] == "bash"
 
 
-def test_each_uv_step_has_the_same_folder() -> None:
+def test_each_uv_step_has_the_same_folder_and_no_cache() -> None:
     for each in STEPS:
         if "setup-uv" in each.get("uses", ""):
             assert each["with"]["working-directory"] == "${{ runner.temp }}"
+            assert each["with"]["enable-cache"] is False
         elif re.search(r"\buvx? ", each.get("run", "")):
             assert each["working-directory"] == "${{ runner.temp }}"
 
