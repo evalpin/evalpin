@@ -406,7 +406,8 @@ def test_a_pass_is_short_and_has_no_background() -> None:
 
 def test_a_metric_that_fails_has_its_limits_and_one_that_passes_has_one_row() -> None:
     text = screen(replace(EMPTY, suites=(*FAIL.suites, *PASS.suites)))
-    assert text.count("max_drop") == 2  # the limits of the metric that fails, and the last line
+    # Only for the metric that fails: its limits, the step of one case, and the last line.
+    assert text.count("max_drop") == 3
     assert "    min 0.9000, max_drop 0.0500, base 1.0000" in text.split("\n")
 
 
@@ -733,6 +734,23 @@ def test_the_terminal_shows_the_changed_grades() -> None:
         "      points  was 2/5  now 5/5  same request",
     ]
     assert '      points  was 5/5  now 1/5  new reply\n      reason  "Rude."' in text
+
+
+STEP: Final = "one case changes this score by up to 0.2500, which is more than max_drop 0.0500"
+
+
+@pytest.mark.parametrize("width", WIDTHS)
+def test_the_terminal_says_that_max_drop_permits_no_case(width: int) -> None:
+    text = " ".join(" ".join(plain(terminal_lines(FAIL, width))).split())
+    assert text.count(STEP) == 1
+    zero = replace(EMPTY, suites=(suite("qa", 5000, GateUnits(9000, 0), 10000),))
+    for other in (PASS, SKIPPED, zero):
+        assert "changes this score" not in "\n".join(terminal_lines(other, width))
+
+
+def test_the_log_says_that_max_drop_permits_no_case() -> None:
+    assert [line.strip() for line in plain(log_lines(FAIL))].count(STEP) == 1
+    assert "changes this score" not in "\n".join(log_lines(PASS))
 
 
 def test_the_log_shows_the_changed_grades() -> None:
