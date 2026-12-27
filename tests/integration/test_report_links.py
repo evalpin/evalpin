@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import re
 import shutil
@@ -390,6 +391,11 @@ def test_a_job_summary_in_the_project_is_protected_if_the_config_is_not_valid(
 # --- a change between a check and the open call ---
 
 
+needs_dir_fd = pytest.mark.skipif(
+    not paths._HAS_DIR_FD, reason="this system cannot open a file in an open folder"
+)
+
+
 def _swap_before_open(monkeypatch: pytest.MonkeyPatch, name: str, swap: object) -> None:
     """Call ``swap`` one time, directly before ``paths`` opens ``name``."""
     real = os.open
@@ -420,6 +426,7 @@ def test_a_file_that_becomes_a_link_at_the_last_moment_is_refused(
     assert (tmp_path / "notes.txt").read_bytes() == NOTES
 
 
+@needs_dir_fd
 def test_a_folder_that_becomes_a_link_at_the_last_moment_is_not_followed(
     repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -436,6 +443,7 @@ def test_a_folder_that_becomes_a_link_at_the_last_moment_is_not_followed(
     assert (tmp_path / "notes.txt").read_bytes() == NOTES
 
 
+@needs_dir_fd
 def test_each_folder_is_opened_in_the_folder_that_is_open(
     repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -461,6 +469,159 @@ def test_each_folder_is_opened_in_the_folder_that_is_open(
     assert len(swaps) == 1
     assert (tmp_path / "outside/a/notes.txt").read_bytes() == NOTES
     assert (repo / "moved/a/notes.txt").read_bytes() == b"x"  # the folders that were open
+
+
+# --- the function for Windows, which cannot open a file in an open folder ---
+
+
+@pytest.fixture(params=["folders", "compare"])
+def each_function(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+) -> None:
+    """Run a test with the function of this system, and with the function for Windows."""
+    monkeypatch.chdir(repo)
+    if request.param == "compare":
+        monkeypatch.setattr(paths, "_HAS_DIR_FD", False)
+
+
+@pytest.fixture
+def windows(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(repo)
+    monkeypatch.setattr(paths, "_HAS_DIR_FD", False)
+
+
+@pytest.mark.usefixtures("each_function")
+@pytest.mark.parametrize("absolute", [False, True])
+@pytest.mark.parametrize(
+    ("link", "target", "path"),
+    [
+        (NAME, "../notes.txt", NAME),
+        (NAME, "../none.txt", NAME),
+        ("out", "..", "out/notes.txt"),
+        ("out", "..", "out/new.txt"),
+        ("out", "..", f"out/repo/{NAME}"),
+    ],
+)
+def test_both_functions_refuse_a_link(
+    repo: Path, tmp_path: Path, link: str, target: str, path: str, absolute: bool
+) -> None:
+    (repo / link).symlink_to(target)
+    before = sorted(tmp_path.iterdir())
+    with pytest.raises(UsageError, match=f"{link} is a symbolic link.*Delete the link"):
+        report.deliver(b"x", repo / path if absolute else Path(path), "")
+    assert (tmp_path / "notes.txt").read_bytes() == NOTES
+    assert sorted(tmp_path.iterdir()) == before
+
+
+@pytest.mark.usefixtures("each_function")
+@pytest.mark.parametrize("absolute", [False, True])
+@pytest.mark.parametrize("path", [NAME, f"out/{NAME}", f"out/../{NAME}"])
+def test_both_functions_replace_a_file_and_append_to_the_summary(
+    repo: Path, path: str, absolute: bool
+) -> None:
+    (repo / "out").mkdir()
+    target = repo / path if absolute else Path(path)
+    for data in (b"the first text\n", b"new\n"):
+        assert report.deliver(data, target, "summary.md") == []
+        assert (repo / path).read_bytes() == data
+    assert (repo / "summary.md").read_bytes() == b"the first text\n\nnew\n"
+
+
+@pytest.mark.usefixtures("each_function")
+@pytest.mark.parametrize("path", [".", "none/r.md", "evalpin.yaml/r.md"])
+def test_both_functions_give_exit_2_for_a_path_that_cannot_be_a_file(path: str) -> None:
+    with pytest.raises(UsageError, match="cannot write the report"):
+        report.deliver(b"x", Path(path), "")
+
+
+@pytest.mark.usefixtures("windows")
+def test_a_junction_is_a_link(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only Windows has junctions, and ``is_symlink`` is false for them."""
+    (repo / "out").mkdir()
+    monkeypatch.setattr(Path, "is_junction", lambda path: path.name == "out")
+    with pytest.raises(UsageError, match="out is a symbolic link"):
+        report.deliver(b"x", Path("out/r.md"), "")
+    assert list((repo / "out").iterdir()) == []
+
+
+@pytest.mark.usefixtures("windows")
+@pytest.mark.parametrize(
+    ("back", "reason"), [(False, "out is a symbolic link"), (True, "The path changed while")]
+)
+@pytest.mark.parametrize("name", ["notes.txt", "new.txt"])
+def test_a_folder_that_is_a_link_only_for_the_open_call_gets_no_text(
+    repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    back: bool,
+    reason: str,
+    name: str,
+) -> None:
+    (repo / "out").mkdir()
+    (repo / "out" / name).write_bytes(b"old")
+    real = os.open
+    opened: list[int] = []
+
+    def swapped(path: Path, flags: int, mode: int = 0o777) -> int:
+        (repo / "out").rename(repo / "moved")
+        (repo / "out").symlink_to(tmp_path)
+        opened.append(real(path, flags, mode))
+        if back:
+            (repo / "out").unlink()
+            (repo / "moved").rename(repo / "out")
+        return opened[0]
+
+    monkeypatch.setattr(os, "open", swapped)
+    with pytest.raises(UsageError, match=reason):
+        report.deliver(b"x", Path("out") / name, "")
+    assert (tmp_path / "notes.txt").read_bytes() == NOTES
+    assert (repo / ("out" if back else "moved") / name).read_bytes() == b"old"
+    if name == "new.txt":  # the open call made an empty file
+        assert (tmp_path / name).read_bytes() == b""
+    with pytest.raises(OSError, match=r"Bad file descriptor|handle is invalid"):  # it is closed
+        os.fstat(opened[0])
+
+
+@pytest.mark.usefixtures("windows")
+def test_a_file_system_with_no_file_numbers_is_refused(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With the number 0 for each file, two different files look equal."""
+    (repo / NAME).write_bytes(b"old")
+    monkeypatch.setattr(os, "fstat", lambda _fd: os.stat_result([0o100644, 0, 5, 1, *[0] * 6]))
+    message = "gives no file number.*Use an absolute path to a folder that is not in the project"
+    with pytest.raises(UsageError, match=message):
+        report.deliver(b"x", Path(NAME), "")
+    (warning,) = report.deliver(b"x", None, NAME)
+    assert warning.startswith(f"{SUMMARY_WARNING}The file system gives no file number")
+    assert (repo / NAME).read_bytes() == b"old"
+
+
+@pytest.mark.usefixtures("windows")
+def test_a_device_with_no_file_number_works(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """On Windows, ``--report-md NUL`` drops the report, as ``/dev/null`` does on Linux."""
+    device = os.stat_result([0o020000, 0, 0, 1, *[0] * 6])
+    real = Path.lstat
+    monkeypatch.setattr(os, "fstat", lambda _fd: device)
+    with pytest.raises(UsageError, match="gives no file number"):  # the path is a normal file
+        report.deliver(b"x", Path(NAME), "")
+    monkeypatch.setattr(Path, "lstat", lambda p: device if p.name == NAME else real(p))
+    assert report.deliver(b"x", Path(NAME), "") == []
+    assert (repo / NAME).read_bytes() == b"x"
+
+
+@pytest.mark.usefixtures("windows")
+def test_an_open_call_that_fails_because_of_a_new_link_shows_the_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def swapped(path: Path, *_args: object) -> int:
+        path.symlink_to(tmp_path / "notes.txt")
+        raise OSError(errno.EINVAL, os.strerror(errno.EINVAL))
+
+    monkeypatch.setattr(os, "open", swapped)
+    with pytest.raises(UsageError, match=f"{NAME} is a symbolic link"):
+        report.deliver(b"x", Path(NAME), "")
+    assert (tmp_path / "notes.txt").read_bytes() == NOTES
 
 
 # --- paths that work as before ---
