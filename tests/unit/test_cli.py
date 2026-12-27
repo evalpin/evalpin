@@ -28,7 +28,7 @@ if TYPE_CHECKING:
 ISSUES_URL = "https://github.com/evalpin/evalpin/issues"
 CANARY = "sk-canary-0123456789abcdef01234567"
 BOX_CHARS = "┌┐└┘│─╭╮╰╯┃━"
-LATER_FLAGS = ["--write-scores", "--verbose"]
+LATER_FLAGS = ["--verbose"]
 
 
 def _replace_check(monkeypatch: pytest.MonkeyPatch, action: Callable[[], object]) -> None:

@@ -31,13 +31,14 @@ if TYPE_CHECKING:
                 "base_ref": None,
                 "report_md": None,
                 "report_json": None,
+                "write_scores": False,
             },
         ),
         (
             [
                 *["--config", "x.yaml", "--suite", "b", "--suite", "a"],
                 *["--base-ref", "origin/main", "--report-md", "r.md"],
-                *["--report-json", "r.json"],
+                *["--report-json", "r.json", "--write-scores"],
             ],
             {
                 "config": Path("x.yaml"),
@@ -45,6 +46,7 @@ if TYPE_CHECKING:
                 "base_ref": "origin/main",
                 "report_md": Path("r.md"),
                 "report_json": Path("r.json"),
+                "write_scores": True,
             },
         ),
     ],
