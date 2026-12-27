@@ -638,6 +638,27 @@ def test_each_other_live_rule_stops_the_run_and_never_shows_the_key(
     assert recordings(tmp_path) == []
 
 
+@pytest.mark.parametrize("key", ["!key", "key~"])
+def test_a_key_can_have_each_printable_character(
+    key: str, tmp_path: Path, fake_openai_server: FakeOpenAIServer
+) -> None:
+    """``!`` and ``~`` are the first and the last one."""
+    config = make_project(tmp_path, fake_openai_server.base_url)
+    fake_openai_server.enqueue(_reply())
+    go(config, [], max_cost=D("0.01"), environ={"TEST_LLM_KEY": key})
+    assert fake_openai_server.requests[0].headers["authorization"] == f"Bearer {key}"
+
+
+@pytest.mark.parametrize("key", ["key\x7f", " key"])
+def test_a_key_with_a_character_that_is_not_printable_makes_no_request(
+    key: str, tmp_path: Path, fake_openai_server: FakeOpenAIServer
+) -> None:
+    config = make_project(tmp_path, fake_openai_server.base_url)
+    with pytest.raises(LiveRulesError, match="printable ASCII characters only"):
+        go(config, [], max_cost=D("0.01"), environ={"TEST_LLM_KEY": key})
+    assert fake_openai_server.requests == []
+
+
 # 9
 def test_the_provider_line_comes_before_the_first_progress_line(
     tmp_path: Path, fake_openai_server: FakeOpenAIServer

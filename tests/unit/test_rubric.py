@@ -133,6 +133,12 @@ def test_a_combining_character_does_not_break_the_data(text: str) -> None:
     assert (data["expected"], data["reply"]) == (normalize(text), normalize(text))
 
 
+def test_the_data_with_a_combining_character_has_fixed_bytes() -> None:
+    # The text is a part of the request key, so a space more would make each such grade stale.
+    user = grader().messages(Case(id="q-1", vars={}), REQUEST, "a\n\u0303b")[1]
+    assert user.content == r'{"input":"O\u00f9?","reply":"a\n\u0303b"}'
+
+
 @given(st.text(), st.text(), st.text())
 def test_the_sent_text_is_the_text_of_the_key(reply: str, expected: str, text: str) -> None:
     case = Case(id="q-1", vars={}, expected=expected)
@@ -186,6 +192,7 @@ def test_two_graders_with_the_same_rubric_have_the_same_key() -> None:
         ('{"score": 3, "reason": 7, "more": {}}', 3, Fraction(1, 2), None),
         ('```json\n{"score": 5}\n```', 5, Fraction(1), None),
         ('```\n{"score": 5}\n```\n', 5, Fraction(1), None),
+        ('```json \n{"score": 5}\n```', 5, Fraction(1), None),
         ('{"score": 1, "reason": "It says {\\"score\\": 5}."}', 1, 0, 'It says {"score": 5}.'),
     ],
 )
