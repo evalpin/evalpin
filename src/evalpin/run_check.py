@@ -784,16 +784,17 @@ def _cases_notes(
 ) -> list[Note]:
     """Return a note for each sign that the cases are not those of the base score.
 
-    Removed cases, easy new cases, and a changed ``expected`` value can all increase a score. A
-    suite whose removed cases are in ``weaker`` has no note about the number of cases.
+    Removed cases, easy new cases, and a changed ``expected`` value can all increase a score. There
+    is no note about the number of cases if the removed cases in ``weaker`` explain it completely.
+    With new cases too, the note stays, because ``weaker`` does not show them.
     """
-    shown = {item.suite for item in weaker if item.kind is WeakerKind.CASES}
+    left = {item.suite: item.now for item in weaker if item.kind is WeakerKind.CASES}
     notes: list[Note] = []
     suites = {} if base.scores is None else base.scores.suites
     for metric in (item.metric for item in gated):
         suite = suites.get(metric.suite)
         entry = None if suite is None else suite.metrics.get(metric.grader_id)
-        if metric.suite in shown or entry is None:
+        if entry is None or left.get(metric.suite) == metric.case_count:
             continue
         if entry.case_count != metric.case_count:
             notes.append(
