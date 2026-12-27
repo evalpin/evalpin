@@ -50,6 +50,8 @@ dropped too much from the base branch. `evalpin check` needs no API key and no a
 - **Stale recordings fail the check.** A change of the prompt, the model, the parameters, or the
   `vars` of a case makes a recording stale. The check fails until you record again.
 - **A gate on the score.** Set a minimum score, a maximum drop from the base branch, or both.
+- **Four graders.** Compare a reply with an expected text or a pattern, or let a second model grade it
+  with your rubric. `check` replays the recorded grades, so it calls no model.
 - **Model replies in the code review.** Each change of a reply is a diff in the pull request.
 - **A spend cap for new recordings.** `record` calculates the worst-case cost before the first call,
   and it stops at your cap.
@@ -63,8 +65,9 @@ dropped too much from the base branch. `evalpin check` needs no API key and no a
 ## How it works
 
 1. You write a prompt, some test cases, and a gate: a minimum score, a maximum drop, or both.
-2. `evalpin record` calls the model one time for each case. You commit the recordings and the
-   scores in `.evalpin/`.
+2. `evalpin record` calls the model one time for each case. If a second model grades the replies, it
+   also calls that model one time for each grade. You commit the recordings and the scores in
+   `.evalpin/`.
 3. `evalpin check` runs in CI. It compares each recording with the request that your files give
    now, and it calculates the scores again from the recordings. Then it compares the scores with
    the gate and with the base branch. It makes no network call.
@@ -333,8 +336,16 @@ new recordings.
 
   Read the diff of the cases before you merge.
   [Some changes give no such line](https://github.com/evalpin/evalpin/blob/main/docs/how-it-works.md#changes-of-cases-that-give-no-line).
-- There are two graders. `exact` compares the full reply with the expected text of the case, and
-  `contains` looks for the expected text in the reply. No grader uses a model.
+- Three graders use no model. `exact` compares the full reply with the expected text of the case,
+  `contains` looks for the expected text in the reply, and `regex` looks for a pattern. They can measure
+  only simple replies.
+- The grader [`llm-rubric`](https://github.com/evalpin/evalpin/blob/main/docs/reference.md#llm-rubric) asks a
+  second model, the judge, to grade each reply with your rubric. Do not use it as the only gate:
+  - It was not tested with a real model, only with scripted replies and a local server.
+  - A judge can be wrong. A text in a case or in a reply can convince it to give a high grade.
+  - A grade is one digit in a file. `check` shows the grades that are different from the base branch,
+    but it cannot know if a person edited them.
+  - The texts of your cases and the replies go to the provider of the judge.
 - `record` was tested with one real provider: the Claude API (`claude-opus-5-6`) through its
   OpenAI-compatible endpoint, with `EVALPIN_ALLOWED_HOSTS=api.anthropic.com`. The spend cap, the call
   cap, the cost, and a wrong key gave the expected results. It was not tested with the API of OpenAI.
@@ -352,8 +363,8 @@ new recordings.
 ## Alternatives and when to use them
 
 Recording and replaying model calls is not a new idea, and one of these tools can be better for you.
-evalpin fits if your prompts are in files, each test case is one model call, and a simple text
-comparison is sufficient. Its check needs no key and no account.
+evalpin fits if your prompts are in files and each test case is one model call. A comparison of texts or
+a grade from a second model must be sufficient for you. Its check needs no key and no account.
 
 Each fact below comes from the linked page. Tools change, so read the page before you decide. If a
 fact is wrong, please [open an issue](https://github.com/evalpin/evalpin/issues).
@@ -394,7 +405,7 @@ head. The [cache](https://www.promptfoo.dev/docs/configuration/caching/) keeps r
 default. That page describes no mode that fails if a reply is not in the cache. (Checked on
 2026-12-17.)
 
-**Use promptfoo instead when** you want to compare models, to grade replies with a model, or to do red
+**Use promptfoo instead when** you want to compare models, to use many types of checks, or to do red
 teaming.
 
 ### Langfuse
