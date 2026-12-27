@@ -1,7 +1,7 @@
 """Tests of ``run_check`` with recordings of the fake provider (#13).
 
-The expected lines and exit codes come from 02 sections 5.3 and 5.7, written by hand. The
-recordings come from the fake provider. No test opens a socket.
+The expected lines and exit codes are written by hand. The recordings come from the fake
+provider. No test opens a socket.
 """
 
 from __future__ import annotations

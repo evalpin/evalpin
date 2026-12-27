@@ -14,8 +14,8 @@ before your first change. This file has only the facts that the code and the too
   compare the tables of the reference with the code.
 - **The docs use Simplified Technical English**, because many readers do not have English as their first language.
   Write short sentences in the active voice, and use one name for one thing.
-- **References such as `04 section 23` or `D-031`** in comments point to planning notes that are not in this
-  repository. The public decisions are in [docs/adr](docs/adr/index.md).
+- **References such as `04 section 23` or `D-031`** in the text of an issue point to planning notes that are not in
+  this repository. Do not write them in code or docs. The public decisions are in [docs/adr](docs/adr/index.md).
 
 `.claude/settings.json` refuses some actions, because nobody can undo them or because they hide a problem:
 

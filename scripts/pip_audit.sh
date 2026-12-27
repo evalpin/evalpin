@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Dependency audit with pip-audit (D-060). Dependabot alerts do not read uv.lock,
+# Dependency audit with pip-audit. Dependabot alerts do not read uv.lock,
 # so this script is the required dependency check.
 #
 #   scripts/pip_audit.sh full           Audit every package in uv.lock (all groups).
 #   scripts/pip_audit.sh diff BASE_SHA  Do the same if uv.lock, pyproject.toml, or this check changed
 #                                       since BASE_SHA. If not, an advisory does not fail an
-#                                       unrelated pull request (A05-12).
+#                                       unrelated pull request.
 set -euo pipefail
 
 PIP_AUDIT_SPEC="pip-audit==2.10.1"

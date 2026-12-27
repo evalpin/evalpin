@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Developer Certificate of Origin check (D-031).
+# Developer Certificate of Origin check.
 #
 #   scripts/check_dco.sh BASE_SHA HEAD_SHA   CI mode: check every non-merge commit in BASE..HEAD.
 #   scripts/check_dco.sh --msg-file FILE     commit-msg hook mode: check one message.
