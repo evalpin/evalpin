@@ -180,14 +180,11 @@ class TerminalOutput(RecordOutput):
         self._live = live
         self._warnings: list[str] = []
         self._drawn = False
-        self._name_width = 0
 
     def lines(self, event: RecordEvent) -> list[str]:
         """Return the plan, or draw the live line again."""
         match event:
             case Planned() if event.cases:
-                longest = max(len(f"{suite}/{case_id}") for suite, case_id in event.cases)
-                self._name_width = min(longest, _NAME)
                 title = Text(f"evalpin record  {title_text(event)}", BOLD)
                 room = self._width - MARGIN
                 facts = [line for fact in plan_facts(event) for line in wrap(safe(fact), room)]
@@ -215,7 +212,7 @@ class TerminalOutput(RecordOutput):
         if isinstance(event, CallRetried):
             money += f"  {retry_text(event)}"
         room = self._width - row.cell_len - len(money) - 2
-        if room - _BAR - 2 >= self._name_width:
+        if room - _BAR - 2 >= min(self.progress.name_width, _NAME):
             row.append("  ").append(_bar(total.written, total.planned))
             room -= _BAR + 2
         name = safe(f"{event.suite}/{event.case_id}")
