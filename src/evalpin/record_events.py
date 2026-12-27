@@ -35,6 +35,9 @@ class LiveProvider:
 class Planned:
     """The calls of the run, before the first one. ``cases`` has the suite and the id of each.
 
+    The id of a grade is ``<case id>.<grader id>``. ``waiting`` of the calls are grades of replies
+    that are not known yet. So their number is an upper limit, and the cost is an estimate.
+
     ``replace_all``: a new run starts from the first case and does not continue.
     """
 
@@ -45,6 +48,15 @@ class Planned:
     cap_usd: Decimal | None
     replace_all: bool = False
     dry_run: bool = False  # the run stops here
+    waiting: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class GradesPlanned:
+    """Each reply is known now. These calls are left, with their real upper limit."""
+
+    cases: Sequence[tuple[str, str]]
+    worst_case_usd: Decimal
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,6 +132,7 @@ class Pruned:
 
 type RecordEvent = (
     Planned
+    | GradesPlanned
     | CallStarted
     | CallDone
     | CallRetried

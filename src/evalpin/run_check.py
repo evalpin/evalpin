@@ -151,7 +151,8 @@ class Evaluation:
     grades: tuple[EvaluatedGrade, ...] = ()
 
     @property
-    def _recordings(self) -> tuple[EvaluatedCase | EvaluatedGrade, ...]:
+    def recordings(self) -> tuple[EvaluatedCase | EvaluatedGrade, ...]:
+        """Return the cases in config order, and then the grades."""
         return (*self.cases, *self.grades)
 
     @property
@@ -159,14 +160,14 @@ class Evaluation:
         """Return the stale recordings: the cases in config order, and then the grades."""
         return tuple(
             (item.prepared, item.status)
-            for item in self._recordings
+            for item in self.recordings
             if isinstance(item.status, Stale)
         )
 
     @property
     def missing(self) -> tuple[PreparedCase | PreparedGrade, ...]:
         """Return the cases and the grades with no recording, in the same order."""
-        return tuple(i.prepared for i in self._recordings if isinstance(i.status, Missing))
+        return tuple(i.prepared for i in self.recordings if isinstance(i.status, Missing))
 
     @property
     def scored_suites(self) -> tuple[str, ...]:

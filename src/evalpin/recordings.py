@@ -157,7 +157,12 @@ def recording_bytes(recording: Recording) -> bytes:
     return (text + "\n").encode("utf-8")
 
 
-def empty_recording_text(material: Mapping[str, JsonValue], *, where: str) -> str:
+def empty_recording_text(
+    material: Mapping[str, JsonValue],
+    *,
+    where: str,
+    fix: str = "Use a shorter prompt or smaller params.",
+) -> str:
     """Return the text of the recording with an empty reply, for a check before a paid call.
 
     Raise ``UsageError`` if the largest reply would not fit in the file. Only this text shows the
@@ -169,7 +174,7 @@ def empty_recording_text(material: Mapping[str, JsonValue], *, where: str) -> st
     if len(data) > MAX_REQUEST_BYTES:
         raise UsageError(
             f"{where}: the request is larger than {MAX_REQUEST_BYTES // MIB} MiB in the recording",
-            fix="Use a shorter prompt or smaller params.",
+            fix=fix,
         )
     return data.decode("utf-8")
 
