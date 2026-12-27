@@ -262,6 +262,7 @@ the table are about the report, so they are only in the output, after the result
 | `notice: recordings changed from the base: <list>` | The number and the names of the modified and deleted recordings, and the number of added ones. The report has a section for them. |
 | `notice: the replies on the base are not known (<number>): <names>` | evalpin cannot read these recordings on the base branch, so it cannot compare the replies. |
 | `notice: the replies on the base are not known: <reason>` | `git` cannot read the recordings of the base branch. |
+| `notice: <suite>/<grader>: the replies on the base are not compared: <reason>` | The pattern of a [`regex`](#graders) grader went above a limit on these replies. This grader has no part in the comparison. The result does not change. |
 | `notice: the grades on the base are not known: <reason>` | `git` cannot read the grades of the base branch. |
 | ``notice: <suite>/<grader>: the judge is a `fake` provider, and not a model`` | The suite uses a live provider, but the grades of this [`llm-rubric`](#llm-rubric) grader are scripted. |
 | `notice: removed: <name>` | The base score file has this suite or grader, and the config does not. |
@@ -540,6 +541,15 @@ suites:
         gate:
           min: 0.9
           max_drop: 0.05
+      - id: shows-total
+        type: regex
+        options:
+          pattern: 'total: [0-9]+'
+          mode: search
+          flags: [ignorecase]
+        gate:
+          min: 0.9
+          max_drop: 0.05
       - id: clear
         type: llm-rubric
         provider: openai
@@ -722,18 +732,18 @@ it does for the [request key](#canonical-json).
 A grader gives each case a score from 0 to 1. The score of a grader in a suite is the mean of these
 scores, rounded to 4 decimal places. A half is rounded up. So one wrong case in 20,000 gives 1.0000.
 
-The key `type` selects the grader: `exact`, `contains`, or [`llm-rubric`](#llm-rubric). The first two types
-have the same keys, and they do not call a model. Use one of them as the main gate if you can.
+The key `type` selects the grader: `exact`, `contains`, `regex`, or [`llm-rubric`](#llm-rubric). The first three
+types have the same keys, and they do not call a model. Use one of them as the main gate if you can.
 
-<!-- fields: ExactGraderConfig ContainsGraderConfig -->
+<!-- fields: ExactGraderConfig ContainsGraderConfig RegexGraderConfig -->
 | Key | Required | Rule |
 |-----|----------|------|
 | `id` | Yes | The [id](#names) of the grader. |
-| `type` | Yes | `exact` or `contains` |
-| `options` | No | The options of the grader. |
+| `type` | Yes | `exact`, `contains`, or `regex` |
+| `options` | Only for `regex` | The options of the grader. |
 | `gate` | No | The [gate](#gate). With no gate, `check` prints the score and it cannot fail. |
 
-These two graders compare the reply with `expected` of the case. They do not change Unicode forms.
+`exact` and `contains` compare the reply with `expected` of the case. No grader changes Unicode forms.
 
 **`exact`** gives 1 when the reply and `expected` are equal, and 0 when they are not equal. It
 applies the options to both texts, in the order of this table.
@@ -752,6 +762,31 @@ counts in both texts.
 | Option | Default | Effect |
 |--------|---------|--------|
 | `casefold` | `false` | Ignores upper case and lower case. |
+
+**`regex`** gives 1 when the pattern matches the reply, and 0 when it does not. It does not use `expected`.
+
+<!-- fields: RegexOptions -->
+| Option | Default | Effect |
+|--------|---------|--------|
+| `pattern` | None. You must write it. | A regular expression with the [syntax of Python](https://docs.python.org/3/library/re.html). It has 1 to 200 characters. Its syntax depends on your version of Python. In YAML, put it in single quotes. |
+| `mode` | `search` | `search` finds the pattern anywhere in the reply. With `fullmatch`, the pattern must match the complete reply. |
+| `flags` | `[]` | A list of `ignorecase`, `multiline`, and `dotall`. |
+
+Some patterns are very slow, for example `(a+)+$`. So evalpin runs each `regex` grader in a separate process
+with these limits:
+
+- 2 seconds of CPU time for each reply
+- 60 seconds of CPU time for all replies of the grader
+- 180 seconds of clock time
+- 1 GiB of memory. macOS can ignore this limit.
+
+evalpin sets no such limits on Windows. There, the process has only one limit: 60 seconds of clock time.
+
+A pattern that is not valid or goes above a limit is exit 2. It never gives a score. A pattern that is near a
+limit can pass on one computer and fail on a different one, so use a simple pattern.
+
+`check` also compares the replies that changed with the replies on the base branch. If a pattern goes above a
+limit there, `check` prints a notice. The result does not change.
 
 ### llm-rubric
 
