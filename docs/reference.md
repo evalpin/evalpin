@@ -34,9 +34,14 @@ flags with `--help`.
 | Flag | Default | Meaning |
 |------|---------|---------|
 | `--version` | None | Print the version and stop. |
+| `-v, --verbose` | Off | Print the Python traceback of an error after its message. Write the flag before the command, for example `evalpin --verbose check`. |
 | `--help` | None | Print the help and stop. Each command has this flag too. |
 
 Write the full name of a flag. A short form such as `--conf` is an error (exit 2).
+
+The traceback goes to stderr. Each of its lines starts with a bar (`|`). evalpin replaces each API key that it
+loaded with `***`. For an error in a file, the traceback shows the name of the field and not its value. But it
+can have file paths and text of your cases, so read it before you publish it.
 
 ### evalpin check
 
@@ -1222,7 +1227,7 @@ All numbers in this file are integers. The keys are sorted, and the indent is 2 
 | 3 | `STALE` | `check` | A recording is stale or missing, or the score file does not match the recordings. Do the step after `next:` in the output, and commit the result. |
 | 4 | `BUDGET_EXCEEDED` | `record` | The worst-case cost is above the spend cap, or the run reached the spend cap or the call cap. With `--all`: the call cap is below the number of cases and grades. |
 | 5 | `PROVIDER_ERROR` | `record` | A call failed, also after its [retries](#retries), or evalpin cannot store the reply. A reply cannot be stored if it has a lone surrogate (one half of a character). A low output limit can cause this. |
-| 70 | `INTERNAL_ERROR` | `check`, `record` | evalpin has a bug. The message shows where to report it. |
+| 70 | `INTERNAL_ERROR` | `check`, `record` | evalpin has a bug. The message shows where to report it. Add the output of `--verbose` to your report. |
 | 130 | None | `check`, `record` | You stopped the run with Ctrl-C. |
 
 If more than one condition occurs, evalpin uses the first code in this order: 2, 70, 5, 4, 3, 1, 0.
