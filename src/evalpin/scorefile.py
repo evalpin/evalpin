@@ -64,13 +64,14 @@ _GraderId = Annotated[str, StringConstraints(pattern=GRADER_ID_PATTERN)]
 
 
 class _Model(BaseModel):
-    model_config = ConfigDict(strict=True, extra="forbid", frozen=True)
+    model_config = ConfigDict(strict=True, extra="forbid", frozen=True, hide_input_in_errors=True)
 
 
 class GateEntry(_Model):
     """A gate. Only the keys that are set are written."""
 
     max_drop_e4: int | None = Field(default=None, ge=0, le=10000)
+    max_e4: int | None = Field(default=None, ge=0, le=10000)
     min_e4: int | None = Field(default=None, ge=0, le=10000)
 
 
@@ -106,7 +107,7 @@ def from_metrics(metrics: Sequence[MetricScore]) -> dict[str, SuiteEntry]:
             case_count=metric.case_count,
             gate=None
             if gate is None
-            else GateEntry(max_drop_e4=gate.max_drop_e4, min_e4=gate.min_e4),
+            else GateEntry(max_drop_e4=gate.max_drop_e4, max_e4=gate.max_e4, min_e4=gate.min_e4),
             grader_fingerprint=metric.grader_fingerprint,
             score_e4=metric.score_e4,
         )

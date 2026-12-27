@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from evalpin import regex_process
-from evalpin.config import Case, RegexGraderConfig, RegexOptions, load_config
+from evalpin.config import Case, RegexGraderConfig, RegexOptions, load_project
 from evalpin.errors import ConfigError, UsageError
 from evalpin.graders import build_grader
 from evalpin.scoring import score_metric
@@ -65,15 +65,17 @@ def score(pattern: str, reply: str, **options: Any) -> int:
 def write_config(tmp_path: Path, graders: str) -> Path:
     path = tmp_path / "evalpin.yaml"
     path.write_text(CONFIG.replace("GRADERS", graders), encoding="utf-8")
-    for name in ("p.yaml", "c.jsonl"):
-        (tmp_path / name).touch()
+    (tmp_path / "p.yaml").write_text("messages: [{role: user, content: hi}]\n", encoding="utf-8")
+    (tmp_path / "c.jsonl").write_text(
+        '{"id": "c1", "vars": {}, "expected": "x"}\n', encoding="utf-8"
+    )
     return path
 
 
 def config_lines(tmp_path: Path, graders: str) -> list[str]:
     path = write_config(tmp_path, graders)
     with pytest.raises(ConfigError) as info:
-        load_config(path)
+        load_project(path)
     assert info.value.exit_code == 2
     return [line.removeprefix(f"error: {path.as_posix()}: ") for line in info.value.lines()]
 
@@ -169,7 +171,7 @@ def test_the_pattern_is_required(tmp_path: Path) -> None:
 def test_a_pattern_of_200_characters_is_permitted(tmp_path: Path) -> None:
     graders = f"{{id: g, type: regex, options: {{pattern: '{'a' * 200}'}}}}"
     path = write_config(tmp_path, graders)
-    assert load_config(path).config.suites[0].graders[0].type == "regex"
+    assert load_project(path).loaded.config.suites[0].graders[0].type == "regex"
 
 
 def test_a_config_with_no_regex_grader_starts_no_process(
@@ -179,7 +181,7 @@ def test_a_config_with_no_regex_grader_starts_no_process(
         raise AssertionError("no process is necessary")
 
     monkeypatch.setattr(subprocess, "run", run)
-    load_config(write_config(tmp_path, "{id: g, type: exact}"))
+    load_project(write_config(tmp_path, "{id: g, type: exact}"))
 
 
 # --- limits ---
@@ -262,7 +264,7 @@ def clock_only(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.usefixtures("clock_only")
 def test_the_clock_stops_a_slow_pattern_and_names_the_case(tmp_path: Path) -> None:
-    load_config(write_config(tmp_path, "{id: g, type: regex, options: {pattern: '(a+)+$'}}"))
+    load_project(write_config(tmp_path, "{id: g, type: regex, options: {pattern: '(a+)+$'}}"))
     replies = {"q-1": "a", "q-2": "a" * 40 + "b", "q-3": "a"}
     with pytest.raises(UsageError) as info:
         score_metric("qa", grader("(a+)+$"), [case(n) for n in (1, 2, 3)], replies)

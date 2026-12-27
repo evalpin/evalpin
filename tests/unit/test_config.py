@@ -24,7 +24,7 @@ from evalpin.config import (
     LlmRubricGraderConfig,
     OpenAICompatibleProviderConfig,
     format_loc,
-    load_config,
+    load_project,
 )
 from evalpin.errors import ConfigError, ConfigIssue
 
@@ -85,6 +85,8 @@ FULL_EXAMPLE = textwrap.dedent(
 )
 
 DEFAULT_FILES = ("prompts/p.yaml", "cases/c.jsonl")
+PROMPT = "messages: [{role: user, content: hi}]\n"
+CASE = '{"id": "c1", "vars": {}, "expected": "x"}\n'
 EXTRA_PROBLEM = "Extra inputs are not permitted"
 
 
@@ -109,7 +111,7 @@ def write_project(root: Path, config_text: str, files: tuple[str, ...] = DEFAULT
     for relative in files:
         target = root / relative
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text("placeholder\n", encoding="utf-8")
+        target.write_text(PROMPT if relative.endswith(".yaml") else CASE, encoding="utf-8")
     return config_path
 
 
@@ -120,7 +122,7 @@ def mutated(old: str, new: str, base: str = MINIMAL) -> str:
 
 def load_error(config_path: Path) -> ConfigError:
     with pytest.raises(ConfigError) as exc_info:
-        load_config(config_path)
+        load_project(config_path)
     return exc_info.value
 
 
@@ -149,7 +151,7 @@ def test_full_example_loads_with_typed_values(tmp_path: Path) -> None:
     cfg_path = write_project(
         tmp_path, FULL_EXAMPLE, ("prompts/support-qa.yaml", "cases/support-qa.jsonl")
     )
-    loaded = load_config(cfg_path)
+    loaded = load_project(cfg_path).loaded
     config = loaded.config
     assert config.version == 1
     assert set(config.providers) == {"demo", "openai"}
@@ -198,7 +200,7 @@ def test_full_example_loads_with_typed_values(tmp_path: Path) -> None:
 
 
 def test_minimal_config_gets_documented_defaults(tmp_path: Path) -> None:
-    loaded = load_config(write_project(tmp_path, MINIMAL))
+    loaded = load_project(write_project(tmp_path, MINIMAL)).loaded
     config = loaded.config
     demo = config.providers["demo"]
     assert isinstance(demo, FakeProviderConfig)
@@ -228,13 +230,13 @@ def test_params_are_kept_exactly_as_written(tmp_path: Path) -> None:
         "    model: m1\n",
         '    model: m1\n    params: {seed: 7, stop: ["a", "b"], nested: {k: null}}\n',
     )
-    loaded = load_config(write_project(tmp_path, text))
+    loaded = load_project(write_project(tmp_path, text)).loaded
     assert loaded.config.suites[0].params == {"seed": 7, "stop": ["a", "b"], "nested": {"k": None}}
 
 
 def test_loaded_config_root_file_and_resolve(tmp_path: Path) -> None:
     cfg_path = write_project(tmp_path, MINIMAL)
-    loaded = load_config(cfg_path)
+    loaded = load_project(cfg_path).loaded
     assert loaded.file == cfg_path
     assert loaded.root == tmp_path
     assert loaded.resolve("prompts/p.yaml") == tmp_path / "prompts/p.yaml"
@@ -244,13 +246,13 @@ def test_loaded_config_root_file_and_resolve(tmp_path: Path) -> None:
 def test_utf8_bom_is_accepted(tmp_path: Path) -> None:
     cfg_path = write_project(tmp_path, MINIMAL)
     cfg_path.write_bytes(b"\xef\xbb\xbf" + MINIMAL.encode("utf-8"))
-    assert load_config(cfg_path).config.version == 1
+    assert load_project(cfg_path).loaded.config.version == 1
 
 
 def test_non_ascii_text_is_read_as_utf8(tmp_path: Path) -> None:
     text = mutated("type: fake\n", 'type: fake\n    default_reply: "café"\n')
     cfg_path = write_project(tmp_path, text)
-    demo = load_config(cfg_path).config.providers["demo"]
+    demo = load_project(cfg_path).loaded.config.providers["demo"]
     assert isinstance(demo, FakeProviderConfig)
     assert demo.default_reply == "café"
 
@@ -417,8 +419,8 @@ def test_version_wrong_type_is_a_schema_error(tmp_path: Path, value: str) -> Non
         ("    model: m1\n", "    model: m1\n    temp: 1\n", "suites[0].temp"),
         (
             "        type: exact\n",
-            "        type: exact\n        gate: {max: 0.5}\n",
-            "suites[0].graders[0].gate.max",
+            "        type: exact\n        gate: {target: 0.5}\n",
+            "suites[0].graders[0].gate.target",
         ),
         (
             "        type: exact\n",
@@ -531,7 +533,7 @@ def test_bad_suite_name(tmp_path: Path, name: str) -> None:
 
 def test_good_suite_name_at_maximum_length(tmp_path: Path) -> None:
     name = "a" * 40
-    loaded = load_config(write_project(tmp_path, mutated("name: smoke", f"name: {name}")))
+    loaded = load_project(write_project(tmp_path, mutated("name: smoke", f"name: {name}"))).loaded
     assert loaded.config.suites[0].name == name
 
 
@@ -574,7 +576,7 @@ def test_bad_provider_id_key(tmp_path: Path) -> None:
 
 def test_provider_id_with_underscore_and_hyphen_is_valid(tmp_path: Path) -> None:
     text = mutated("  demo:\n", "  my_demo-1:\n").replace("provider: demo", "provider: my_demo-1")
-    loaded = load_config(write_project(tmp_path, text))
+    loaded = load_project(write_project(tmp_path, text)).loaded
     assert "my_demo-1" in loaded.config.providers
 
 
@@ -651,11 +653,11 @@ def test_missing_grader_type(tmp_path: Path) -> None:
 
 def test_contains_grader_with_its_defaults_and_its_option(tmp_path: Path) -> None:
     text = mutated("type: exact", "type: contains")
-    grader = load_config(write_project(tmp_path, text)).config.suites[0].graders[0]
+    grader = load_project(write_project(tmp_path, text)).loaded.config.suites[0].graders[0]
     assert isinstance(grader, ContainsGraderConfig)
     assert grader.options == ContainsOptions(casefold=False)
     text = mutated("type: exact", "type: contains\n        options: {casefold: true}")
-    grader = load_config(write_project(tmp_path, text)).config.suites[0].graders[0]
+    grader = load_project(write_project(tmp_path, text)).loaded.config.suites[0].graders[0]
     assert grader.options == ContainsOptions(casefold=True)
 
 
@@ -682,7 +684,7 @@ def test_gate_boundaries_are_valid(tmp_path: Path, value: str) -> None:
     text = mutated(
         "        type: exact\n", f"        type: exact\n        gate: {{min: {value}}}\n"
     )
-    loaded = load_config(write_project(tmp_path, text))
+    loaded = load_project(write_project(tmp_path, text)).loaded
     gate = loaded.config.suites[0].graders[0].gate
     assert gate is not None
     assert gate.min == float(value)
@@ -714,7 +716,7 @@ def test_live_values_that_are_valid(tmp_path: Path) -> None:
     text = mutated(
         "providers:\n", "live:\n  max_cost_usd: 0.5\n  max_calls: 1\n  timeout_s: 2.5\nproviders:\n"
     )
-    live = load_config(write_project(tmp_path, text)).config.live
+    live = load_project(write_project(tmp_path, text)).loaded.config.live
     assert isinstance(live.max_cost_usd, Decimal)
     assert live.max_cost_usd == Decimal("0.5")
     assert live.max_calls == 1
@@ -764,7 +766,7 @@ def test_duplicate_grader_id(tmp_path: Path) -> None:
 
 def test_same_grader_id_in_different_suites_is_valid(tmp_path: Path) -> None:
     second = MINIMAL.split("suites:\n")[1].replace("name: smoke", "name: other")
-    loaded = load_config(write_project(tmp_path, MINIMAL + second))
+    loaded = load_project(write_project(tmp_path, MINIMAL + second)).loaded
     assert [suite.name for suite in loaded.config.suites] == ["smoke", "other"]
 
 
@@ -922,7 +924,7 @@ PRICE_PATH = "providers.openai.prices.gpt-6-luna.input_per_mtok"
 
 def test_integer_price_becomes_decimal(tmp_path: Path) -> None:
     text = OPENAI_PRICE_BASE.format(value="2")
-    provider = load_config(write_project(tmp_path, text)).config.providers["openai"]
+    provider = load_project(write_project(tmp_path, text)).loaded.config.providers["openai"]
     assert isinstance(provider, OpenAICompatibleProviderConfig)
     price = provider.prices["gpt-6-luna"]
     assert isinstance(price.input_per_mtok, Decimal)
@@ -933,7 +935,7 @@ def test_integer_price_becomes_decimal(tmp_path: Path) -> None:
 
 def test_integer_max_cost_becomes_decimal(tmp_path: Path) -> None:
     text = mutated("providers:\n", "live:\n  max_cost_usd: 2\nproviders:\n")
-    cap = load_config(write_project(tmp_path, text)).config.live.max_cost_usd
+    cap = load_project(write_project(tmp_path, text)).loaded.config.live.max_cost_usd
     assert isinstance(cap, Decimal)
     assert cap == Decimal("2")
 
@@ -1004,7 +1006,7 @@ def test_timeout_that_is_too_large(tmp_path: Path, value: str) -> None:
 
 def test_largest_timeout_is_valid(tmp_path: Path) -> None:
     text = mutated("providers:\n", "live:\n  timeout_s: 2147483\nproviders:\n")
-    timeout = load_config(write_project(tmp_path, text)).config.live.timeout_s
+    timeout = load_project(write_project(tmp_path, text)).loaded.config.live.timeout_s
     assert timeout == 2147483
     with socket.socket() as unconnected:  # the system accepts it
         unconnected.settimeout(timeout)
@@ -1012,7 +1014,7 @@ def test_largest_timeout_is_valid(tmp_path: Path) -> None:
 
 def test_small_timeout_is_valid(tmp_path: Path) -> None:
     text = mutated("providers:\n", "live:\n  timeout_s: 0.5\nproviders:\n")
-    assert load_config(write_project(tmp_path, text)).config.live.timeout_s == 0.5
+    assert load_project(write_project(tmp_path, text)).loaded.config.live.timeout_s == 0.5
 
 
 def test_user_text_stays_on_one_line(tmp_path: Path) -> None:
@@ -1047,7 +1049,9 @@ JUDGE = """\
 
 
 def test_rubric_grader_with_its_defaults(tmp_path: Path) -> None:
-    grader = load_config(write_project(tmp_path, MINIMAL + JUDGE)).config.suites[0].graders[1]
+    grader = (
+        load_project(write_project(tmp_path, MINIMAL + JUDGE)).loaded.config.suites[0].graders[1]
+    )
     assert isinstance(grader, LlmRubricGraderConfig)
     assert (grader.provider, grader.model, grader.options.scale) == ("demo", "judge-1", 5)
     assert grader.params == {"temperature": 0}

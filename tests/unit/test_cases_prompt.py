@@ -193,10 +193,10 @@ def test_lone_surrogate(tmp_path: Path, text: str) -> None:
     )
 
 
-def test_valid_surrogate_pair_is_accepted(tmp_path: Path) -> None:
-    path = write_bytes(tmp_path, b'{"id": "a", "vars": {"k": "\\ud83d\\ude00"}}\n')
+def test_a_surrogate_pair_and_the_characters_next_to_the_range_are_accepted(tmp_path: Path) -> None:
+    path = write_bytes(tmp_path, b'{"id": "a", "vars": {"k": "\\ud83d\\ude00 \\ud7ff \\ue000"}}\n')
     (case,) = load_cases(path, "c.jsonl", require_expected=False)
-    assert case.vars == {"k": "\U0001f600"}
+    assert case.vars == {"k": "\U0001f600 \ud7ff \ue000"}
 
 
 @pytest.mark.parametrize("blank", ["\u00a0", "\x0c"])

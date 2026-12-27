@@ -5,7 +5,6 @@ Both forms have the facts of ``record_text``, and the same last line.
 
 import os
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
 from decimal import Decimal
 from typing import Final, TextIO
 
@@ -41,6 +40,7 @@ from evalpin.scoring import format_units
 from evalpin.styled import (
     COLUMN,
     MARGIN,
+    State,
     cut_start,
     first_rows,
     join,
@@ -81,19 +81,12 @@ def _has_room(stream: TextIO) -> bool:
 # ---------------------------------------------------------------- words
 
 
-@dataclass(frozen=True, slots=True)
-class _State:
-    word: str
-    symbol: str
-    tone: Tone
+_DONE: Final = State("DONE", "✓", GOOD)
+_STOPPED: Final = State("STOP", "◷", OLD)  # a new run continues the work
+_FAILED: Final = State("STOP", "✕", BAD)
 
 
-_DONE: Final = _State("DONE", "✓", GOOD)
-_STOPPED: Final = _State("STOP", "◷", OLD)  # a new run continues the work
-_FAILED: Final = _State("STOP", "✕", BAD)
-
-
-def _state_of(code: int) -> _State:
+def _state_of(code: int) -> State:
     if code == ExitCode.OK:
         return _DONE
     return _STOPPED if code in (ExitCode.BUDGET_EXCEEDED, INTERRUPTED_EXIT_CODE) else _FAILED
@@ -139,7 +132,7 @@ def _money(output: RecordOutput) -> str:
     return spent if cap is None else f"{spent} of {usd(cap)}"
 
 
-def _suite_mark(calls: SuiteCalls, stop: _State) -> tuple[str, Tone]:
+def _suite_mark(calls: SuiteCalls, stop: State) -> tuple[str, Tone]:
     """Return a mark for the suite. A suite with no call has a point."""
     if calls.written == calls.planned:
         return _DONE.symbol, GOOD
@@ -245,7 +238,7 @@ class TerminalOutput(RecordOutput):
         first, *others = paint.to_ansi([*space, *join(parts), Text()])
         return [f"{ERASE if self._drawn else ''}{first}", *others]
 
-    def _suite_rows(self, state: _State) -> list[Text]:
+    def _suite_rows(self, state: State) -> list[Text]:
         """Return the numbers of each suite in columns. A dry run has none."""
         plan = self.progress.plan
         suites = {} if plan is not None and plan.dry_run else self.progress.suites

@@ -23,6 +23,7 @@ from evalpin.check_result import (
 )
 from evalpin.check_text import (
     GRADE_HINT,
+    WEAKER_HINT,
     StaleGroup,
     case_names,
     change_text,
@@ -32,6 +33,7 @@ from evalpin.check_text import (
     grade_text,
     grade_totals,
     grades_title,
+    grades_word,
     move_width,
     moves_text,
     next_step,
@@ -41,6 +43,8 @@ from evalpin.check_text import (
     result_text,
     stale_groups,
     step_text,
+    weaker_text,
+    weaker_title,
 )
 from evalpin.paint import BAD, BOLD, GOOD, NEUTRAL, OLD, SOFT, Tone, style
 from evalpin.recordings import EDITED_BY_HAND, KEY_VERSION_CHANGED, REQUEST_CHANGED
@@ -49,6 +53,7 @@ from evalpin.stale import DiffLine, DiffMark, crop, diff_lines
 from evalpin.styled import (
     COLUMN,
     MARGIN,
+    State,
     cut,
     cut_start,
     fill,
@@ -69,7 +74,12 @@ _LOG_REPLIES: Final = 20
 _LOG_WIDTH: Final = 100
 _TONES: Final = {"PASS": GOOD, "FAIL": BAD, "NOT CHECKED": OLD, "no gate": NEUTRAL}
 _MARKS: Final = {"PASS": "✓", "FAIL": "✕", "NOT CHECKED": "!", "no gate": "·"}
-_MOVE_TONES: Final = {Move.WORSE: BAD, Move.LOWER: BAD, Move.HIGHER: GOOD, Move.BETTER: GOOD}
+_MOVE_TONES: Final = {
+    Move.WORSE: BAD,
+    Move.WORSE_GRADE: BAD,
+    Move.BETTER_GRADE: GOOD,
+    Move.BETTER: GOOD,
+}
 _BAR: Final = 20
 _NUMBERS: Final = 31  # the cells for the numbers of a metric, with the spaces before them
 
@@ -88,19 +98,12 @@ def pick_form(stream: TextIO | None, environ: Mapping[str, str]) -> Form:
 # ---------------------------------------------------------------- words
 
 
-@dataclass(frozen=True, slots=True)
-class _State:
-    word: str
-    symbol: str
-    tone: Tone
+_PASS: Final = State("PASS", "✓", GOOD)
+_FAIL: Final = State("FAIL", "✕", BAD)
+_STALE: Final = State("STALE", "◷", OLD)
 
 
-_PASS: Final = _State("PASS", "✓", GOOD)
-_FAIL: Final = _State("FAIL", "✕", BAD)
-_STALE: Final = _State("STALE", "◷", OLD)
-
-
-def state_of(result: CheckResult) -> _State:
+def state_of(result: CheckResult) -> State:
     """Return the word of the first line. It agrees with the exit code."""
     findings = result.findings
     if findings.stale or findings.score_file_mismatch:
@@ -114,23 +117,29 @@ def headline(result: CheckResult) -> tuple[str, str]:
     failed = [(suite, item) for suite, item in scores if item.result == "FAIL"]
     if result.findings.stale or result.findings.score_file_mismatch:
         title, text = _stale_headline(result)
-        return title, f"{text} Also, {_too_low(len(failed))}" if failed else text
+        also = f" Also, {_failed_text([item for _, item in failed])}" if failed else ""
+        return title, f"{text}{also}"
     if len(failed) > 1:
         suite, item = failed[0]
-        title = f"{len(failed)} of {len(scores)} scores are too low."
+        too_high = any(item.above_max for _, item in failed)
+        problem = "outside their limits" if too_high else "too low"
+        title = f"{len(failed)} of {len(scores)} scores are {problem}."
         return title, f"The first one is {_name(suite, item)}. {_needs(item)}"
     if failed:
         suite, item = failed[0]
         score = format_units(item.metric.score_e4)
-        if item.delta_e4 is not None and item.delta_e4 < 0:
-            before = units_or_dash(item.base_e4)
-            return f"{_name(suite, item)} fell from {before} to {score}.", _needs(item)
+        if item.delta_e4 is not None and (
+            item.delta_e4 > 0 if item.above_max else item.delta_e4 < 0
+        ):
+            verb, before = "rose" if item.above_max else "fell", units_or_dash(item.base_e4)
+            return f"{_name(suite, item)} {verb} from {before} to {score}.", _needs(item)
         return f"{_name(suite, item)} has the score {score}.", _needs(item)
     checked = sum(item.result == "PASS" for _, item in scores)
     if checked == len(scores):
-        title = "Every score is high enough."
+        title = "Every score is in its limits." if result.has_max else "Every score is high enough."
     elif checked:
-        title = f"No score is too low, but only {checked} of {len(scores)} have a check."
+        problem = "outside its limits" if result.has_max else "too low"
+        title = f"No score is {problem}, but only {checked} of {len(scores)} have a check."
     else:
         title = "No score has a check."
     if worse := result.now_wrong:
@@ -168,8 +177,9 @@ def _stale_headline(result: CheckResult) -> tuple[str, str]:
     return title, "Record again."
 
 
-def _too_low(failed: int) -> str:
-    return f"{count(failed, 'score')} {'is' if failed == 1 else 'are'} too low."
+def _failed_text(failed: Sequence[GatedMetric]) -> str:
+    problem = "outside the limits" if any(item.above_max for item in failed) else "too low"
+    return f"{count(len(failed), 'score')} {'is' if len(failed) == 1 else 'are'} {problem}."
 
 
 def _name(suite: SuiteResult, item: GatedMetric) -> str:
@@ -178,6 +188,9 @@ def _name(suite: SuiteResult, item: GatedMetric) -> str:
 
 
 def _needs(item: GatedMetric) -> str:
+    gate = item.metric.gate
+    if item.above_max and gate is not None:
+        return f"It must be {units_or_dash(gate.max_e4)} or less."
     return f"It needs {units_or_dash(item.needs_e4)} or more."
 
 
@@ -204,6 +217,8 @@ def _limits(item: GatedMetric) -> str:
     if gate is not None and gate.max_drop_e4 is not None:
         skipped = " (not checked)" if item.max_drop_skipped else ""
         parts.append(f"max_drop {format_units(gate.max_drop_e4)}{skipped}")
+    if gate is not None and gate.max_e4 is not None:
+        parts.append(f"max {format_units(gate.max_e4)}")
     if item.base_e4 is not None:
         parts.append(f"base {format_units(item.base_e4)}")
     if item.not_compared is not None:
@@ -247,6 +262,7 @@ def terminal_lines(result: CheckResult, width: int) -> list[str]:
     step = next_step(result)
     parts = [
         first_rows(width, state.symbol, state.word, state.tone, *headline(result)),
+        _weaker_rows(result, width),
         *blocks,
         _reply_rows(result, width),
         _low_rows(result, width),
@@ -258,6 +274,18 @@ def terminal_lines(result: CheckResult, width: int) -> list[str]:
         [Text(f"result: {result_text(result)}")],
     ]
     return list(paint.to_ansi(join(parts)))
+
+
+def _weaker_rows(result: CheckResult, width: int) -> list[Text]:
+    """Return what makes the gate weaker than on the base, all of it."""
+    if not (title := weaker_title(result)):
+        return []
+    lines = [Text(line, BOLD) for line in wrap(safe(title), width - COLUMN)]
+    for item in result.weaker or ():
+        text = safe(f"{item.label}: {weaker_text(item)}")
+        lines += [Text(line) for line in wrap(text, width - COLUMN)]
+    lines += [Text(line, SOFT) for line in wrap(WEAKER_HINT, width - COLUMN)]
+    return tagged("weaker", OLD, lines)
 
 
 def _scores(result: CheckResult) -> list[tuple[str, GatedMetric]]:
@@ -301,13 +329,18 @@ def _score_rows(result: CheckResult, width: int) -> list[Text]:
 def _needs_text(item: GatedMetric) -> str:
     if item.result == "NOT CHECKED":
         return "not checked"
-    return "no limit" if item.needs_e4 is None else f"needs {format_units(item.needs_e4)}"
+    if item.needs_e4 is not None:
+        return f"needs {format_units(item.needs_e4)}"
+    gate = item.metric.gate
+    return "no limit" if gate is None or gate.max_e4 is None else f"max {format_units(gate.max_e4)}"
 
 
 def _has_more_limits(item: GatedMetric) -> bool:
-    """Tell if the limits need a row: the metric fails, or a part of the gate is not checked."""
+    """Tell if the limits need a row: it fails, a part is not checked, or it has two sides."""
+    gate = item.metric.gate
     return (
         item.result in ("FAIL", "NOT CHECKED")
+        or (gate is not None and gate.max_e4 is not None and item.needs_e4 is not None)
         or item.max_drop_skipped
         or item.not_compared not in (None, NotCompared.NO_BASE_REF)
     )
@@ -425,16 +458,16 @@ def _change_rows(result: CheckResult, width: int) -> list[Text]:
 
 
 def _low_rows(result: CheckResult, width: int) -> list[Text]:
-    """Return the lowest grades of the judges that fail, each with the reason and the reply."""
-    low = result.low_grades
+    """Return the worst grades of the judges that fail, each with the reason and the reply."""
+    low = result.bad_grades
     if not low:
         return []
     space = " " * (MARGIN + 2)
     room = width - len(space)
     bad = style(BAD.front)
-    rows = [Text(" " * MARGIN + count(len(low), "low grade"), BOLD)]
+    rows = [Text(" " * MARGIN + count(len(low), f"{grades_word(low)} grade"), BOLD)]
     for item in low[:_TERMINAL_REPLIES]:
-        tag = f"  {grade_text(item.grade)}" + (f"  {Move.LOWER}" if item.lower else "")
+        tag = f"  {grade_text(item.grade)}" + (f"  {Move.WORSE_GRADE}" if item.worse else "")
         rows.append(Text.assemble(space, cut_start(safe(item.label), room - len(tag)), (tag, bad)))
         rows += _text_rows(space, room, "reason", reason_text(item.grade).strip())
         rows += _text_rows(space, room, "reply", quoted(item.reply))
@@ -454,7 +487,7 @@ def _grade_tone(change: GradeChange) -> Tone:
     """Return the color. A change with the same request is never good: nothing explains it."""
     if change.cause is GradeCause.SAME_REQUEST:
         return OLD
-    return GOOD if change.delta > 0 else BAD
+    return GOOD if change.helps else BAD
 
 
 def _grade_rows(result: CheckResult, width: int) -> list[Text]:
@@ -511,6 +544,7 @@ def log_lines(result: CheckResult) -> list[str]:
         log_label(f"{state.symbol} {state.word}", state.tone.log), "  ", (title, bold)
     )
     parts: list[list[Text]] = [[first, *([Text(f"  {text}")] if text else [])]]
+    parts.append(_log_weaker(result))
     blocks = [[_log_scores(result)], _log_stale(result)]
     if not result.findings.gate_failed:
         blocks.reverse()
@@ -527,6 +561,18 @@ def log_lines(result: CheckResult) -> list[str]:
     return list(paint.to_ansi([row for part in parts if part for row in (Text(), *part)][1:]))
 
 
+def _log_weaker(result: CheckResult) -> list[Text]:
+    if not (title := weaker_title(result)):
+        return []
+    bold = style(None, bold=True)
+    rows = [
+        Text.assemble((f"    {safe(item.label)}", bold), f": {safe(weaker_text(item))}")
+        for item in result.weaker or ()
+    ]
+    first = Text.assemble(log_label("WEAKER", OLD.log), (f" {safe(title)}", bold))
+    return [first, *rows, Text(f"    {WEAKER_HINT}")]
+
+
 def _log_scores(result: CheckResult) -> list[Text]:
     scores = _scores(result)
     if not scores:
@@ -535,7 +581,7 @@ def _log_scores(result: CheckResult) -> list[Text]:
     width = max(len(name) for name, _ in scores) + 2
     bar_width = 20
     head = f"{'':{first + width}}{'score':<8}{'':{bar_width}}  {'needs':<8}{'base':<8}{'min':<8}"
-    rows = [Text(f"{head}max_drop")]
+    rows = [Text(f"{head}max_drop  max" if result.has_max else f"{head}max_drop")]
     for name, item in scores:
         gate, color = item.metric.gate, _TONES[item.result].log
         row = Text.assemble(log_label(item.result.upper(), color))
@@ -554,6 +600,9 @@ def _log_scores(result: CheckResult) -> list[Text]:
         row.append(f"  {units_or_dash(item.needs_e4):<8}{units_or_dash(item.base_e4):<8}")
         row.append(f"{units_or_dash(None if gate is None else gate.min_e4):<8}")
         row.append(units_or_dash(None if gate is None else gate.max_drop_e4))
+        if result.has_max:
+            row.append(" " * (len(head) + 10 - row.cell_len))
+            row.append(units_or_dash(None if gate is None else gate.max_e4))
         if item.max_drop_skipped:
             row.append(f"  max_drop is not checked: {item.not_compared}")
         rows.append(row)
@@ -631,20 +680,20 @@ def _log_changes(result: CheckResult) -> list[Text]:
 
 
 def _log_low(result: CheckResult) -> list[Text]:
-    low = result.low_grades
+    low = result.bad_grades
     if not low:
         return []
     bold = style(None, bold=True)
     shown = low[:_LOG_REPLIES]
     width = max(len(item.label) for item in shown)
-    rows = [Text(count(len(low), "low grade"), bold)]
+    rows = [Text(count(len(low), f"{grades_word(low)} grade"), bold)]
     for item in shown:
         name = (f" {safe(item.label):<{width}}", bold)
         texts = f"  {grade_text(item.grade)}{reason_text(item.grade)}  got {quoted(item.reply)}"
         rows.append(Text.assemble(log_label("✕", BAD.log), name, safe(texts)))
-        if item.lower:
+        if item.worse:
             rows[-1].append("  ")
-            rows[-1].append(*log_label(Move.LOWER, BAD.log))
+            rows[-1].append(*log_label(Move.WORSE_GRADE, BAD.log))
     if len(low) > len(shown):
         rows.append(Text(f"    and {len(low) - len(shown)} more"))
     return rows

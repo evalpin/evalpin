@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from evalpin import report
-from evalpin.config import load_config
+from evalpin.config import load_project
 from evalpin.report_files import ReportFiles
 
 if TYPE_CHECKING:
@@ -45,5 +45,5 @@ def test_only_an_existing_file_becomes_empty(
     seen: list[bytes] = []
     monkeypatch.setattr(report, "write_file", lambda data, *_args, **_kw: seen.append(data))
     config = tmp_path / "evalpin.yaml"
-    ReportFiles(config, None, out, "").accept(load_config(config))
+    ReportFiles(config, None, out, "").accept(load_project(config).loaded)
     assert seen == writes

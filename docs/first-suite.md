@@ -109,7 +109,7 @@ provider openai: host api.openai.com, key from providers.openai.api_key_env
 result: exit 0 OK (dry run, 5 calls, at most $0.0050727 with no retry)
 ```
 
-This makes no call, and it needs no API key. The cost is the highest possible cost with no retry. If it is above
+This makes no call, and it needs no API key. The cost is the calculated highest cost with no retry. If it is above
 `max_cost_usd`, `record` makes no call and exits with 4.
 
 ## 5. Record the replies

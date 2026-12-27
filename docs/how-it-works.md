@@ -69,7 +69,7 @@ flowchart LR
       changed fields.
    3. It calculates the scores again from the recordings, and compares them with the score file. A
       difference is exit 3.
-   4. It compares the scores with `min`, and with the base score for `max_drop`. A failure is exit 1.
+   4. It compares the scores with `min` and `max`, and with the base score for `max_drop`. A failure is exit 1.
 5. A reviewer reads the diff. Each changed model reply is a changed line in a file.
 
 If you forget step 2, the check fails. So nobody merges a changed prompt with old replies by mistake,
@@ -123,12 +123,12 @@ mistakes. It does not stop a person who wants to deceive the reviewer.
 - **It does not prove that a grade is correct.** A judge is a model, and it can be wrong. A text in a case or in a
   reply can also convince it to give a high grade.
 - **It does not prove that the gate is as strict as before.** `check` reads the gate from the pull request.
-  A pull request can lower `min`, raise `max_drop`, or remove a gate, a grader, a suite, or a case.
+  A pull request can lower `min`, raise `max_drop` or `max`, or remove a gate, a grader, a suite, or a case.
   It can also make a grader less strict, change an `expected` value, or add easy cases. `check` still
-  passes. It prints a line for [most of the changes of cases](#what-a-reviewer-must-read).
-  [Issue #59](https://github.com/evalpin/evalpin/issues/59) plans a "Gate weakened" section.
+  passes. It shows weaker limits and removed parts in the section
+  ["Gate weakened"](reference.md#gate-weakened). A reviewer must read this section.
 - **It does not prove that `max_drop` ran.** `max_drop` needs a base score of the same grader. If there is
-  none, for example after a new name or a changed option, `check` applies only `min`. A notice or a
+  none, for example after a new name or a changed option, `check` does not apply it. A notice or a
   warning shows this.
 - **It does not prove that the model gives the same reply today.** A provider can change a model behind
   the same name. The request does not change, so the recording stays fresh. Use a model name with a date
@@ -144,7 +144,7 @@ Read the diff of these files before you merge. The check cannot do this work.
 
 | File | Look for |
 |------|----------|
-| `evalpin.yaml` | A lower `min`, a higher `max_drop`, or a removed gate, grader, or suite. Changed grader options. A changed `base_url`, `api_key_env`, `prices`, or `live`. |
+| `evalpin.yaml` | A lower `min`, a higher `max_drop` or `max`, or a removed gate, grader, or suite. Changed grader options. A changed `base_url`, `api_key_env`, `prices`, or `live`. |
 | Cases | Removed cases and changed `expected` values. |
 | Prompt templates | The change itself, and text that does not belong there. |
 | `.evalpin/recordings/` | Each changed `response.text`. Is it a probable reply of this model to this prompt? In the file of a grade: is the score correct for this reply and this rubric? |
@@ -213,7 +213,8 @@ These rules of `record` help you:
   with the environment variable `EVALPIN_ALLOWED_HOSTS`. The config cannot do it. Add a host only if you
   trust it with your key.
 - It has a spend cap and a call cap. The spend cap uses the prices in the config. If a pull request
-  changes `prices`, the cap is wrong. Set a limit in the account of your provider too.
+  changes `prices`, the cap is wrong. It can also raise `max_cost_usd`, so use `--max-cost`.
+  Set a limit in the account of your provider too.
 
 The reference has all the rules for [the API key](reference.md#providers) and for
 [the caps](reference.md#live).
@@ -231,6 +232,9 @@ The two rules find different problems:
 - `max_drop` limits one pull request. It finds a sudden drop, also when the score is far above `min`.
 
 Use both. Ten pull requests can each make a small drop that `max_drop` permits. Only `min` stops them.
+
+A third rule, `max`, is for a grader that finds something bad. For example, a `regex` grader with `max: 0` fails
+if one reply contains a forbidden text.
 
 ### The 1/n rule
 

@@ -2,7 +2,7 @@
 
 The loader reads the file, parses the YAML, checks the schema with pydantic, and then
 checks a few rules that involve more than one field. Every problem becomes a
-``ConfigIssue``. ``load_config`` raises one ``ConfigError`` that holds all the issues.
+``ConfigIssue``. ``load_project`` raises one ``ConfigError`` that holds all the issues.
 """
 
 import difflib
@@ -55,7 +55,8 @@ _NEED_EXPECTED: Final = frozenset({"exact", "contains"})
 
 
 class _Model(BaseModel):
-    model_config = ConfigDict(strict=True, extra="forbid", frozen=True)
+    # An error must not show the input: a user can paste a key into a file.
+    model_config = ConfigDict(strict=True, extra="forbid", frozen=True, hide_input_in_errors=True)
 
 
 class FakeRule(_Model):
@@ -138,8 +139,9 @@ class Gate(_Model):
 
     min: float | None = Field(default=None, ge=0, le=1)
     max_drop: float | None = Field(default=None, ge=0, le=1)
+    max: float | None = Field(default=None, ge=0, le=1)
 
-    @field_validator("min", "max_drop")
+    @field_validator("min", "max_drop", "max")
     @classmethod
     def _at_most_four_decimals(cls, value: float | None, info: ValidationInfo) -> float | None:
         if _too_many_decimals(value) and info.context != _LOADER_REPORTS:
@@ -499,13 +501,16 @@ def _key_text(node: yaml.Node) -> str:
 
 
 def load_yaml(text: str, display: str) -> object:
-    """Parse YAML text with the strict rules. Raise ``ConfigError`` for a bad file."""
+    """Parse YAML text with the strict rules. Raise ``ConfigError`` for a bad file.
+
+    The errors of PyYAML show a part of the line, and a key can be in it. So they are not the cause.
+    """
     try:
         return yaml.load(text, Loader=_StrictLoader)  # noqa: S506  # SafeLoader subclass
     except _StrictError as exc:
         mark = exc.problem_mark
         where = f"line {mark.line + 1}, column {mark.column + 1}: " if mark is not None else ""
-        raise ConfigError([_issue(display, "", f"{where}{exc.problem}")]) from exc
+        raise ConfigError([_issue(display, "", f"{where}{exc.problem}")]) from None
     except yaml.YAMLError as exc:
         if isinstance(exc, yaml.MarkedYAMLError) and exc.problem_mark is not None:
             mark = exc.problem_mark
@@ -513,11 +518,11 @@ def load_yaml(text: str, display: str) -> object:
         else:
             detail = str(exc).splitlines()[0] if str(exc) else "unknown error"
         message = f"the file is not valid YAML: {detail}. Correct the YAML syntax."
-        raise ConfigError([_issue(display, "", message)]) from exc
+        raise ConfigError([_issue(display, "", message)]) from None
     except (ValueError, OverflowError) as exc:
         first = str(exc).splitlines()[0] if str(exc) else "unknown error"
         message = f"the file is not valid YAML: {first}. Correct the YAML syntax."
-        raise ConfigError([_issue(display, "", message)]) from exc
+        raise ConfigError([_issue(display, "", message)]) from None
 
 
 def format_loc(loc: tuple[int | str, ...]) -> str:
@@ -747,9 +752,13 @@ def _check_suite(
         if grader.gate is not None:
             issues.extend(
                 _issue(display, f"{base}.gate.{field}", _GATE_DECIMALS)
-                for field in ("min", "max_drop")
+                for field in ("min", "max_drop", "max")
                 if _too_many_decimals(getattr(grader.gate, field))
             )
+            low, high = grader.gate.min, grader.gate.max
+            if low is not None and high is not None and low > high:
+                message = "`min` is above `max`, so no score can pass. Correct one of them."
+                issues.append(_issue(display, f"{base}.gate", message))
     if not suite.graders:
         # With no grader there is no score, and check could pass with the gate removed.
         message = "the list is empty. Add at least one grader."
@@ -846,15 +855,6 @@ def _load_checked(path: Path) -> tuple[LoadedConfig, list[ConfigIssue], list[_Su
     return loaded, issues, checks
 
 
-def load_config(path: Path) -> LoadedConfig:
-    """Load and check a config file. Raise ``ConfigError`` with all the issues found."""
-    loaded, provider_issues, checks = _load_checked(path)
-    issues = provider_issues + [issue for check in checks for issue in check.issues]
-    if issues:
-        raise ConfigError(issues)
-    return loaded
-
-
 class Case(_Model):
     """One case of a cases file."""
 
@@ -925,7 +925,7 @@ def _parse_finite_float(text: str) -> float:
 def _has_lone_surrogate(value: object) -> bool:
     """Return True when a string of the parsed JSON (key or value) holds U+D800..U+DFFF."""
     if isinstance(value, str):
-        return any("\ud800" <= ch <= "\udfff" for ch in value)
+        return _LONE_SURROGATE.search(value) is not None
     if isinstance(value, list):
         return any(_has_lone_surrogate(item) for item in value)
     if isinstance(value, dict):

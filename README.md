@@ -114,7 +114,7 @@ evalpin check  1 suite, 4 cases, no base branch
                         score   needs   min     max_drop
 PASS   qa/exact-answer  0.7500  0.7000  0.7000  -
 
-notice: no base ref; only `min` is checked
+notice: no base ref; `max_drop` is not checked
 
 result: exit 0 OK
 ```
@@ -141,7 +141,7 @@ STALE  all 4 cases of qa: request changed (- in the recording, + now)
 
 not scored: qa. The gate needs a current recording for each case.
 
-notice: no base ref; only `min` is checked
+notice: no base ref; `max_drop` is not checked
 
 next: Run `evalpin record`, then commit the files in .evalpin/.
 
@@ -178,7 +178,7 @@ evalpin check  1 suite, 4 cases, no base branch
                         score   needs   min     max_drop
 PASS   qa/exact-answer  0.7500  0.7000  0.7000  -
 
-notice: no base ref; only `min` is checked
+notice: no base ref; `max_drop` is not checked
 
 result: exit 0 OK
 ```
@@ -346,7 +346,7 @@ new recordings.
   finds that only when the scores no longer match the score file. Read each change in `.evalpin/`
   before you merge.
 - The spend cap needs a provider that obeys the output limit in `params`. If a provider
-  ignores it, one call can cost more than the cap.
+  ignores it, one call can cost more than the cap. The number of input tokens is an assumption too.
 - Recordings hold your prompts and the model replies as plain text. Do not record private data.
 - A small number of cases gives a coarse score. With 4 cases, one wrong reply changes the score by
   0.25.
@@ -431,6 +431,10 @@ platform. Use it also when you write your evaluations in TypeScript or Go.
   empty folder to a gate for your own prompt
 - [How evalpin works](https://github.com/evalpin/evalpin/blob/main/docs/how-it-works.md): the terms,
   the trust model, how to choose `min` and `max_drop`, and privacy
+- [Cost and the spend cap](https://github.com/evalpin/evalpin/blob/main/docs/spend-cap.md): see the
+  calculated highest cost before a run, and what the cap cannot do
+- [Recipes](https://github.com/evalpin/evalpin/blob/main/docs/recipes.md): add a suite, use evalpin next
+  to pytest, and test a prompt that gets text from a search
 - [Reference](https://github.com/evalpin/evalpin/blob/main/docs/reference.md): the config, the
   files, the exit codes, and the request key
 - [CI recipe](https://github.com/evalpin/evalpin/blob/main/docs/ci-recipe.md): GitHub Actions,
