@@ -18,13 +18,13 @@ from pydantic import (
     StringConstraints,
     ValidationError,
 )
-from pydantic_core import PydanticCustomError
 
 import evalpin
 from evalpin import paths
 from evalpin.config import GRADER_ID_PATTERN, SUITE_NAME_PATTERN
 from evalpin.errors import UsageError
 from evalpin.scoring import MetricScore, format_units
+from evalpin.strict_json import no_duplicates, reject_constant, require_int
 
 FORMAT_VERSION: Final = 1
 MISMATCH: Final = "score file does not match the recordings"
@@ -67,13 +67,6 @@ class _Model(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid", frozen=True)
 
 
-def _require_int(value: object) -> object:
-    """Reject a bool or a float before a ``Literal[1]`` check. ``True == 1.0 == 1`` in Python."""
-    if type(value) is not int:
-        raise PydanticCustomError("literal_error", "Input should be 1")
-    return value
-
-
 class GateEntry(_Model):
     """A gate. Only the keys that are set are written."""
 
@@ -100,7 +93,7 @@ class ScoreFile(_Model):
     """The content of the score file."""
 
     evalpin_version: str
-    format_version: Annotated[Literal[1], BeforeValidator(_require_int)]
+    format_version: Annotated[Literal[1], BeforeValidator(require_int)]
     suites: dict[_SuiteName, SuiteEntry]
 
 
@@ -145,23 +138,8 @@ def score_file_bytes(score_file: ScoreFile) -> bytes:
     return (text + "\n").encode("utf-8")
 
 
-def _no_duplicates(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    result: dict[str, object] = {}
-    for key, value in pairs:
-        if key in result:
-            message = f"duplicate key {key!r}"
-            raise ValueError(message)
-        result[key] = value
-    return result
-
-
 def _reject_float(text: str) -> object:
     message = f"{text} is not an integer; the score file has integers only"
-    raise ValueError(message)
-
-
-def _reject_constant(name: str) -> object:
-    message = f"{name} is not allowed"
     raise ValueError(message)
 
 
@@ -200,9 +178,9 @@ def _parse(raw: bytes, *, where: str, read_fix: str, version_fix: str) -> ScoreF
         _check_version(text, where=where, fix=version_fix)
         loaded = json.loads(
             text,
-            object_pairs_hook=_no_duplicates,
+            object_pairs_hook=no_duplicates,
             parse_float=_reject_float,
-            parse_constant=_reject_constant,
+            parse_constant=reject_constant,
         )
         return ScoreFile.model_validate(loaded)
     except ValidationError as exc:
@@ -235,8 +213,8 @@ def read_score_file(path: Path) -> ScoreFile | None:
     except FileNotFoundError:
         return None
     except OSError as exc:
-        raise _cannot_read(str(path), f"{type(exc).__name__}: {exc.strerror or exc}") from exc
-    return _parse(raw, where=str(path), read_fix=_READ_FIX, version_fix=_VERSION_FIX)
+        raise _cannot_read(path.as_posix(), f"{type(exc).__name__}: {exc.strerror or exc}") from exc
+    return _parse(raw, where=path.as_posix(), read_fix=_READ_FIX, version_fix=_VERSION_FIX)
 
 
 def _suites_data(suites: Mapping[str, SuiteEntry]) -> dict[str, JsonValue]:

@@ -331,7 +331,7 @@ def write_file(data: bytes, path: Path, project: Path, summary: str = "") -> boo
         if isinstance(exc, paths.RefusedOutputError):
             fix = exc.fix
         raise errors.UsageError(
-            f"cannot write the report {one_line(str(path))}",
+            f"cannot write the report {one_line(path.as_posix())}",
             why=one_line(exc.strerror or type(exc).__name__),
             fix=fix,
         ) from None

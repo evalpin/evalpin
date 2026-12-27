@@ -81,12 +81,19 @@ class SuiteResult:
     """One selected suite, with each metric of the config in config order.
 
     ``replies`` maps each case id to its reply. A case with no fresh recording is not in it.
+    ``judges`` is the number of graders that have a recording for each case.
     """
 
     name: str
     case_count: int
     metrics: tuple[GatedMetric | UnscoredMetric, ...]
     replies: Mapping[str, Reply]
+    judges: int = 0
+
+    @property
+    def recording_count(self) -> int:
+        """Return the number of recordings that the suite needs."""
+        return self.case_count * (1 + self.judges)
 
     @property
     def scored(self) -> tuple[GatedMetric, ...]:
