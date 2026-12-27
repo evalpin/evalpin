@@ -25,6 +25,8 @@ The judge sees only the last `user` message, the reply, and the `expected` text 
   difference between a 3 and a 4, the judge must guess it.
 - **For a yes or no question, use `scale: 2`.** Then 1 is "no" with the score 0, and 2 is "yes" with the score 1. The
   score of the grader is the part of the replies that are good, and [the 1/n rule](how-it-works.md#the-1n-rule) applies.
+- **If only "good enough" is important, use `pass_at`.** With `scale: 5` and `pass_at: 4`, the grades 4 and 5 have the
+  score 1, and all others have the score 0. The output still shows the grade. You can change `pass_at` with no new call.
 - **Describe what a person can see in the reply.** Do not use a word such as "good" or "helpful" alone.
 - **Say what has no effect,** for example the length or the style.
 - **Do not ask for a format of the answer.** evalpin tells the judge to give a JSON object with a score and a reason.

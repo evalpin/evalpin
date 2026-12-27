@@ -252,6 +252,7 @@ object for each grade with different points:
 | `suite`, `case_id`, `kind`, `grader_id` | As in `missing`. |
 | `compared_with` | `same_request` or `new_reply`. |
 | `base_points`, `points`, `scale` | The points on the base branch, the points now, and the best score. |
+| `pass_at` | The option `pass_at` of the grader, or `null`. |
 | `reason` | The first 200 characters of the reason of the judge, or `null`. |
 
 - A text in the report can come from a file of a pull request. Do not run it, and escape it before you show it.
@@ -276,7 +277,7 @@ the table are about the report, so they are only in the output, after the result
 | ``warning: no base score file at <path> on <ref>; `max_drop` is not checked`` | The base branch does not use evalpin yet, or the project folder has a new name. |
 | ``warning: <suite>/<grader>: no base score; `max_drop` is not checked`` | The suite or the grader is new, or it has a new name. |
 | `warning: <suite>/<grader>: grader changed; the scores are not comparable` | The type or the options of the grader changed. `max_drop` does not apply. |
-| `warning: <suite>/<grader>: grader changed (<parts>); the scores are not comparable` | The same for a [judge](#llm-rubric), with the parts that are different, for example `model` or `rubric or scale`. |
+| `warning: <suite>/<grader>: grader changed (<parts>); the scores are not comparable` | The same for a [judge](#llm-rubric), with the parts that are different, for example `model` or `rubric or scale`, and a new [`pass_at`](#llm-rubric) with its old value. |
 | `warning: <suite>/<grader>: the grader and <number> replies changed together; no comparison shows if the replies are worse` | Change the judge and the prompt in two pull requests. |
 | `warning: <suite>/<grader>: the grades come from <number> models: <names>` | The model names are those of the provider. The `model` of the judge can be an alias, and the provider can move it. |
 | `warning: <suite>/<grader>: <number> grades come from a different model than on the base: was <name>, now <name>` | The scores are perhaps not comparable. |
@@ -326,8 +327,9 @@ although no case is removed. It can also miss a removed case.
 With no base score file, `check` cannot compare the gates. A warning shows this. With `--suite`, `check` compares
 the limits and the cases of the selected suites only.
 
-The section does not show each way to a better score. A changed grader has a warning, and a changed `expected`
-text or an easy new case only has the notice `cases file changed`.
+The section does not show each way to a better score. A changed grader, also one with a lower
+[`pass_at`](#llm-rubric), is in the warning `grader changed` and not in this section. A changed `expected` text or an
+easy new case only has the notice `cases file changed`.
 
 ### Changed replies
 
@@ -337,9 +339,9 @@ compares each reply with the reply on the base branch, and shows the texts that 
 | Word | Meaning |
 |------|---------|
 | `now wrong` | A grader that is not a judge gives the new reply a worse score than the old reply. |
-| `worse grade` | A [judge](#llm-rubric) gave the new reply a worse grade, and no other grader gives a worse score. |
+| `worse grade` | A [judge](#llm-rubric) gave the new reply a worse grade, and no other grader gives a worse score. With `pass_at`, a grade is only worse if it does not pass now. |
 | `same result` | The text is different, but no score changed. |
-| `better grade` | A judge gave the new reply a better grade, and no other score changed. |
+| `better grade` | A judge gave the new reply a better grade, and no other score changed. With `pass_at`, a grade is only better if it passes now. |
 | `now right` | A grader gives the new reply a better score, and no grader gives it a worse score. |
 
 The graders and the cases of this run score both replies. For a judge, `check` compares the two recorded grades.
@@ -627,6 +629,7 @@ suites:
         options:
           rubric: The reply shows each step of the calculation.
           scale: 5
+          pass_at: 4
         gate:
           min: 0.6
           max_drop: 0.1
@@ -891,9 +894,14 @@ and writes its answer to a recording. `check` reads the score from that recordin
 |--------|----------|------|
 | `rubric` | Yes | The text that tells the judge what a good reply is. It must not be empty. |
 | `scale` | No | The best score. The judge gives an integer from 1 to this number. 2 to 10. Default: 5. |
+| `pass_at` | No | The lowest grade that passes, from 2 to `scale`. With it, the score of a case is 1 or 0. Default: none. |
 
-The score of a case is `(n - 1) / (scale - 1)`. With the scale 5, the possible scores are 0, 0.25, 0.5, 0.75,
-and 1.
+For the grade n, the score of a case is `(n - 1) / (scale - 1)`. With the scale 5, the possible scores are 0,
+0.25, 0.5, 0.75, and 1.
+
+With `pass_at`, the score is 1 if the grade is `pass_at` or higher, and 0 if it is lower. With `scale: 5` and
+`pass_at: 4`, the grades 4 and 5 give 1, and the grades 1 to 3 give 0. So the score of the grader is the part of the
+replies that pass. The output shows the grade and the limit, for example `3/5 (pass_at 4)`.
 
 The judge gets the rubric, and these texts as JSON data:
 
@@ -932,6 +940,17 @@ A change of the rubric, the scale, or the judge makes all grades of the grader s
 [fingerprint](#grader-fingerprint) of the grader, so `max_drop` does not apply in that pull request. Change the
 grader and the prompt in two pull requests.
 
+The judge does not see `pass_at`. So a change of `pass_at` makes no recording stale, and it costs nothing: run
+`evalpin record` to write the new scores. But it changes the fingerprint, so `max_drop` does not apply in that pull
+request. The warning about the changed grader shows the old and the new value, also if a different part of the grader
+changed too: `grader changed (params; pass_at: was 4, now 2)`. With a new scale, it shows both limits as
+`was 4 of 5, now 4 of 10`. If a different part changed, evalpin finds the old value with one recorded grade on the
+base branch. If this grade is missing or does not fit, the warning says that the old value is not known. But if the pull
+request also removes `pass_at`, no text shows the removal then. This can make the gate weaker too: the grade 3 of 5 gives
+0 with `pass_at: 4`, and 0.5 without it.
+
+Update evalpin in CI before you use `pass_at`. A version that does not know it stops with exit 2.
+
 #### Gate of a judge
 
 We did not measure the noise of a judge, so this page recommends no value for `min` or `max_drop`. These facts help
@@ -940,6 +959,7 @@ you to find your own values:
 - **The size of a step.** If the grade of one case changes by 1 point, the score changes by `1 / (n * (scale - 1))`,
   where n is the number of cases. With 20 cases and the scale 5, this is 0.0125. If one case falls from the best
   grade to the worst, the score falls by 1/n, which is 0.05. So a `max_drop` below 0.0125 fails after 1 point.
+  With `pass_at`, the smallest step is 1/n.
 - **Only recorded grades count.** `check` gives the same score each time. `record` does not ask the judge again for
   a grade that is fresh.
 - **New grades can move the score with no better or worse reply.** You get new grades after a new reply, a
@@ -1382,6 +1402,7 @@ of the canonical JSON of this object:
 }
 ```
 
-`options` has all options of the grader, also the ones that the config does not set. For
+`options` has all options of the grader, also the ones that the config does not set. There is one exception:
+`pass_at` is only there if the config sets it. For
 [`llm-rubric`](#llm-rubric), it also has the provider, the model, and the `params` of the judge. The gate is not
 in the fingerprint.

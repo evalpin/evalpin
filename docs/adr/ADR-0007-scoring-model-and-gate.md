@@ -72,8 +72,10 @@ Bad:
 - If `max_drop` fails and is smaller than the change of one case, `check` says so
   ([#68](https://github.com/evalpin/evalpin/issues/68)).
 - An answer with no valid score makes the recording stale. It is never the score 0, because it says nothing about the reply.
-- The fingerprint contains the rubric, the scale, and the judge. After a change of one of them, `max_drop` does not
-  apply in that pull request.
+- With `pass_at`, the score of a case is 1 or 0 ([#72](https://github.com/evalpin/evalpin/issues/72)). The judge does
+  not see this limit, so a change of it needs no new call.
+- The fingerprint contains the rubric, the scale, the judge, and `pass_at`. After a change of one of them, `max_drop`
+  does not apply in that pull request.
 - We did not measure how frequently a judge gives a different grade to the same reply.
 
 ## Sources
