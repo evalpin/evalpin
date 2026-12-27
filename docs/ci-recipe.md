@@ -220,6 +220,9 @@ CAUTION: `evalpin record` uses your API key and your money with the config of th
    Use only the installed command `evalpin`. Do not use `uv run evalpin` or `python -m evalpin`. They can
    run the code of the contributor, and that code can read your key.
 
+   For more safety, run `evalpin record` in a container or a virtual machine that holds only the API key of the
+   provider. Run the commands that need your GitHub login outside of it.
+
 6. Read each new reply in the diff, and each new grade of a judge. Then commit the files and push them:
 
    ```bash
