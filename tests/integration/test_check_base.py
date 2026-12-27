@@ -475,6 +475,7 @@ def test_suite_flag_lists_only_the_changed_recordings_of_the_selected_suites(
     assert changed() == ["3 modified (a-b/c-00, a/c-00, c/c-00)"]
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows does not permit this file name")
 def test_changed_recording_name_cannot_print_a_second_line(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     write_project(repo, {"qa": suite()})

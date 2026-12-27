@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import sys
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -630,6 +631,7 @@ def test_a_config_dir_that_does_not_exist_is_not_reported_as_a_missing_git(
 
 
 # ------------------------------------------------------------------ 15. review fixes
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows does not permit this file name")
 def test_a_config_dir_that_starts_with_a_colon_is_not_read_as_pathspec_magic(
     tmp_path: Path,
 ) -> None:
@@ -957,6 +959,7 @@ def test_no_base_file_starts_no_git(repo: Path, monkeypatch: pytest.MonkeyPatch)
     assert baseref.read_base_files(repo, base, []) == {}
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows does not permit this file name")
 def test_git_gets_no_name_of_a_file_on_its_standard_input(
     repo: Path, sub_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

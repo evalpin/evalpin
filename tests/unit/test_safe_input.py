@@ -10,6 +10,7 @@ import errno
 import json
 import os
 import socket
+import sys
 import time
 from decimal import Decimal
 from pathlib import Path
@@ -190,6 +191,7 @@ def test_dangling_link_is_refused_not_missing(tmp_path: Path) -> None:
 
 
 @needs_symlink
+@pytest.mark.skipif(not hasattr(os, "O_NOFOLLOW"), reason="the system has no O_NOFOLLOW")
 def test_last_part_link_race_gives_the_same_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -311,11 +313,12 @@ def test_fifo_raises_os_error_not_config_error(tmp_path: Path) -> None:
 def test_directory_as_recording_file_is_unreadable(tmp_path: Path) -> None:
     path = tmp_path / DATA_DIR / "recordings" / "s" / "q-1.json"
     path.mkdir(parents=True)
-    with pytest.raises(IsADirectoryError):
+    error = PermissionError if sys.platform == "win32" else IsADirectoryError
+    with pytest.raises(error):
         read_bytes_nofollow(path)
     status = classify(path, "0" * 64)
     assert isinstance(status, Stale)
-    assert status.reason.startswith("unreadable: IsADirectoryError")
+    assert status.reason.startswith(f"unreadable: {error.__name__}")
 
 
 # --- missing files and paths outside the data folder ---

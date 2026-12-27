@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
@@ -420,7 +421,10 @@ def test_a_file_that_cannot_be_written_costs_no_call(
     assert fake_openai_server.requests == []
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root can write to a read-only folder")
+@pytest.mark.skipif(
+    sys.platform == "win32" or os.geteuid() == 0,
+    reason="root and Windows can write to a read-only folder",
+)
 def test_a_read_only_folder_costs_no_call(
     tmp_path: Path, fake_openai_server: FakeOpenAIServer
 ) -> None:
