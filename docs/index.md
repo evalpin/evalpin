@@ -8,6 +8,7 @@ Start with the [quickstart](../README.md#quickstart) in the README. Then read th
 :maxdepth: 2
 
 how-it-works
+write-a-rubric
 reference
 ci-recipe
 ```
