@@ -316,12 +316,14 @@ def test_the_order_of_the_graders_does_not_change_the_facts(project: Path) -> No
     assert line in forms(project, graders)["report"]
 
 
-def test_a_regex_that_passes_is_not_in_the_next_step(project: Path) -> None:
+@pytest.mark.parametrize("kind", ["exact", "contains"])
+def test_a_regex_that_passes_is_not_in_the_next_step(project: Path, kind: str) -> None:
     graders = (
-        "      - {id: e, type: exact, gate: {min: 1}}\n"
+        f"      - {{id: e, type: {kind}, gate: {{min: 1}}}}\n"
         "      - {id: g, type: regex, options: {pattern: 'P'}, gate: {min: 1}}\n"
     )
     found = forms(project, graders)
+    assert '         q-2  expected "Rome"  got "Paris"\n' in found["plain"]
     hint = "Correct the prompt, the model settings, or a wrong `expected` text."
     assert f"next: {hint} {THEN}" in found["plain"]
     assert "the pattern" not in "".join(found.values())
