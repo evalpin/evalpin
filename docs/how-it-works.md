@@ -237,7 +237,7 @@ Use both. Ten pull requests can each make a small drop that `max_drop` permits. 
 `exact` and `contains` give 0 or 1 for each case. In a suite with n cases, one changed case moves the score
 by 1/n. So a `max_drop` below 1/n fails when only one case becomes wrong.
 
-A judge has more than two possible scores, so its steps are smaller. The reference has
+With a `scale` above 2, a judge has more than two possible scores, so its steps are smaller. The reference has
 [the size of a step](reference.md#gate-of-a-judge).
 
 To permit k wrong cases more than the base branch, set `max_drop` to k/n. Round it up to 4 decimal
