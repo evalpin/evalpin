@@ -373,6 +373,18 @@ Rules for all files:
   On Windows, this protection is for links that are in the path before evalpin starts. A program that changes the
   path while evalpin opens the file can defeat it.
 
+These sizes have a limit:
+
+<!-- limits -->
+| Item | Largest size | A larger one |
+|------|--------------|--------------|
+| The [config file](#config-file) | 1 MiB | Exit 2. |
+| A [prompt template](#prompt-template) file | 1 MiB | Exit 2. |
+| A [cases file](#cases-file) | 16 MiB | Exit 2. |
+| The rendered messages of one case | 1 MiB | Exit 2, before the first call. |
+| A recording with an empty reply: the messages and `params` of one case | 7 MiB | `record` exits with 2 before the first call. |
+| A [recording](#recording) | 16 MiB | The recording is stale (`unreadable`). |
+
 ## Config file
 
 In a git checkout, a symbolic link in the path of the config file must not leave the checkout. Such a link is
@@ -845,7 +857,7 @@ same reply gives the same bytes.
 | `STALE`: `request changed` | The key is different. `check` prints the changed fields. |
 | `STALE`: `file edited by hand` | `request_key` is not the key of `key_material` in the file. |
 | `STALE`: `key_version changed` | Another version of the key rules wrote the file. |
-| `STALE`: `unreadable` | The file is not valid, or it has another `format_version`. |
+| `STALE`: `unreadable` | The file is not valid, it is [too large](#files-of-a-project), or it has another `format_version`. |
 
 `record` makes a call for each case that is not fresh, and it writes a new file.
 

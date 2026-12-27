@@ -220,10 +220,24 @@ class LoadedConfig:
             return False
 
 
-def read_text(path: Path, display: str) -> str:
-    """Read a UTF-8 file (a BOM is accepted). Raise ``ConfigError`` if it cannot be read."""
+MIB: Final = 1024 * 1024
+MAX_CONFIG_BYTES: Final = MIB
+MAX_PROMPT_BYTES: Final = MIB
+MAX_CASES_BYTES: Final = 16 * MIB
+
+
+def read_text(path: Path, display: str, limit: int) -> str:
+    """Read a UTF-8 file (a BOM is accepted). Raise ``ConfigError`` if it cannot be read.
+
+    ``limit`` is the largest permitted size in bytes. No more than this and one byte is read.
+    """
     try:
-        return path.read_bytes().decode("utf-8-sig")
+        with path.open("rb") as file:
+            data = file.read(limit + 1)
+        if len(data) > limit:
+            message = f"the file is larger than {limit // MIB} MiB. Use a smaller file."
+            raise ConfigError([ConfigIssue(display, "", message)])
+        return data.decode("utf-8-sig")
     except IsADirectoryError as exc:
         message = "the path is a directory, not a file. Check the path of the config file."
         raise ConfigError([ConfigIssue(display, "", message)]) from exc
@@ -669,7 +683,7 @@ def _load_checked(path: Path) -> tuple[LoadedConfig, list[ConfigIssue], list[_Su
             "the path has a symbolic link that leaves the git checkout. Use a file in the checkout."
         )
         raise ConfigError([_issue(display, "", message)])
-    data = load_yaml(read_text(path, display), display)
+    data = load_yaml(read_text(path, display, MAX_CONFIG_BYTES), display)
     if not isinstance(data, dict):
         message = 'the config must be a YAML mapping with the key "version".'
         raise ConfigError([_issue(display, "", message)])
@@ -729,7 +743,7 @@ class PromptTemplate(_Model):
 
 def load_prompt(path: Path, display: str) -> PromptTemplate:
     """Load a prompt template file. Raise ``ConfigError`` with all the issues found."""
-    data = load_yaml(read_text(path, display), display)
+    data = load_yaml(read_text(path, display, MAX_PROMPT_BYTES), display)
     try:
         return PromptTemplate.model_validate(data)
     except ValidationError as exc:
@@ -873,7 +887,7 @@ def load_cases(
     ``refuse_empty_expected`` is for a suite with a ``contains`` grader: an empty text is in
     every output, so the case could never fail.
     """
-    text = read_text(path, display)
+    text = read_text(path, display, MAX_CASES_BYTES)
     issues: list[ConfigIssue] = []
     cases: list[Case] = []
     first_id_lines: dict[str, int] = {}

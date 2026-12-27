@@ -1,4 +1,4 @@
-# Weekly version updates (04 section 17). Security updates ignore the cooldown.
+# Weekly version updates. Security updates ignore the cooldown.
 version: 2
 updates:
   - package-ecosystem: "github-actions"

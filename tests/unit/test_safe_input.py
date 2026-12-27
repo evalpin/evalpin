@@ -1,4 +1,4 @@
-"""Tests for EG-040: no symbolic link under .evalpin/ is followed, and the template sandbox.
+"""Tests for #27: no symbolic link under .evalpin/ is followed, and the template sandbox.
 
 A fork pull request can plant a symbolic link under ``.evalpin/``. ``record`` runs on a
 maintainer machine. So no read or write may leave ``.evalpin/``.
@@ -487,7 +487,7 @@ def test_random_filter_fails_at_compile_time() -> None:
 
 
 def test_environment_has_only_the_allowed_names() -> None:
-    """03 sections 7.1 and 9.4. If a Jinja upgrade adds a name, check that its output is the
+    """If a Jinja upgrade adds a name, check that its output is the
     same on every run and that it is safe. Then add it here.
     """
     env = make_environment()
