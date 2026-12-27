@@ -57,7 +57,7 @@ jobs:
           python-version: "3.13"
           enable-cache: true
           save-cache: ${{ github.ref == 'refs/heads/main' }}
-      - name: Audit the new or changed packages of the pull request
+      - name: Audit the full lock file if the pull request changes the dependencies
         if: github.event_name == 'pull_request'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
