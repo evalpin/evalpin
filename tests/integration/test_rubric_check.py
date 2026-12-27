@@ -394,7 +394,8 @@ def test_the_next_step_of_a_grade_that_is_not_valid_is_not_only_record(
     code, text = check(config, capsys)
     assert code == 3
     (step,) = [line for line in text.splitlines() if line.startswith("next: ")]
-    assert "Raise max_tokens of the grader, change the rubric, or remove the case." in step
+    limit = "the output limit (max_tokens or max_completion_tokens)"
+    assert f"Raise {limit} of the grader, change the rubric, or remove the case." in step
     assert "you pay again" in step
 
     (tmp_path / ".evalpin/recordings/qa/q-2.tone.json").unlink()
