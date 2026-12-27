@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import re
 import shutil
@@ -390,6 +391,11 @@ def test_a_job_summary_in_the_project_is_protected_if_the_config_is_not_valid(
 # --- a change between a check and the open call ---
 
 
+needs_dir_fd = pytest.mark.skipif(
+    not paths._HAS_DIR_FD, reason="this system cannot open a file in an open folder"
+)
+
+
 def _swap_before_open(monkeypatch: pytest.MonkeyPatch, name: str, swap: object) -> None:
     """Call ``swap`` one time, directly before ``paths`` opens ``name``."""
     real = os.open
@@ -420,6 +426,7 @@ def test_a_file_that_becomes_a_link_at_the_last_moment_is_refused(
     assert (tmp_path / "notes.txt").read_bytes() == NOTES
 
 
+@needs_dir_fd
 def test_a_folder_that_becomes_a_link_at_the_last_moment_is_not_followed(
     repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -436,6 +443,7 @@ def test_a_folder_that_becomes_a_link_at_the_last_moment_is_not_followed(
     assert (tmp_path / "notes.txt").read_bytes() == NOTES
 
 
+@needs_dir_fd
 def test_each_folder_is_opened_in_the_folder_that_is_open(
     repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -570,7 +578,7 @@ def test_a_folder_that_is_a_link_only_for_the_open_call_gets_no_text(
     assert (repo / ("out" if back else "moved") / name).read_bytes() == b"old"
     if name == "new.txt":  # the limit that the reference describes
         assert (tmp_path / name).read_bytes() == b""
-    with pytest.raises(OSError, match="Bad file descriptor"):  # it is closed
+    with pytest.raises(OSError, match=r"Bad file descriptor|handle is invalid"):  # it is closed
         os.fstat(opened[0])
 
 
@@ -600,6 +608,20 @@ def test_a_device_with_no_file_number_works(repo: Path, monkeypatch: pytest.Monk
     monkeypatch.setattr(Path, "lstat", lambda p: device if p.name == NAME else real(p))
     assert report.deliver(b"x", Path(NAME), "") == []
     assert (repo / NAME).read_bytes() == b"x"
+
+
+@pytest.mark.usefixtures("windows")
+def test_an_open_call_that_fails_because_of_a_new_link_shows_the_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def swapped(path: Path, *_args: object) -> int:
+        path.symlink_to(tmp_path / "notes.txt")
+        raise OSError(errno.EINVAL, os.strerror(errno.EINVAL))
+
+    monkeypatch.setattr(os, "open", swapped)
+    with pytest.raises(UsageError, match=f"{NAME} is a symbolic link"):
+        report.deliver(b"x", Path(NAME), "")
+    assert (tmp_path / "notes.txt").read_bytes() == NOTES
 
 
 # --- paths that work as before ---
