@@ -942,6 +942,8 @@ The judge does not see `pass_at`. So a change of `pass_at` makes no recording st
 request. The warning about the changed grader shows the old and the new value. If a different part of the grader
 changed too, the warning does not name `pass_at`.
 
+Update evalpin in CI before you use `pass_at`. A version that does not know it stops with exit 2.
+
 #### Gate of a judge
 
 We did not measure the noise of a judge, so this page recommends no value for `min` or `max_drop`. These facts help

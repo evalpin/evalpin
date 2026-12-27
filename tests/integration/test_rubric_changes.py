@@ -736,7 +736,12 @@ def grader_warnings(project: Repo) -> list[str]:
 
 @pytest.mark.parametrize(
     ("old", "new", "text"),
-    [(4, 2, "was 4, now 2"), (None, 3, "was not set, now 3"), (5, None, "was 5, now not set")],
+    [
+        (4, 2, "was 4, now 2"),
+        (2, 4, "was 2, now 4"),
+        (None, 3, "was not set, now 3"),
+        (5, None, "was 5, now not set"),
+    ],
 )
 def test_a_new_pass_at_makes_nothing_stale_and_the_warning_has_both_values(
     repo: Callable[..., Repo], old: int | None, new: int | None, text: str
