@@ -14,7 +14,13 @@ from typing import Final
 
 from evalpin import paths
 from evalpin.check_text import path_list
-from evalpin.config import CASE_ID_PATTERN, SUITE_NAME_PATTERN, Project, one_line
+from evalpin.config import (
+    CASE_ID_PATTERN,
+    GRADER_ID_PATTERN,
+    SUITE_NAME_PATTERN,
+    Project,
+    one_line,
+)
 from evalpin.errors import UsageError
 from evalpin.record_events import Pruned, RecordEvent, Warned
 from evalpin.recordings import RecordingReadError, read_recording
@@ -91,20 +97,25 @@ def _state(path: Path) -> _State | None:
 
 
 def _is_recording(path: Path) -> bool:
-    """Return True for a file that evalpin wrote for a case.
+    """Return True for a file that evalpin wrote for a case or for the grade of a case.
+
+    A user can copy ``c1.json`` to ``c1.old.json``. Only the recording of a grade has such a name.
 
     evalpin never writes a name with a capital letter. On a file system that ignores the case of
     letters, ``C1.json`` or the folder ``S1`` can be the recording of a case that is in use.
     """
-    if not re.fullmatch(CASE_ID_PATTERN, path.stem):
+    case_id, dot, grader_id = path.stem.partition(".")
+    if not re.fullmatch(CASE_ID_PATTERN, case_id):
+        return False
+    if dot and not re.fullmatch(GRADER_ID_PATTERN, grader_id):
         return False
     if not re.fullmatch(SUITE_NAME_PATTERN, path.parent.name):
         return False
     try:
-        read_recording(path)
+        recording = read_recording(path)
     except (RecordingReadError, FileNotFoundError):
         return False
-    return True
+    return not dot or recording.key_material.get("kind") == "grading"
 
 
 def _temporary_files(folder: Path) -> list[Path]:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import stat
 from dataclasses import replace
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any
@@ -503,13 +504,16 @@ def test_deliver_writes_the_file_and_appends_to_the_summary(tmp_path: Path) -> N
 
 @pytest.fixture
 def no_file_numbers(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Give each file the number 0, as Windows does for a pipe, a console, and NUL."""
+    """Give each file and pipe the number 0, as Windows does for a pipe, a console, and NUL."""
 
     def without(function: Callable[..., os.stat_result]) -> Callable[..., os.stat_result]:
         def call(*args: object, **kwargs: object) -> os.stat_result:
-            info = list(function(*args, **kwargs))
-            info[1:3] = [0, 0]  # st_ino and st_dev
-            return os.stat_result(info)
+            info = function(*args, **kwargs)
+            if stat.S_ISDIR(info.st_mode):
+                return info
+            fields = list(info)
+            fields[1:3] = [0, 0]  # st_ino and st_dev
+            return os.stat_result(fields)
 
         return call
 
@@ -580,7 +584,7 @@ def test_the_name_finds_the_summary_file_with_the_number_0(tmp_path: Path) -> No
     summary.write_bytes(b"earlier command\n")
     link.symlink_to(summary)
     assert keeps_text(link, str(summary), None)
-    assert deliver(b"# r\n", summary, str(summary)) == []
+    assert deliver(b"# r\n", link, str(summary)) == []
     assert summary.read_bytes() == b"earlier command\n\n# r\n"
 
 

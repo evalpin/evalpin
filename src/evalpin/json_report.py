@@ -13,7 +13,12 @@ from typing import Final
 import evalpin
 from evalpin import errors, report
 from evalpin.check_result import CheckResult, NoteKind, StaleRecording
-from evalpin.recordings import EDITED_BY_HAND, KEY_VERSION_CHANGED, REQUEST_CHANGED
+from evalpin.recordings import (
+    EDITED_BY_HAND,
+    KEY_VERSION_CHANGED,
+    NO_VALID_GRADE,
+    REQUEST_CHANGED,
+)
 from evalpin.scoring import GatedMetric, UnscoredMetric
 
 REPORT_VERSION: Final = 1
@@ -28,6 +33,7 @@ REASONS: Final = {
     REQUEST_CHANGED: "request_changed",
     KEY_VERSION_CHANGED: "key_version_changed",
     EDITED_BY_HAND: "edited_by_hand",
+    NO_VALID_GRADE: "no_valid_grade",
 }
 UNREADABLE: Final = "unreadable"
 
@@ -83,14 +89,16 @@ def _metric(item: GatedMetric | UnscoredMetric) -> _Json:
 
 
 def _case(label: str) -> dict[str, _Json]:
-    suite, _, case_id = label.partition("/")
-    return {"suite": suite, "case_id": case_id, "kind": "completion", "grader_id": None}
+    suite, _, name = label.partition("/")
+    case_id, _, grader_id = name.partition(".")
+    kind = "grading" if grader_id else "completion"
+    return {"suite": suite, "case_id": case_id, "kind": kind, "grader_id": grader_id or None}
 
 
 def _stale(item: StaleRecording) -> _Json:
     return {
         **_case(item.label),
-        "reason": REASONS.get(item.reason, UNREADABLE),
+        "reason": REASONS.get(item.reason.partition(": ")[0], UNREADABLE),
         "message": item.reason,
         "stored_key": item.stored_key,
         "current_key": item.current_key,
