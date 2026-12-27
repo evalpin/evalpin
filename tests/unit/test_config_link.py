@@ -61,10 +61,10 @@ def refused(config: Path | str) -> bool:
 def test_a_link_out_of_the_checkout_is_refused(
     project: Path, tmp_path: Path, target: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    (project / "link").symlink_to("../../outside.yaml")  # a link to a link
+    (project / "link").symlink_to(Path("../../outside.yaml"))  # a link to a link
     absolute = target == "absolute"
     (project / NAME).symlink_to(tmp_path / "outside.yaml" if absolute else target)
-    (tmp_path / "alias").symlink_to("repo/evals")  # a link of the user into the checkout
+    (tmp_path / "alias").symlink_to(Path("repo/evals"))  # a link of the user into the checkout
     assert refused(project / NAME)
     assert refused(tmp_path / "alias" / NAME)
     monkeypatch.chdir(tmp_path / "repo")
@@ -85,7 +85,7 @@ def test_a_link_in_a_worktree_is_refused(project: Path) -> None:
     """In a worktree or a submodule, ``.git`` is a file."""
     (project.parent / ".git").rmdir()
     (project.parent / ".git").write_text("gitdir: /x\n", encoding="utf-8")
-    (project / NAME).symlink_to("../../outside.yaml")
+    (project / NAME).symlink_to(Path("../../outside.yaml"))
     assert refused(project / NAME)
 
 
@@ -97,8 +97,8 @@ def test_a_folder_that_is_a_link_out_of_the_checkout_is_refused(
     repo = project.parent
     (repo / "a").mkdir()
     (repo / "in").symlink_to("a")  # this link stays in the checkout, and the next one does not
-    (repo / "theirs").symlink_to("../other/evals")
-    (repo / "a/theirs").symlink_to("../../other/evals")
+    (repo / "theirs").symlink_to(Path("../other/evals"))
+    (repo / "a/theirs").symlink_to(Path("../../other/evals"))
     assert refused(f"{repo}/{folder}/{NAME}")
 
 
@@ -120,12 +120,12 @@ def test_a_path_that_leaves_the_checkout_with_no_link_works(
 def test_the_nearest_checkout_counts(project: Path, tmp_path: Path) -> None:
     """The home folder can be a checkout too, and its other files are not a part of the project."""
     (tmp_path / ".git").mkdir()
-    (project / NAME).symlink_to("../../outside.yaml")
+    (project / NAME).symlink_to(Path("../../outside.yaml"))
     assert refused(project / NAME)
 
 
 def test_a_link_to_a_file_in_the_same_checkout_works(project: Path) -> None:
-    (project / NAME).symlink_to("../shared.yaml")
+    (project / NAME).symlink_to(Path("../shared.yaml"))
     loaded = load_project(project / NAME).loaded
     assert loaded.root == project
 

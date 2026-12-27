@@ -254,6 +254,8 @@ Rules for all files:
 - evalpin writes a temporary file in the same folder and then replaces the old file. So each file is
   always complete.
 - `.evalpin/` and the files in it must not be symbolic links. A link is an error (exit 2).
+  On Windows, this protection is for links that are in the path before evalpin starts. A program that changes the
+  path while evalpin opens the file can defeat it.
 
 ## Config file
 
