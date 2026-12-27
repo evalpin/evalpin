@@ -21,6 +21,8 @@ The judge sees only the last `user` message, the reply, and the `expected` text 
 - **Grade one property.** Use two graders for two properties. Then the output shows which one became worse.
 - **Describe each score.** Use a small `scale`, and write one line for each number. If you cannot describe the
   difference between a 3 and a 4, the judge must guess it.
+- **For a yes or no question, use `scale: 2`.** Then 1 is "no" with the score 0, and 2 is "yes" with the score 1. The
+  score of the grader is the part of the replies that are good, and [the 1/n rule](how-it-works.md#the-1n-rule) applies.
 - **Describe what a person can see in the reply.** Do not use a word such as "good" or "helpful" alone.
 - **Say what has no effect,** for example the length or the style.
 - **Do not ask for a format of the answer.** evalpin tells the judge to give a JSON object with a score and a reason.
