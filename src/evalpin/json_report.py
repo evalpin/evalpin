@@ -12,7 +12,7 @@ from typing import Final
 
 import evalpin
 from evalpin import errors, report
-from evalpin.check_result import CheckResult, NoteKind, StaleRecording
+from evalpin.check_result import CheckResult, GradeChange, NoteKind, StaleRecording
 from evalpin.recordings import (
     EDITED_BY_HAND,
     KEY_VERSION_CHANGED,
@@ -36,6 +36,7 @@ REASONS: Final = {
     NO_VALID_GRADE: "no_valid_grade",
 }
 UNREADABLE: Final = "unreadable"
+MAX_REASON: Final = 200
 
 type _Json = int | str | Sequence[_Json] | Mapping[str, _Json] | None
 
@@ -106,6 +107,19 @@ def _stale(item: StaleRecording) -> _Json:
     }
 
 
+def _grade_change(item: GradeChange) -> _Json:
+    reason = item.after.reason
+    return {
+        **_case(item.label),
+        "compared_with": item.cause.replace(" ", "_"),
+        "base_points": item.before,
+        "points": item.after.points,
+        "scale": item.after.scale,
+        # Redact before the cut: a half of a key is still a secret.
+        "reason": None if reason is None else errors.redact(reason)[:MAX_REASON],
+    }
+
+
 def render(result: CheckResult) -> bytes:
     """Return the report of a run that has a result."""
     return _to_bytes(
@@ -130,6 +144,13 @@ def render(result: CheckResult) -> bytes:
                 {"path": c.project_path, "change": report.status_word(c.status)}
                 for c in result.changed
             ],
+            "changed_grades": None
+            if result.changed is None
+            else {
+                "count": result.grades.files,
+                "not_compared": result.grades.not_compared,
+                "changes": [_grade_change(item) for item in result.grades.changes],
+            },
             "orphans": result.orphans,
             "warnings": [n.text for n in result.notes if n.kind is NoteKind.WARNING],
             "notices": [n.text for n in result.notes if n.kind is NoteKind.NOTICE],
