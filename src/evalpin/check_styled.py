@@ -40,6 +40,7 @@ from evalpin.check_text import (
     reason_text,
     result_text,
     stale_groups,
+    step_text,
 )
 from evalpin.paint import BAD, BOLD, GOOD, NEUTRAL, OLD, SOFT, Tone, style
 from evalpin.recordings import EDITED_BY_HAND, KEY_VERSION_CHANGED, REQUEST_CHANGED
@@ -292,6 +293,8 @@ def _score_rows(result: CheckResult, width: int) -> list[Text]:
         rows.append(row)
         if _has_more_limits(item):
             rows += [Text(" " * first + x, SOFT) for x in wrap(_limits(item), width - first)]
+        if (step := step_text(item)) is not None:
+            rows += [Text(" " * first + x) for x in wrap(step, width - first)]
     return rows
 
 
@@ -554,6 +557,8 @@ def _log_scores(result: CheckResult) -> list[Text]:
         if item.max_drop_skipped:
             row.append(f"  max_drop is not checked: {item.not_compared}")
         rows.append(row)
+        if (step := step_text(item)) is not None:
+            rows.append(Text(" " * first + step))
     return rows
 
 

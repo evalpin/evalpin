@@ -235,7 +235,8 @@ Use both. Ten pull requests can each make a small drop that `max_drop` permits. 
 ### The 1/n rule
 
 `exact`, `contains`, and `regex` give 0 or 1 for each case. In a suite with n cases, one changed case moves the score
-by 1/n. So a `max_drop` below 1/n fails when only one case becomes wrong.
+by 1/n. So a `max_drop` below 1/n fails when only one case becomes wrong. If the gate fails with such a
+`max_drop`, `check` says it.
 
 With a `scale` above 2, a judge has more than two possible scores, so its steps are smaller. The reference has
 [the size of a step](reference.md#gate-of-a-judge).

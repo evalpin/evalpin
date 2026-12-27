@@ -980,7 +980,10 @@ def test_deeply_nested_yaml_is_reported(tmp_path: Path) -> None:
     text = "version: 1\nx: " + "[" * 5000 + "]" * 5000
     issue = single_issue(load_error(write_project(tmp_path, text)))
     assert issue.path == ""
-    assert issue.problem == "the file is nested too deeply. Use fewer nested levels."
+    # The file and the first 63 brackets are the 64 permitted levels.
+    assert issue.problem == (
+        "line 2, column 67: the file is nested too deeply. Use at most 64 nested levels."
+    )
 
 
 @pytest.mark.parametrize("value", ["0", "-5"])

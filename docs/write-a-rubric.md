@@ -176,8 +176,9 @@ Replace the provider `judge` with a real one, and write a spend cap in [`live`](
 [Reference](reference.md#providers) has the keys of a provider and the rules for the API key.
 
 - Use a different model for the judge than for the replies if you can. A model can prefer its own text.
-- Set `max_tokens` in the `params` of the judge. The judge writes only a number and one sentence, but a model that
-  thinks before it answers needs more.
+- Set the output limit in the `params` of the judge: `max_completion_tokens`, or
+  [`max_tokens`](reference.md#params) if your provider knows only this name. The judge writes only a number and one
+  sentence, but a model that thinks before it answers needs much more.
 - The provider of the judge gets the last `user` message, the `expected` text, and the reply of each case.
 - We tested `llm-rubric` with scripted replies and with a local server, and not with a real model. Read the first
   grades of your judge with care.
