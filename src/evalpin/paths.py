@@ -68,6 +68,7 @@ def read_bytes_nofollow(path: Path) -> bytes:
         | getattr(os, "O_NOFOLLOW", 0)
         | getattr(os, "O_NONBLOCK", 0)
         | getattr(os, "O_CLOEXEC", 0)
+        | getattr(os, "O_BINARY", 0)  # Windows
     )
     try:
         fd = os.open(path, flags)
@@ -133,7 +134,9 @@ def atomic_write_bytes(path: Path, data: bytes) -> None:
     temp = path.parent / f".{path.name}.{secrets.token_hex(8)}.tmp"
     fd: int | None = None
     try:
-        fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+        # Without O_BINARY, Windows writes "\r\n" for each line end.
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+        fd = os.open(temp, flags, 0o666)
         _write_all(fd, data)
         os.fsync(fd)
         closing, fd = fd, None

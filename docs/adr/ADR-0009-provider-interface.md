@@ -62,8 +62,9 @@ Bad:
 ## State on 2026-12-20
 
 - The decision is in the code. The interface also has a method `close()`, which the first text did not have.
-- evalpin does not use the first group of errors yet, because it has no retries. Each failed call stops the run
-  with exit 5 ([#94](https://github.com/evalpin/evalpin/issues/94)).
+- Added on 2026-12-26: `record` makes a call again after two errors of the first group, HTTP 429 and 5xx
+  ([#94](https://github.com/evalpin/evalpin/issues/94)). After a timeout or a failed connection, the run stops with
+  exit 5.
 - evalpin refuses params that it cannot support, for example `stream`, `n`, and `tools`. The reference has
   [the full list](../reference.md#params).
 - The tests use simulated HTTP replies. One manual test used a real provider: the Claude API through its

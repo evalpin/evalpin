@@ -16,6 +16,7 @@ from evalpin.messages import Usage
 from evalpin.record_events import (
     CallDone,
     CallFailed,
+    CallRetried,
     CallsEnded,
     CallStarted,
     LiveProvider,
@@ -141,7 +142,7 @@ def test_a_complete_run_in_a_terminal(width: int) -> None:
     assert " ".join(words("".join(parts))) == " ".join(
         [
             "evalpin record  3 calls",
-            "highest possible cost $0.04, spend cap $0.05",
+            "highest possible cost $0.04 with no retry, spend cap $0.05",
             "provider acme: host api.example.com, key from providers.acme.api_key_env",
             "✓ DONE  3 of 3 recordings are written. The cost is $0.03 of $0.05.",
             "✓ qa  3 of 3 recordings  30 in, 6 out  $0.03",
@@ -160,7 +161,7 @@ def test_a_stopped_run_shows_each_suite_and_the_cost_of_the_failed_call() -> Non
         "✕ STOP  1 of 5 recordings are written.",  # the error comes after it
         "✕ qa  1 of 3 recordings  10 in, 2 out  $0.02",
         "· triage  0 of 2 recordings  no usage  $0.00",
-        "qa/c-2 has no recording. The total has $0.01 for this call.",
+        "qa/c-2 has no recording. The total has $0.01 for this case.",
         "result: exit 5 PROVIDER_ERROR (1 of 5 recordings written, 2 calls, $0.02)",
     ]
     assert words("\n".join(output.error_lines(DOWN))) == [
@@ -202,6 +203,13 @@ def test_the_error_is_one_plain_line_if_stderr_is_not_a_terminal() -> None:
             "You stopped the run. Run record again to continue.",
         ),
         (
+            [replace(plan(("qa", 3)), dry_run=True)],
+            0,
+            None,
+            "The run made no call.",
+            "This was a dry run. It wrote no file.",
+        ),
+        (
             STOPPED,
             70,
             None,
@@ -221,6 +229,18 @@ def test_the_two_sentences(
     log = words("\n".join(lines))
     assert next(line for line in log if line.endswith(title))
     assert text in log
+
+
+def test_a_dry_run_has_only_the_plan_and_the_result() -> None:
+    parts: list[str] = []
+    run(terminal(parts, 100), [replace(plan(("qa", 3), cap=None), dry_run=True)], 0, None)
+    assert words("".join(parts)) == [
+        "evalpin record  3 calls",
+        "highest possible cost $0.04 with no retry, no spend cap",
+        "provider acme: host api.example.com, key from providers.acme.api_key_env",
+        "✓ DONE  The run made no call. This was a dry run. It wrote no file.",
+        "result: exit 0 OK (dry run, 3 calls, at most $0.04 with no retry)",
+    ]
 
 
 def test_ctrl_c_with_all_names_both_ways_to_go_on() -> None:
@@ -276,6 +296,80 @@ def test_the_live_line_shows_the_call_and_the_cost_until_now() -> None:
     assert screen_text(parts).split("\n")[-1] == (
         f"  call 2 of 3  {'━' * 6}{'─' * 14}  spent $0.01 of $0.05  qa/c-2"
     )
+
+
+RETRIED: Final = CallRetried("qa", "c-2", 503, 1, 3, 2, CENT, CENT * 2)
+
+
+@pytest.mark.parametrize("width", WIDTHS)
+def test_the_live_line_shows_the_wait_before_a_retry(width: int) -> None:
+    parts: list[str] = []
+    output = terminal(parts, width)
+    for event in [plan(("qa", 3)), *calls("qa", 1, 1), CallStarted("qa", "c-2"), RETRIED]:
+        output.show(event)
+    line = re.sub("[━─]+ *", "", screen_text(parts).split("\n")[-1])
+    name = "…c-2" if width == 72 else "qa/c-2"
+    assert line == f"  call 2 of 3  spent $0.02 of $0.05  HTTP 503, retry 1 of 3 in 2 s  {name}"
+    output.show(CallStarted("qa", "c-2"))
+    assert "retry" not in screen_text(parts).split("\n")[-1]
+
+
+@pytest.mark.parametrize(
+    ("costs", "money", "text"),
+    [
+        ([CENT, CENT, D(0)], "$0.04", "The total has $0.02 for this case."),
+        ([CENT, CENT], "$0.04", "The total has $0.02 for this case."),
+        ([D(0), D(0)], "$0.02", "The provider bills nothing for this case."),
+    ],
+    ids=["5xx-5xx-429", "5xx-5xx", "429-429"],
+)
+def test_the_money_of_a_failed_case_has_all_its_attempts(
+    costs: list[Decimal], money: str, text: str
+) -> None:
+    """Case c-1 has a retry with a cost too. The row has this cost, but the text for c-2 has not."""
+    events: list[RecordEvent] = [
+        plan(("qa", 3)),
+        CallStarted("qa", "c-1"),
+        CallRetried("qa", "c-1", 503, 1, 3, 2, CENT, CENT),
+        CallStarted("qa", "c-1"),
+        CallDone("qa", "c-1", Usage(10, 2), CENT, CENT * 2),
+    ]
+    spent = CENT * 2
+    for n, cost in enumerate(costs, start=1):
+        spent += cost
+        events.append(CallStarted("qa", "c-2"))
+        if n < len(costs):
+            events.append(CallRetried("qa", "c-2", 503, n, 3, 2, cost, spent))
+        else:
+            events.append(CallFailed("qa", "c-2", cost, spent))
+    parts: list[str] = []
+    run(terminal(parts, live=False), [*events, CallsEnded()], 5, DOWN)
+    shown = words("".join(parts))
+    row = next(line for line in shown if "of 3 recordings" in line and "qa " in line)
+    assert row.endswith(money), shown
+    assert f"qa/c-2 has no recording. {text}" in shown
+
+
+def test_a_stop_in_the_first_wait_marks_the_suite() -> None:
+    """The suite has a call, so its mark is the one of the stop, and not the point of no call."""
+    parts: list[str] = []
+    events: list[RecordEvent] = [
+        plan(("qa", 2), ("triage", 1)),
+        CallStarted("qa", "c-2"),
+        RETRIED,
+        CallsEnded(),
+    ]
+    run(terminal(parts, live=False), events, 130, None)
+    rows = [line.split()[:2] for line in words("".join(parts))]
+    assert [row for row in rows if row[-1] in ("qa", "triage")] == [["◷", "qa"], ["·", "triage"]]
+
+
+def test_a_retry_counts_as_a_call_and_has_a_line_in_a_log() -> None:
+    events = [plan(("qa", 1)), CallStarted("qa", "c-2"), RETRIED, *calls("qa", 1, 1), CallsEnded()]
+    lines: list[str] = []
+    run(LogOutput(lines.append), events, 0, None)
+    assert "RETRY  qa/c-2  HTTP 503, retry 1 of 3 in 2 s  $0.01" in words("\n".join(lines))
+    assert plain(lines[-1])[-1].endswith("(1 of 1 recording written, 2 calls, $0.01)")
 
 
 @pytest.mark.parametrize("width", WIDTHS)
@@ -356,7 +450,7 @@ def test_the_log_has_one_line_for_each_call() -> None:
     run(LogOutput(lines.append), [*STOPPED[:-1], Warned("provider acme"), CallsEnded()], 5, DOWN)
     assert plain("\n".join(lines)) == [
         "evalpin record  5 calls",
-        "highest possible cost $0.04, spend cap $0.05",
+        "highest possible cost $0.04 with no retry, spend cap $0.05",
         "provider acme: host api.example.com, key from providers.acme.api_key_env",
         "",
         " \u2713  qa/c-1      10 in, 2 out  $0.01",

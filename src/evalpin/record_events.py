@@ -44,6 +44,7 @@ class Planned:
     worst_case_usd: Decimal
     cap_usd: Decimal | None
     replace_all: bool = False
+    dry_run: bool = False  # the run stops here
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,6 +62,20 @@ class CallDone:
     suite: str
     case_id: str
     usage: Usage | None
+    cost_usd: Decimal
+    spent_usd: Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class CallRetried:
+    """One attempt failed, and the next one comes after a wait. ``retry`` is its number."""
+
+    suite: str
+    case_id: str
+    status: int
+    retry: int
+    retries: int
+    wait_s: int
     cost_usd: Decimal
     spent_usd: Decimal
 
@@ -95,4 +110,6 @@ class Scored:
     changed: bool
 
 
-type RecordEvent = Planned | CallStarted | CallDone | CallFailed | Warned | CallsEnded | Scored
+type RecordEvent = (
+    Planned | CallStarted | CallDone | CallRetried | CallFailed | Warned | CallsEnded | Scored
+)

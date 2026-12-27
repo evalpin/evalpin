@@ -182,6 +182,7 @@ evalpin does not delete these files. Delete them yourself, for example with `git
 | `--max-cost USD` | `live.max_cost_usd` | The spend cap of this run, for example `1.50`. More than 0. |
 | `--max-calls N` | `live.max_calls`, or 1000 | The call cap of this run. 1 or more. |
 | `--all` | Off | Replace every recording of the selected suites, also the fresh ones. |
+| `--dry-run` | Off | Print the number of calls and their highest possible cost. Make no call and write no file. |
 | `--help` | None | Print the help and stop. |
 
 - `record` does not call the provider for a fresh recording. To get new replies for the same requests, use
@@ -196,18 +197,23 @@ evalpin does not delete these files. Delete them yourself, for example with `git
   request first.
 - The two caps are in [Live](#live). A run that reaches a cap stops with exit 4. See
   [how to continue](#exit-codes).
+- `--dry-run` needs no API key and no spend cap. If there is a spend cap and the highest possible cost is above
+  it, the exit code is 4. A dry run does not test the key, the [permitted hosts](#providers), the call cap, or
+  the permission to write. So a usual run can still stop before its first call.
 - `record` does not apply the gate. Run `evalpin check` after it.
 
 The output has these parts:
 
-- The number of calls. With a spend cap, there is also the highest possible cost of all calls. Each provider
-  that gets a key has a line with its host.
-- A line for each call. `DONE` shows the tokens and the cost. `STOP` shows a call that gave no recording. Its
-  cost is what the provider can bill for it.
+- The number of calls. With a spend cap or `--dry-run`, there is also the highest possible cost of all calls. Each
+  provider that gets a key in a usual run has a line with its host.
+- A line for each attempt. `DONE` shows the tokens and the cost. `RETRY` shows a failed attempt, and the wait
+  before the next one. `STOP` shows a call that gave no recording. The cost of a failed attempt is what the
+  provider can bill for it.
 - The total, each score, and the next step.
 - The last line, for example `result: exit 4 BUDGET_EXCEEDED (3 of 10 recordings written, 3 calls, $0.0004)`.
   The recordings that a stopped run wrote stay. An error goes to stderr. If an error occurs before the
-  first part, there is no last line.
+  first part, there is no last line. After `--dry-run` the line is, for example,
+  `result: exit 0 OK (dry run, 10 calls, at most $0.0039 with no retry)`.
 
 In a terminal with color, one line shows the current call and the cost, and each suite has one row. The
 table with the forms of the output is in [evalpin check](#evalpin-check), and it also applies to `record`.
@@ -294,6 +300,7 @@ providers:
 live:
   max_cost_usd: 0.50
   max_calls: 200
+  retries: 3
   timeout_s: 30
 
 suites:
@@ -419,10 +426,12 @@ These limits apply to `record` only.
 |-----|----------|------|
 | `max_cost_usd` | No | The spend cap of one run in USD. More than 0. `--max-cost` replaces it. |
 | `max_calls` | No | The call cap of one run. 1 or more. Default: 1000. `--max-calls` replaces it. |
+| `retries` | No | The number of [retries](#retries) after a failed attempt. 0 to 10. 0 turns them off. Default: 3. |
 | `timeout_s` | No | The maximum time of one call in seconds. More than 0, and not more than 2147483 (24 days). Default: 60. |
 
 A run that calls an `openai-compatible` provider needs all these items. If one is missing, `record`
-makes no call (exit 2).
+makes no call (exit 2). With `--dry-run`, the spend cap, the API key, and a permitted
+host are not necessary.
 
 - A spend cap.
 - `max_tokens` or `max_completion_tokens` in `params`, 1 or more. If both are set, the cost
@@ -442,6 +451,18 @@ then. If the result is above the cap, it stops (exit 4).
 
 The spend cap needs a provider that obeys the output limit. If a provider ignores `max_tokens`, one
 call can cost more than the cap.
+
+#### Retries
+
+After HTTP 429 or a 5xx error, `record` waits and makes the call again. HTTP 501 is an exception. The waits are 2, 4,
+8, 16, and then 30 seconds. `record` does not use the header `Retry-After`. After each other error, for example
+HTTP 401, a timeout, or a failed connection, the run stops with exit 5.
+
+- A retry can cost money. An attempt with a 5xx error adds its worst-case cost, because the provider can bill it. An
+  attempt with HTTP 429 adds 0.
+- The highest possible cost at the start does not include retries. But the two caps apply to all attempts together.
+  `record` looks at them before each wait. If a cap does not permit the next attempt, the run stops at once (exit 4).
+- To turn retries off, set `retries: 0`.
 
 ### Suites
 
@@ -772,7 +793,7 @@ All numbers in this file are integers. The keys are sorted, and the indent is 2 
 | 2 | `USAGE_ERROR` | `check`, `record` | You can correct the problem. See the list below. |
 | 3 | `STALE` | `check` | A recording is stale or missing, or the score file does not match the recordings. Run `evalpin record` and commit the result. |
 | 4 | `BUDGET_EXCEEDED` | `record` | The worst-case cost is above the spend cap, or the run reached the spend cap or the call cap. With `--all`: the call cap is below the number of cases. |
-| 5 | `PROVIDER_ERROR` | `record` | A call failed, or evalpin cannot store the reply. evalpin does not retry a call. |
+| 5 | `PROVIDER_ERROR` | `record` | A call failed, also after its [retries](#retries), or evalpin cannot store the reply. |
 | 70 | `INTERNAL_ERROR` | `check`, `record` | evalpin has a bug. The message shows where to report it. |
 | 130 | None | `check`, `record` | You stopped the run with Ctrl-C. |
 
@@ -796,11 +817,15 @@ Causes of exit 2:
 - `record` cannot write a file, or a folder in the path of `--config` is a [symbolic link](#evalpin-record).
 
 After exit 4, exit 5, or Ctrl-C, the complete recordings stay, and the score file does not change. Run
-`evalpin record` again to continue. It makes calls only for the other cases. 
+`evalpin record` again to continue. It makes calls only for the other cases.
 After a stop with `--all`, the recordings that the run did not reach are the old ones. Then there are two ways:
 
 - Run `evalpin record` to continue with the stale and missing cases. It keeps the old recordings that are fresh.
 - Run `evalpin record --all` to start again. It makes each call again, also for the recordings that are new.
+
+If the system stops the process in the middle of a write, a temporary file can stay, for example
+`.evalpin/recordings/math/.q-1.json.0123456789abcdef.tmp`. evalpin does not read it, and each recording is still
+complete. Delete this file, so that you do not commit it.
 
 The provider can give no reply text for a case at each run, for example because of a refusal. Then `record`
 stops at this case each time (exit 5), and the provider can bill each call. Move the case to the end of the
