@@ -381,7 +381,7 @@ def test_the_next_step_names_no_rubric_if_a_different_grader_fails(
     record(config, [score(5), score(5)])
     code, text = check(config, capsys)
     assert code == 1, text
-    assert "next: Correct the prompt, the model settings, or a wrong `expected` text. " in text
+    assert "next: Correct the prompt, the model settings, or the pattern. " in text
     assert "rubric" not in text
 
 

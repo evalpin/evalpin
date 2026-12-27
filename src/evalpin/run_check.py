@@ -31,6 +31,7 @@ from evalpin.check_result import (
     StaleRecording,
     SuiteResult,
     WeakerGate,
+    WeakerKind,
 )
 from evalpin.check_text import count, path_list, plain_lines
 from evalpin.config import (
@@ -659,6 +660,7 @@ def _suite_results(
             replies[files.suite.name],
             len(files.suite.judges),
             {j.id: grades.get((files.suite.name, j.id), {}) for j in files.suite.judges},
+            frozenset(g.id for g in files.suite.graders if g.type == "regex"),
         )
         for files in project.suites
     )
@@ -777,17 +779,24 @@ def _base_notes(
     return notes
 
 
-def _cases_notes(base: Base, gated: Sequence[GatedMetric]) -> list[Note]:
+def _cases_notes(
+    base: Base, gated: Sequence[GatedMetric], weaker: Sequence[WeakerGate]
+) -> list[Note]:
     """Return a note for each sign that the cases are not those of the base score.
 
-    Removed cases, easy new cases, and a changed ``expected`` value can all increase a score.
+    Removed cases, easy new cases, and a changed ``expected`` value can all increase a score. There
+    is no note about the number of cases if the removed cases in ``weaker`` explain it completely.
+    With new cases too, the note stays, because ``weaker`` does not show them.
     """
+    left = {item.suite: item.now for item in weaker if item.kind is WeakerKind.CASES}
     notes: list[Note] = []
     suites = {} if base.scores is None else base.scores.suites
     for metric in (item.metric for item in gated):
         suite = suites.get(metric.suite)
         entry = None if suite is None else suite.metrics.get(metric.grader_id)
-        if entry is not None and entry.case_count != metric.case_count:
+        if entry is None or left.get(metric.suite) == metric.case_count:
+            continue
+        if entry.case_count != metric.case_count:
             notes.append(
                 _warning(
                     f"{metric.suite}/{metric.grader_id}: the number of cases changed: "
@@ -998,7 +1007,7 @@ def collect(
             *_base_notes(base, gated, changed_parts),
             *_together_notes(project, gated, reply_changes, same_judge),
             *map(_warning, compared_grades.warnings),
-            *_cases_notes(base, gated),
+            *_cases_notes(base, gated, weaker or ()),
             *reply_notes,
             *weaker_notes,
             *_not_checked_notes(project, not_checked),

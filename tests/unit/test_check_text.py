@@ -25,7 +25,6 @@ from evalpin.check_result import (
     SuiteResult,
 )
 from evalpin.check_text import (
-    GATE_HINT,
     MAX_NAMES,
     case_names,
     changed_text,
@@ -112,7 +111,8 @@ def test_a_failed_metric_has_its_limits_the_failed_rules_and_the_wrong_replies()
         "       1 of 4 replies is wrong:",
         '         c-2  expected "yes"  got "no"',
         "",
-        f"next: {GATE_HINT}",
+        "next: Correct the prompt, the model settings, or a wrong `expected` text. "
+        "Then run `evalpin record`, and commit the files in .evalpin/.",
         "",
         "result: exit 1 GATE_FAILED (1 below min, 1 over max_drop)",
     ]
@@ -404,6 +404,17 @@ def test_a_reply_that_another_grader_lost_has_no_tag_in_this_metric() -> None:
     changes = (ReplyChange("qa/c-1", Move.WORSE, "a", "b", ("other-grader",)),)
     text = "\n".join(check_lines(replace(failed, reply_changes=changes)))
     assert 'expected "yes"  got "no"  now wrong' not in text
+
+
+@pytest.mark.parametrize("lost", ["exact", "second"])
+def test_a_reply_is_now_wrong_if_one_of_two_graders_lost_it(lost: str) -> None:
+    gate = GateUnits(9000, None)
+    metrics = [
+        gated(7500, gate=gate, grader_id=name, wrong=("c-1",)) for name in ("exact", "second")
+    ]
+    changes = (ReplyChange("qa/c-1", Move.WORSE, "a", "b", (lost,)),)
+    (reply,) = replace(result(*metrics), reply_changes=changes).wrong_replies
+    assert (reply.label, reply.now_wrong) == ("qa/c-1", True)
 
 
 def test_a_long_list_of_changed_replies_has_a_count() -> None:

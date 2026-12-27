@@ -229,12 +229,16 @@ def _limits(item: GatedMetric) -> str:
 
 @dataclass(frozen=True, slots=True)
 class _Wrong:
-    """A wrong reply of a metric that fails. Each text is safe. ``new``: it was right before."""
+    """A wrong reply of a metric that fails. Each text is safe. ``new``: it was right before.
+
+    ``expected`` or ``rule`` is empty if it does not apply.
+    """
 
     label: str
     input: str
     expected: str
     reply: str
+    rule: str
     new: bool
 
 
@@ -243,8 +247,9 @@ def _wrong_replies(result: CheckResult) -> list[_Wrong]:
         _Wrong(
             safe(item.label),
             safe(quoted(item.reply.input)),
-            "-" if item.reply.expected is None else safe(quoted(item.reply.expected)),
+            "" if item.expected is None else safe(quoted(item.expected)),
             safe(quoted(item.reply.text)),
+            ", ".join(item.rules),
             item.now_wrong,
         )
         for item in result.wrong_replies
@@ -408,22 +413,32 @@ def _reply_rows(result: CheckResult, width: int) -> list[Text]:
     left = max(cell_len(item.expected) for item in shown)
     right = max(cell_len(item.reply) for item in shown)
     tag = f"  {Move.WORSE}" if any(item.new for item in shown) else ""
-    free = room - name_width - left - right - 7 - len(tag)
+    rule_width = max(len(item.rule) for item in shown)
+    free = room - name_width - left - right - 7 - len(tag) - (rule_width + 2 if rule_width else 0)
     middle = min(max(cell_len(item.input) for item in shown), free)
     for item in shown:
         new = (tag if item.new else "", bad)
         if free >= 14:
             name = f"{cut_start(item.label, name_width):<{name_width}}  "
             row = Text.assemble(space, name, (f"{fill(item.input, middle)}  ", SOFT))
-            row.append(fill(item.expected, left), good).append(" → ", SOFT)
-            row.append(fill(item.reply, right) if item.new else item.reply, bad)
+            if left:
+                row.append(fill(item.expected or "-", left), good).append(" → ", SOFT)
+            row.append(fill(item.reply, right) if item.new or item.rule else item.reply, bad)
+            if item.rule:
+                row.append(f"  {fill(item.rule, rule_width) if item.new else item.rule}")
             rows.append(row.append(*new))
             continue
         name = cut_start(item.label, room - len(tag))
         rows.append(Text.assemble(space, name, new))
-        for word, text, color in (("expected", item.expected, good), ("reply", item.reply, bad)):
-            shorter = (cut(text, room - 12), color)
-            rows.append(Text.assemble(space, (f"  {word:<10}", SOFT), shorter))
+        texts = (
+            ("expected", item.expected, good),
+            ("reply", item.reply, bad),
+            ("rule", item.rule, ""),
+        )
+        for word, text, color in texts:
+            if text:
+                shorter = (cut(text, room - 12), color)
+                rows.append(Text.assemble(space, (f"  {word:<10}", SOFT), shorter))
     if len(wrong) > len(shown):
         rows.append(Text(f"{space}and {len(wrong) - len(shown)} more", SOFT))
     return rows
@@ -652,7 +667,8 @@ def _log_replies(result: CheckResult) -> list[Text]:
     for item in shown:
         tag = log_label("✕", BAD.log)
         name = (f" {item.label:<{name_width}}", bold)
-        texts = f"  expected {fill(item.expected, left)}  got {item.reply}"
+        want = f"  expected {fill(item.expected or '-', left)}" if left else ""
+        texts = f"{want}  got {item.reply}{f'  {item.rule}' if item.rule else ''}"
         rows.append(Text.assemble(tag, name, texts))
         if item.new:
             rows[-1].append("  ")

@@ -134,9 +134,47 @@ def test_no_change_gives_no_note(repo: Path) -> None:
     assert check(repo) == (0, [])
 
 
-def test_removed_cases_show_both_numbers(repo: Path) -> None:
+def test_removed_cases_are_only_in_the_section_gate_weakened(repo: Path) -> None:
     write_cases(repo / "cases/qa.jsonl", {"q-1": "ok", "q-2": "ok"})
     for name in ("q-3", "q-4"):  # so no orphan notice helps the reviewer
+        (repo / f".evalpin/recordings/qa/{name}.json").unlink()
+    record(repo)
+    assert check(repo) == (0, [CASES_CHANGED])
+    lines: list[str] = []
+    config = repo / "evalpin.yaml"
+    run_check(
+        config=config,
+        suites=(),
+        base_ref="origin/main",
+        report_md=None,
+        emit=lines.append,
+        environ={},
+    )
+    assert "       qa: 2 of 4 cases are removed: q-3, q-4" in lines
+
+
+def test_removed_and_new_cases_together_show_both_numbers(repo: Path) -> None:
+    """The section names only the removed case. So the warning must say that there are new ones."""
+    kept = {name: text for name, text in FOUR.items() if name != "q-4"}
+    write_cases(repo / "cases/qa.jsonl", kept | {"q-5": "ok", "q-6": "ok", "q-7": "ok"})
+    (repo / ".evalpin/recordings/qa/q-4.json").unlink()
+    record(repo)
+    assert check(repo) == (
+        0,
+        ["warning: qa/exact-answer: the number of cases changed: base 4, now 6", CASES_CHANGED],
+    )
+
+
+def test_removed_cases_with_no_gate_show_both_numbers(repo: Path) -> None:
+    """The section is only about gates, so the warning stays."""
+    config = repo / "evalpin.yaml"
+    text = config.read_text(encoding="utf-8")
+    config.write_text(text.replace(", gate: {min: 0.1, max_drop: 0.05}", ""), encoding="utf-8")
+    record(repo)
+    commit(repo, "no gate")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    write_cases(repo / "cases/qa.jsonl", {"q-1": "ok", "q-2": "ok"})
+    for name in ("q-3", "q-4"):
         (repo / f".evalpin/recordings/qa/{name}.json").unlink()
     record(repo)
     assert check(repo) == (
@@ -151,6 +189,58 @@ def test_added_cases_show_both_numbers(repo: Path) -> None:
     assert check(repo) == (
         0,
         ["warning: qa/exact-answer: the number of cases changed: base 4, now 5", CASES_CHANGED],
+    )
+
+
+def test_added_cases_with_a_weaker_limit_show_both_numbers(repo: Path) -> None:
+    """The section "Gate weakened" shows only the limit, so the warning stays.
+
+    The new limit is 5 units of 0.0001, and there are 5 cases. These numbers are not the same thing.
+    """
+    config = repo / "evalpin.yaml"
+    text = config.read_text(encoding="utf-8")
+    config.write_text(text.replace("min: 0.1,", "min: 0.0005,"), encoding="utf-8")
+    write_cases(repo / "cases/qa.jsonl", FOUR | {"q-5": "ok"})
+    record(repo)
+    assert check(repo) == (
+        0,
+        ["warning: qa/exact-answer: the number of cases changed: base 4, now 5", CASES_CHANGED],
+    )
+
+
+def test_a_removed_case_with_a_weaker_limit_is_only_in_the_section(repo: Path) -> None:
+    config = repo / "evalpin.yaml"
+    text = config.read_text(encoding="utf-8")
+    config.write_text(text.replace("min: 0.1,", "min: 0.05,"), encoding="utf-8")
+    write_cases(repo / "cases/qa.jsonl", {k: v for k, v in FOUR.items() if k != "q-4"})
+    (repo / ".evalpin/recordings/qa/q-4.json").unlink()
+    record(repo)
+    assert check(repo) == (0, [CASES_CHANGED])
+
+
+def test_the_section_of_one_suite_does_not_hide_the_warning_of_a_different_one(repo: Path) -> None:
+    """Both suites go from 4 cases to 3. Only ``qa`` has a gate, so only ``qa`` is in the section."""
+    write_config(repo, {"qa": "cases/qa.jsonl", "two": "cases/two.jsonl"})
+    config = repo / "evalpin.yaml"
+    before, _, after = config.read_text(encoding="utf-8").rpartition(
+        ", gate: {min: 0.1, max_drop: 0.05}"
+    )
+    config.write_text(before + after, encoding="utf-8")
+    write_cases(repo / "cases/two.jsonl", FOUR)
+    record(repo)
+    commit(repo, "two suites")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    for name in ("qa", "two"):
+        write_cases(repo / f"cases/{name}.jsonl", {k: v for k, v in FOUR.items() if k != "q-4"})
+        (repo / f".evalpin/recordings/{name}/q-4.json").unlink()
+    record(repo)
+    assert check(repo) == (
+        0,
+        [
+            "warning: two/exact-answer: the number of cases changed: base 4, now 3",
+            CASES_CHANGED,
+            "notice: cases file changed: cases/two.jsonl",
+        ],
     )
 
 
