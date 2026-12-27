@@ -278,15 +278,15 @@ compares each reply with the reply on the base branch, and shows the texts that 
 
 | Word | Meaning |
 |------|---------|
-| `now wrong` | A grader gives the new reply a lower score than the old reply. |
-| `lower grade` | A [judge](#llm-rubric) gives the new reply fewer points, and no other grader gives a lower score. |
+| `now wrong` | A grader that is not a judge gives the new reply a lower score than the old reply. |
+| `lower grade` | A [judge](#llm-rubric) gave the new reply fewer points, and no other grader gives a lower score. |
 | `same result` | The text is different, but no score changed. |
-| `higher grade` | A judge gives the new reply more points, and no other score changed. |
+| `higher grade` | A judge gave the new reply more points, and no other score changed. |
 | `now right` | A grader gives the new reply a higher score, and no grader gives it a lower score. |
 
-The graders and the cases of this run score both replies. The words have no effect on the exit code. The
-output has the replies that are `now wrong` first. It does not show a reply again that is in the list of a
-failed metric.
+The graders and the cases of this run score both replies. For a judge, `check` compares the two recorded grades.
+The words have no effect on the exit code. The output has the replies that are `now wrong` first. It does not
+show a reply again that is in the list of wrong replies of a failed metric.
 
 ### Changed grades
 
