@@ -55,7 +55,8 @@ _NEED_EXPECTED: Final = frozenset({"exact", "contains"})
 
 
 class _Model(BaseModel):
-    model_config = ConfigDict(strict=True, extra="forbid", frozen=True)
+    # An error must not show the input: a user can paste a key into a file.
+    model_config = ConfigDict(strict=True, extra="forbid", frozen=True, hide_input_in_errors=True)
 
 
 class FakeRule(_Model):
@@ -499,13 +500,16 @@ def _key_text(node: yaml.Node) -> str:
 
 
 def load_yaml(text: str, display: str) -> object:
-    """Parse YAML text with the strict rules. Raise ``ConfigError`` for a bad file."""
+    """Parse YAML text with the strict rules. Raise ``ConfigError`` for a bad file.
+
+    The errors of PyYAML show a part of the line, and a key can be in it. So they are not the cause.
+    """
     try:
         return yaml.load(text, Loader=_StrictLoader)  # noqa: S506  # SafeLoader subclass
     except _StrictError as exc:
         mark = exc.problem_mark
         where = f"line {mark.line + 1}, column {mark.column + 1}: " if mark is not None else ""
-        raise ConfigError([_issue(display, "", f"{where}{exc.problem}")]) from exc
+        raise ConfigError([_issue(display, "", f"{where}{exc.problem}")]) from None
     except yaml.YAMLError as exc:
         if isinstance(exc, yaml.MarkedYAMLError) and exc.problem_mark is not None:
             mark = exc.problem_mark
@@ -513,11 +517,11 @@ def load_yaml(text: str, display: str) -> object:
         else:
             detail = str(exc).splitlines()[0] if str(exc) else "unknown error"
         message = f"the file is not valid YAML: {detail}. Correct the YAML syntax."
-        raise ConfigError([_issue(display, "", message)]) from exc
+        raise ConfigError([_issue(display, "", message)]) from None
     except (ValueError, OverflowError) as exc:
         first = str(exc).splitlines()[0] if str(exc) else "unknown error"
         message = f"the file is not valid YAML: {first}. Correct the YAML syntax."
-        raise ConfigError([_issue(display, "", message)]) from exc
+        raise ConfigError([_issue(display, "", message)]) from None
 
 
 def format_loc(loc: tuple[int | str, ...]) -> str:
