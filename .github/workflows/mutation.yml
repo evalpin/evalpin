@@ -33,6 +33,8 @@ jobs:
             modules: run_check
           - group: base
             modules: baseref grade_changes weaker_gate
+          - group: record
+            modules: render run_record urls
           - group: score
             modules: >-
               graders.deterministic graders.rubric keys ledger messages recordings scorefile scoring stale strict_json

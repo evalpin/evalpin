@@ -12,17 +12,32 @@ ROOT: Final = Path(__file__).resolve().parents[2]
 PACKAGE: Final = ROOT / "src" / "evalpin"
 
 # If a new module decides a result, an exit code, a key, or a cost, put it in a group of
-# .github/workflows/mutation.yml and in only_mutate of pyproject.toml. If not, put it here.
+# .github/workflows/mutation.yml and in only_mutate of pyproject.toml. If not, put it here, with the reason.
 LEFT_OUT: Final = {
-    # They make text or call other modules.
-    *("__init__", "__main__", "check_result", "check_styled", "check_text", "cli", "json_report"),
-    *("graders.__init__", "paint", "record_events", "record_styled", "record_text", "report"),
-    *("report_files", "run_init", "styled"),
-    # Most of the code is the text of the errors.
-    "errors",
-    # They write files, start a process, or call a provider. Their faults need slow tests.
-    *("paths", "providers.__init__", "providers.fake", "providers.openai_compat", "record_prune"),
-    *("regex_child", "regex_process", "render", "run_record", "urls"),
+    "__init__": "has only the version",
+    "__main__": "only starts cli",
+    "check_result": "is data: run_check decides what is in it",
+    "check_styled": "makes text",
+    "check_text": "makes text",
+    "cli": "reads the options and calls the other modules",
+    "errors": "is mostly the text of the errors",
+    "graders.__init__": "only selects the grader",
+    "json_report": "writes the values that run_check found",
+    "paint": "makes text",
+    "paths": "writes files: its faults need tests that change the file system",
+    "providers.__init__": "has only the types and the errors of a provider",
+    "providers.fake": "is only for the tests and the demo",
+    "providers.openai_compat": "makes HTTP calls: its faults need tests with a server and a time limit",
+    "record_events": "is data and text: run_record decides what is in it",
+    "record_prune": "deletes files: a fault could delete other files",
+    "record_styled": "makes text",
+    "record_text": "makes text",
+    "regex_child": "runs in a second process, which has no mutmut",
+    "regex_process": "starts a process: a fault can remove its time limit",
+    "report": "makes text",
+    "report_files": "writes files: its faults need tests that change the file system",
+    "run_init": "copies the example project",
+    "styled": "makes text",
 }
 
 

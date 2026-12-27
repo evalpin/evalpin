@@ -184,8 +184,9 @@ only_mutate = [
   "src/evalpin/baseref.py", "src/evalpin/config.py", "src/evalpin/grade_changes.py",
   "src/evalpin/graders/deterministic.py", "src/evalpin/graders/rubric.py", "src/evalpin/keys.py",
   "src/evalpin/ledger.py", "src/evalpin/messages.py", "src/evalpin/recordings.py",
-  "src/evalpin/run_check.py", "src/evalpin/scorefile.py", "src/evalpin/scoring.py",
-  "src/evalpin/stale.py", "src/evalpin/strict_json.py", "src/evalpin/weaker_gate.py",
+  "src/evalpin/render.py", "src/evalpin/run_check.py", "src/evalpin/run_record.py",
+  "src/evalpin/scorefile.py", "src/evalpin/scoring.py", "src/evalpin/stale.py",
+  "src/evalpin/strict_json.py", "src/evalpin/urls.py", "src/evalpin/weaker_gate.py",
 ]
 also_copy = ["examples", "docs", "README.md"]
 # "string.wrap" already changes each text.
