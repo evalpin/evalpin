@@ -28,7 +28,7 @@ FILES = [
     "prompts/qa.yaml",
 ]
 TITLE = "evalpin check  1 suite, 4 cases, no base branch"
-NO_CALLS = "result: exit 0 OK (0 of 0 recordings written, 0 calls, $0.00)"
+NO_CALLS = "result: exit 0 OK (4 recordings are fresh, 0 calls, $0.00)"
 
 
 def run(folder: Path, *args: str) -> tuple[int, list[str], str]:

@@ -18,7 +18,7 @@ from evalpin.run_check import Evaluation, evaluate
 from evalpin.run_record import RecordResult, run_record
 
 _RULES = {"q-1": "one", "q-2": "two", "q-3": "three"}
-_NO_CALLS = "result: exit 0 OK (0 of 0 recordings written, 0 calls, $0.00)"
+_NO_CALLS = "result: exit 0 OK (4 recordings are fresh, 0 calls, $0.00)"
 
 
 def make_project(root: Path, *suites: str, gate: str = "{min: 0.7}") -> Path:
@@ -157,7 +157,7 @@ def test_suite_keeps_the_other_entries_and_a_removed_suite_goes(tmp_path: Path) 
         "",
         "next: Run `evalpin check`, then commit the files in .evalpin/.",
         "",
-        _NO_CALLS,
+        "result: exit 0 OK (1 recording is fresh, 0 calls, $0.00)",
     ]
     suites = scores(tmp_path)["suites"]
     assert suites["a"]["metrics"]["exact-answer"]["case_count"] == 1
@@ -213,7 +213,8 @@ def test_exit_5_writes_no_score_file(tmp_path: Path, monkeypatch: pytest.MonkeyP
     )
     # The same request can give the same reply, and the user pays for each one.
     assert info.value.fix == (
-        "Raise max_tokens or change the prompt. A new run calls the provider for this case again, "
+        "Raise the output limit (max_tokens or max_completion_tokens) or change the prompt. "
+        "A new run calls the provider for this case again, "
         "and you pay for the call again."
     )
     assert lines[2:] == [
