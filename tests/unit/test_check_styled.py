@@ -146,6 +146,16 @@ WEAKER: Final = replace(
         WeakerGate(WeakerKind.CASES, "qa", None, 40, 1, tuple(f"case-{n:02d}" for n in range(39))),
     ),
 )
+QUESTION: Final = "What is the capital of France, and since which year is it the capital?"
+PATTERN: Final = replace(  # each text of a row is too long for a terminal with 72 columns
+    EMPTY,
+    suites=(
+        replace(
+            suite(gate=GateUnits(9000, None), reply=Reply(QUESTION, None, "I do not know this.")),
+            patterns=frozenset({"exact"}),
+        ),
+    ),
+)
 ALL: Final = {
     "weaker": WEAKER,
     "above max": ABOVE,
@@ -156,6 +166,7 @@ ALL: Final = {
     "moved and failed": replace(FAIL, reply_changes=CHANGES),
     "pass": PASS,
     "fail": FAIL,
+    "pattern": PATTERN,
     "stale": STALE,
     "mismatch": MISMATCH,
     "skipped": SKIPPED,

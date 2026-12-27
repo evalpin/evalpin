@@ -43,14 +43,7 @@ MAX_REASON: Final = 120
 MAX_BLOCKS: Final = 3
 
 _THEN_RECORD: Final = "Then run `evalpin record`, and commit the files in .evalpin/."
-GATE_HINT: Final = (
-    f"Correct the prompt, the model settings, or a wrong `expected` text. {_THEN_RECORD}"
-)
-JUDGE_GATE_HINT: Final = (
-    "Correct the prompt, the model settings, the rubric, or a wrong `expected` text. "
-    f"{_THEN_RECORD}"
-)
-
+COMMIT_SCORES: Final = "Commit .evalpin/scores.json."
 WEAKER_HINT: Final = "A reviewer must accept this. It has no effect on the exit code."
 GRADE_HINT: Final = "`check` cannot find an edited grade. To check them, run `evalpin record --all` in a trusted place."
 
@@ -171,15 +164,27 @@ def plain_lines(result: CheckResult) -> list[str]:
 
 
 def next_step(result: CheckResult) -> str | None:
-    """Return what the author of the change must do, or ``None`` if the check passed."""
-    if result.fix is not None or not result.findings.gate_failed:
+    """Return what the author of the change must do, or ``None`` if there is nothing to do."""
+    if result.fix is not None:
         return result.fix
-    judged = any(
-        item.result == "FAIL" and item.metric.grader_id in suite.grades
-        for suite in result.suites
-        for item in suite.scored
-    )
-    return JUDGE_GATE_HINT if judged else GATE_HINT
+    if result.findings.gate_failed:
+        return _gate_hint(result)
+    return None if result.new_scores is None else COMMIT_SCORES
+
+
+def _gate_hint(result: CheckResult) -> str:
+    """Return what can be wrong. It names only what a grader that failed uses."""
+    parts = ["the prompt", "the model settings"]
+    failed = [
+        (s, x.metric.grader_id) for s in result.suites for x in s.scored if x.result == "FAIL"
+    ]
+    if any(grader in suite.grades for suite, grader in failed):
+        parts.append("the rubric")
+    if any(grader in suite.patterns for suite, grader in failed):
+        parts.append("the pattern")
+    if any(grader not in suite.patterns for suite, grader in failed):
+        parts.append("a wrong `expected` text")
+    return f"Correct {', '.join(parts[:-1])}, or {parts[-1]}. {_THEN_RECORD}"
 
 
 def result_text(result: CheckResult) -> str:
@@ -293,7 +298,7 @@ def failed_rules(item: GatedMetric, base_ref: str | None) -> list[str]:
 
 
 def _wrong_lines(result: CheckResult, suite: SuiteResult, item: GatedMetric) -> list[str]:
-    """Return the first wrong replies, each with the expected text."""
+    """Return the first wrong replies, each with the expected text or the rule of a ``regex``."""
     if item.metric.grader_id in suite.grades:
         return _low_lines(result, suite, item)
     wrong = result.wrong_cases(item)
@@ -306,11 +311,13 @@ def _wrong_lines(result: CheckResult, suite: SuiteResult, item: GatedMetric) -> 
     ]
     shown = wrong[:MAX_WRONG]
     width = max(map(len, shown))
+    rule = suite.rule(item)
     for case_id in shown:
         reply = suite.replies[case_id]
-        want = "" if reply.expected is None else f"  expected {quoted(reply.expected)}"
+        want = "" if rule or reply.expected is None else f"  expected {quoted(reply.expected)}"
+        why = f"  {rule}" if rule else ""
         move = f"  {Move.WORSE}" if case_id in lost else ""
-        lines.append(f"  {case_id:<{width}}{want}  got {quoted(reply.text)}{move}")
+        lines.append(f"  {case_id:<{width}}{want}  got {quoted(reply.text)}{why}{move}")
     if len(wrong) > len(shown):
         lines.append(f"  and {len(wrong) - len(shown)} more")
     return lines

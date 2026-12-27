@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -13,6 +14,9 @@ from pathlib import Path
 import pytest
 
 from evalpin import cli, regex_process
+from evalpin.check_styled import log_lines, terminal_lines
+from evalpin.check_text import plain_lines
+from evalpin.run_check import run_check
 
 needs_limits = pytest.mark.skipif(
     not regex_process.HAS_LIMITS, reason="this system has no limit for CPU time"
@@ -222,3 +226,104 @@ def test_ctrl_c_ends_the_process_of_the_pattern(project: Path) -> None:
     while is_running(child) and time.monotonic() < deadline:  # the system needs some time
         time.sleep(0.02)
     assert not is_running(child)
+
+
+def forms(project: Path, graders: str) -> dict[str, str]:
+    """Return the output of ``check`` in each form. Each reply is ``Paris``."""
+    config = CONFIG[: CONFIG.index("      - {id: g")].replace("REPLY", "Paris") + graders
+    (project / "evalpin.yaml").write_text(config, encoding="utf-8")
+    rows = (
+        {"id": f"q-{n}", "vars": {}, "expected": text} for n, text in ((1, "Paris"), (2, "Rome"))
+    )
+    (project / "c.jsonl").write_text("".join(json.dumps(x) + "\n" for x in rows), encoding="utf-8")
+    assert evalpin(project, "record").returncode == 0
+    page = project / "page.md"
+    found: dict[str, str] = {}
+    for name, form in {
+        "plain": plain_lines,
+        "wide": lambda result: terminal_lines(result, 100),
+        "small": lambda result: terminal_lines(result, 72),
+        "log": log_lines,
+    }.items():
+        lines: list[str] = []
+        run_check(
+            config=project / "evalpin.yaml",
+            suites=(),
+            base_ref=None,
+            report_md=page,
+            emit=lines.append,
+            environ={},
+            form=form,
+        )
+        found[name] = re.sub(r"\x1b\[[0-9;]*m", "", "\n".join(lines))
+    return found | {"report": page.read_text(encoding="utf-8")}
+
+
+THEN = "Then run `evalpin record`, and commit the files in .evalpin/."
+
+
+@pytest.mark.parametrize(
+    ("pattern", "gate", "text"),
+    [
+        ("^[a-z]+$", "{min: 1}", "does not match the pattern"),
+        ("^[a-z]+$", "{min: 1, max: 1}", "does not match the pattern"),
+        ("Par", "{max: 0}", "matches the pattern"),
+    ],
+)
+def test_a_wrong_reply_of_a_regex_names_the_pattern_and_not_the_expected_text(
+    project: Path, pattern: str, gate: str, text: str
+) -> None:
+    grader = f"      - {{id: g, type: regex, options: {{pattern: '{pattern}'}}, gate: {gate}}}\n"
+    found = forms(project, grader)
+    assert (
+        f'         q-1  got "Paris"  {text}\n         q-2  got "Paris"  {text}\n' in found["plain"]
+    )
+    assert f'- `qa/q-1`: got `"Paris"`, {text}\n' in found["report"]
+    for form in found.values():
+        assert form.count(text) == 2
+        assert '"Paris"' in form
+        assert "expected" not in form
+        assert "Rome" not in form
+    hint = f"Correct the prompt, the model settings, or the pattern. {THEN}"
+    assert f"next: {hint}" in found["plain"]
+    assert f"**Next:** {hint}" in found["report"]
+
+
+def test_with_a_failed_exact_grader_too_the_expected_text_is_there(project: Path) -> None:
+    graders = (
+        "      - {id: e, type: exact, gate: {min: 1}}\n"
+        "      - {id: g, type: regex, options: {pattern: '^[a-z]+$'}, gate: {min: 1}}\n"
+    )
+    found = forms(project, graders)
+    assert '         q-2  expected "Rome"  got "Paris"\n' in found["plain"]
+    assert '         q-2  got "Paris"  does not match the pattern\n' in found["plain"]
+    assert '- `qa/q-1`: got `"Paris"`, does not match the pattern\n' in found["report"]
+    line = '- `qa/q-2`: expected `"Rome"`, got `"Paris"`, does not match the pattern\n'
+    assert line in found["report"]
+    for name in ("wide", "small", "log"):
+        assert found[name].count("does not match the pattern") == 2
+        assert found[name].count('"Rome"') == 1
+    hint = "Correct the prompt, the model settings, the pattern, or a wrong `expected` text."
+    assert f"next: {hint} {THEN}" in found["plain"]
+
+
+def test_the_order_of_the_graders_does_not_change_the_facts(project: Path) -> None:
+    graders = (
+        "      - {id: g, type: regex, options: {pattern: '^[a-z]+$'}, gate: {min: 1}}\n"
+        "      - {id: e, type: exact, gate: {min: 1}}\n"
+    )
+    line = '- `qa/q-2`: expected `"Rome"`, got `"Paris"`, does not match the pattern\n'
+    assert line in forms(project, graders)["report"]
+
+
+@pytest.mark.parametrize("kind", ["exact", "contains"])
+def test_a_regex_that_passes_is_not_in_the_next_step(project: Path, kind: str) -> None:
+    graders = (
+        f"      - {{id: e, type: {kind}, gate: {{min: 1}}}}\n"
+        "      - {id: g, type: regex, options: {pattern: 'P'}, gate: {min: 1}}\n"
+    )
+    found = forms(project, graders)
+    assert '         q-2  expected "Rome"  got "Paris"\n' in found["plain"]
+    hint = "Correct the prompt, the model settings, or a wrong `expected` text."
+    assert f"next: {hint} {THEN}" in found["plain"]
+    assert "the pattern" not in "".join(found.values())

@@ -145,10 +145,11 @@ def _row(item: GatedMetric | UnscoredMetric, *, with_max: bool) -> str:
 
 
 def _wrong_line(item: WrongReply) -> str:
-    want = item.reply.expected
+    want = item.expected
     expected = "" if want is None else f"expected {code_span(quoted(want))}, "
+    got = ", ".join((f"got {code_span(quoted(item.reply.text))}", *item.rules))
     word = f" (**{Move.WORSE}**)" if item.now_wrong else ""
-    return f"- {code_span(item.label)}: {expected}got {code_span(quoted(item.reply.text))}{word}"
+    return f"- {code_span(item.label)}: {expected}{got}{word}"
 
 
 def _reply_line(item: ReplyChange) -> str:
