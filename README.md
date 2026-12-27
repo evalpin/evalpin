@@ -423,6 +423,8 @@ platform. Use it also when you write your evaluations in TypeScript or Go.
 
 ## Documentation
 
+- [Make your first suite](https://github.com/evalpin/evalpin/blob/main/docs/first-suite.md): from an
+  empty folder to a gate for your own prompt
 - [How evalpin works](https://github.com/evalpin/evalpin/blob/main/docs/how-it-works.md): the terms,
   the trust model, how to choose `min` and `max_drop`, and privacy
 - [Reference](https://github.com/evalpin/evalpin/blob/main/docs/reference.md): the config, the
