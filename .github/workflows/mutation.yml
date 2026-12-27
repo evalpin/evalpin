@@ -20,7 +20,7 @@ jobs:
     name: mutmut (${{ matrix.group }})
     if: github.event_name != 'schedule' || github.repository == 'evalpin/evalpin' # no weekly run in a fork
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ matrix.job-minutes || 90 }}
+    timeout-minutes: ${{ matrix.job-minutes || 120 }}
     strategy:
       fail-fast: false
       matrix:
@@ -29,8 +29,8 @@ jobs:
         include:
           - group: config
             modules: config # each test of check loads the config, so its faults need more time
-            limit: 90m
-            job-minutes: 120
+            limit: 120m
+            job-minutes: 150
           - group: run-check
             modules: run_check
           - group: base
@@ -44,7 +44,7 @@ jobs:
       contents: read
     env:
       MODULES: ${{ matrix.modules }}
-      LIMIT: ${{ matrix.limit || '60m' }}
+      LIMIT: ${{ matrix.limit || '90m' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

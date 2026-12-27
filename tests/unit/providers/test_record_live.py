@@ -649,7 +649,8 @@ def test_a_key_can_have_each_printable_character(
     assert fake_openai_server.requests[0].headers["authorization"] == f"Bearer {key}"
 
 
-@pytest.mark.parametrize("key", ["key\x7f", " key"])
+# Python reads a byte that is not UTF-8 from the environment as a lone surrogate, here 0xFF.
+@pytest.mark.parametrize("key", ["key\x7f", " key", "key\udcff"])
 def test_a_key_with_a_character_that_is_not_printable_makes_no_request(
     key: str, tmp_path: Path, fake_openai_server: FakeOpenAIServer
 ) -> None:
