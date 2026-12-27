@@ -87,7 +87,7 @@ def compare(
     by_key = {suite: _by_key(files) for suite, files in bases.items()}
     changes: list[GradeChange] = []
     new_replies: dict[str, dict[str, int]] = {}
-    parts: dict[str, str] = {}
+    judges: dict[str, list[PreparedGrade]] = {}
     models: dict[str, list[tuple[str, str]]] = {}
     not_compared = 0
     for item in items:
@@ -95,8 +95,7 @@ def compare(
         suite, grader = prepared.case.suite.name, prepared.config.id
         metric = f"{suite}/{grader}"
         match = _find(prepared, bases[suite], by_key[suite])
-        if metric not in parts:
-            parts[metric] = _changed_parts(prepared, bases[suite])
+        judges.setdefault(metric, []).append(prepared)
         if match is None or after is None:
             not_compared += 1
             continue
@@ -116,7 +115,11 @@ def compare(
     return Comparison(
         GradeReview(tuple(sorted(changes, key=_order)), len(items), not_compared),
         new_replies,
-        {metric: text for metric, text in parts.items() if text},
+        {
+            metric: text
+            for metric, of in judges.items()
+            if (text := _changed_parts(of, bases[of[0].case.suite.name]))
+        },
         tuple(warnings),
     )
 
@@ -157,39 +160,52 @@ def _by_key(files: _BaseFiles) -> dict[str, list[str]]:
 def _find(
     prepared: "PreparedGrade", files: _BaseFiles, by_key: Mapping[str, Sequence[str]]
 ) -> _Match | None:
-    """Return the grade of the same request, or of the same case with a different reply."""
+    """Return the grade of the same request, or of the same case with a different reply.
+
+    More than one file can have the same request. The file with the same name is the best one, then
+    the files of the same case, then all. The lowest grade of these counts: a pull request selects
+    its ids, and an increase must be visible.
+    """
     if names := by_key.get(prepared.request_key):
         case = f"{prepared.case.case.id}."
-        name = min(names, key=lambda name: (name != prepared.name, not name.startswith(case), name))
+        same_case = [name for name in names if name.startswith(case)]
+        names = [prepared.name] if prepared.name in names else same_case or names
         cause, reply = GradeCause.SAME_REQUEST, prepared.reply
     else:
-        name = prepared.name
-        if name not in files:
+        if prepared.name not in files:
             return None
-        old_reply = _old_reply(files[name].key_material, prepared.material)
+        old_reply = _old_reply(files[prepared.name].key_material, prepared.material)
         if old_reply is None:
             return None
-        cause, reply = GradeCause.NEW_REPLY, old_reply
-    response = files[name].response
-    try:
-        points = prepared.grader.grade(response.text, reply).points
-    except InvalidGradeError:
-        return None
-    return _Match(cause, points, response.model)
+        names, cause, reply = [prepared.name], GradeCause.NEW_REPLY, old_reply
+    found: list[_Match] = []
+    for name in names:
+        response = files[name].response
+        try:
+            points = prepared.grader.grade(response.text, reply).points
+        except InvalidGradeError:
+            continue
+        found.append(_Match(cause, points, response.model))
+    return min(found, key=lambda match: match.points, default=None)
 
 
 def _old_reply(old: Mapping[str, JsonValue], new: Mapping[str, JsonValue]) -> str | None:
-    """Return the reply that the old request has, if only the data of the case is different.
+    """Return the reply that the old request has, if the two grades are comparable.
 
-    With an equal reply, the text of the case is different. Then the grades are not comparable.
+    They are not comparable with a different judge or ``expected`` text, or with an equal reply,
+    because then only the input is different. A new input with a new reply is comparable: a changed
+    prompt has this effect on each case.
     """
     try:
         if canonical_bytes(_grader_part(old)) != canonical_bytes(_grader_part(new)):
             return None
-        before, after = _reply_in(old), _reply_in(new)
+        before, after = _data(old), _data(new)
+        if before.get("expected") != after.get("expected"):
+            return None
     except (KeyMaterialError, ValueError, RecursionError):
         return None
-    return None if before == after else before
+    reply = before.get("reply")
+    return reply if isinstance(reply, str) and reply != after.get("reply") else None
 
 
 def _grader_part(material: Mapping[str, JsonValue]) -> dict[str, JsonValue]:
@@ -198,22 +214,26 @@ def _grader_part(material: Mapping[str, JsonValue]) -> dict[str, JsonValue]:
     return {**material, "messages": messages[:-1] if isinstance(messages, list) else None}
 
 
-def _reply_in(material: Mapping[str, JsonValue]) -> str | None:
+def _data(material: Mapping[str, JsonValue]) -> dict[str, JsonValue]:
+    """Return the data of the last message: the input, the ``expected`` text, and the reply."""
     messages = material.get("messages")
     last = messages[-1] if isinstance(messages, list) and messages else None
     content = last.get("content") if isinstance(last, dict) else None
     data = json.loads(content) if isinstance(content, str) else None
-    reply = data.get("reply") if isinstance(data, dict) else None
-    return reply if isinstance(reply, str) else None
+    return data if isinstance(data, dict) else {}
 
 
-def _changed_parts(prepared: "PreparedGrade", files: _BaseFiles) -> str:
-    """Return the names of what is different in the grader, for example ``model, params``."""
-    end = f".{prepared.config.id}"
-    old = next((f.key_material for name, f in files.items() if name.endswith(end)), None)
+def _changed_parts(grades: Sequence["PreparedGrade"], files: _BaseFiles) -> str:
+    """Return the names of what is different in the grader, for example ``model, params``.
+
+    The file of a case that is still there comes first. Another file can be of an older judge.
+    """
+    end = f".{grades[0].config.id}"
+    names = [item.name for item in grades] + [name for name in files if name.endswith(end)]
+    old = next((files[name].key_material for name in names if name in files), None)
     if old is None:
         return ""
-    before, after = _grader_part(old), _grader_part(prepared.material)
+    before, after = _grader_part(old), _grader_part(grades[0].material)
     try:
         names = [
             _FIELDS.get(key, key)

@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from evalpin import baseref, json_report, paths, report, scorefile
+from evalpin.check_result import GradeCause
 from evalpin.check_styled import log_lines, terminal_lines
 from evalpin.check_text import plain_lines
 from evalpin.config import load_project
@@ -227,6 +228,35 @@ def test_two_cases_with_one_question_are_compared_with_their_own_grades(
     assert (change.label, change.before, change.after.points) == ("qa/q-2.style", 4, 5)
 
 
+@pytest.mark.parametrize("both", [False, True])
+def test_a_new_id_cannot_select_the_higher_of_two_old_grades(
+    repo: Callable[..., Repo], both: bool
+) -> None:
+    """Two old grades have the same request. The lowest one counts, so an increase is visible."""
+    project = repo({"q-1": Case(5, question="Why?"), "q-2": Case(2, question="Why?")})
+    first = "x-1" if both else "q-1"
+    project.cases = {first: Case(5, question="Why?"), "x-2": Case(5, question="Why?")}
+    changes = project.result().grades.changes
+    expected = [("qa/x-1.tone", 2, 5)] if both else []
+    assert [(x.label, x.before, x.after.points) for x in changes] == [
+        *expected,
+        ("qa/x-2.tone", 2, 5),
+    ]
+
+
+def test_an_orphan_on_the_base_does_not_hide_an_edited_grade(repo: Callable[..., Repo]) -> None:
+    project = repo({"q-1": Case(5, question="Why?"), "q-2": Case(2, question="Why?")})
+    folder = project.root / ".evalpin/recordings/qa"
+    orphan = (folder / "q-1.tone.json").read_bytes()
+    project.cases = {"q-2": Case(2, question="Why?")}
+    project.extra = {"a-0.tone.json": orphan}
+    project.write()
+    project.commit()
+    project.cases = {"x-2": Case(5, question="Why?")}
+    (change,) = project.result().grades.changes
+    assert (change.label, change.before, change.after.points) == ("qa/x-2.tone", 2, 5)
+
+
 def test_the_same_request_in_two_files_takes_the_grade_with_the_same_name(
     repo: Callable[..., Repo],
 ) -> None:
@@ -316,6 +346,53 @@ def test_a_new_expected_text_makes_the_grades_not_comparable(repo: Callable[...,
     project.expected = "two"
     project.cases["q-1"].points = 5
     assert part(project.lines())[1] == "1 grade has nothing to compare"
+
+
+@pytest.mark.parametrize(("before", "after"), [("one", "two"), (None, "two"), ("one", None)])
+def test_a_new_expected_text_and_a_new_reply_are_not_comparable(
+    repo: Callable[..., Repo], before: str | None, after: str | None
+) -> None:
+    project = repo({"q-1": Case(2)}, expected=before)
+    project.expected = after
+    project.cases["q-1"] = Case(5, "Hi.")
+    lines = project.lines()
+    assert part(lines)[1] == "1 grade has nothing to compare"
+    assert "1 reply changed from origin/main: 1 same result" in lines
+
+
+def test_a_new_question_and_a_new_reply_are_compared(repo: Callable[..., Repo]) -> None:
+    """A changed prompt changes the question of each case, and it is the usual cause."""
+    project = repo({"q-1": Case(2, question="Why?")})
+    project.cases["q-1"] = Case(5, "Hi.", question="When?")
+    (change,) = project.result().grades.changes
+    assert (change.cause, change.before, change.after.points) == (GradeCause.NEW_REPLY, 2, 5)
+
+
+def test_a_new_question_with_the_same_reply_is_not_comparable(repo: Callable[..., Repo]) -> None:
+    project = repo({"q-1": Case(2, question="Why?")})
+    project.cases["q-1"] = Case(5, question="When?")
+    assert part(project.lines())[1] == "1 grade has nothing to compare"
+
+
+def test_a_new_judge_with_only_new_cases_names_what_changed(repo: Callable[..., Repo]) -> None:
+    project = repo({"q-1": Case(3)})
+    project.cases = {"n-1": Case(3)}
+    project.config = CONFIG.replace("model: judge-1", "model: judge-2")
+    assert "warning: qa/tone: grader changed (model)" in "\n".join(notes(project.lines()))
+
+
+def test_an_orphan_of_an_older_judge_has_no_part_in_the_warning(
+    repo: Callable[..., Repo],
+) -> None:
+    old = repo({"a-0": Case(3)}, config=CONFIG.replace("polite.", "short."))
+    orphan = (old.root / ".evalpin/recordings/qa/a-0.tone.json").read_bytes()
+    old.config, old.cases, old.extra = CONFIG, {"q-1": Case(3)}, {"a-0.tone.json": orphan}
+    old.write()
+    old.commit()
+    # The first case is new, so it has no file on the base.
+    old.cases = {"n-1": Case(3), "q-1": Case(3)}
+    old.config = CONFIG.replace("model: judge-1", "model: judge-2")
+    assert notes(old.lines())[0].startswith("warning: qa/tone: grader changed (model);")
 
 
 @pytest.mark.parametrize(

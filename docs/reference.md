@@ -302,12 +302,16 @@ grades that are different from the base branch. To check them, run `evalpin reco
 - `same request`: the grade for the same request to the judge. `check` finds it also if the grader or the case
   has a new id. Nothing in the project explains this change. It comes from `record --all`, or somebody edited
   the file. These grades are first, with the largest increase at the top.
-- `new reply`: the grade of the same case, for the old reply.
+  If more than one old file has the same request, `check` uses the file with the same name. If there is none, it
+  uses the lowest valid grade of the same case, and then of the full suite. So it does not hide an increase.
+- `new reply`: the grade of the same case, for the old reply. The input can be different too, for example after a
+  change of the prompt.
 
 A grade has nothing to compare in these conditions:
 
 - The case is new, or the suite has a new name. `check` looks only in the folder of the same suite.
-- The judge, the rubric, the input, or the `expected` text is different.
+- The judge, the rubric, or the `expected` text is different.
+- The input is different, but the reply is the same.
 - The grade on the base branch is not valid, or `check` cannot read its file.
 
 The totals are always complete, also if the list is not. The part has no effect on the exit code.
