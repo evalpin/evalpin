@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, ClassVar
 import pytest
 
 from evalpin import config, paths, recordings, render
-from evalpin.config import MIB, load_cases, load_config, load_project, load_prompt
+from evalpin.config import MIB, load_cases, load_project, load_prompt
 from evalpin.errors import ConfigError, UsageError
 from evalpin.messages import JsonValue, ProviderResponse, Usage
 from evalpin.providers import openai_compat
@@ -22,7 +22,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 PROMPT = "messages: [{role: user, content: hi}]\n"
-CASE = '{"id": "a", "vars": {}}\n'
+CASE = '{"id": "a", "vars": {}, "expected": "y"}\n'
 CONFIG = """\
 version: 1
 providers: {d: {type: fake}}
@@ -85,11 +85,11 @@ def test_a_config_at_the_limit_works_and_one_byte_more_is_exit_2(tmp_path: Path)
     (tmp_path / "p.yaml").write_text(PROMPT, encoding="utf-8")
     (tmp_path / "c.jsonl").write_text(CASE, encoding="utf-8")
     path.write_text(CONFIG + "#" * (1024 * 1024 - len(CONFIG)), encoding="utf-8", newline="\n")
-    assert load_config(path).config.suites[0].name == "qa"
+    assert load_project(path).loaded.config.suites[0].name == "qa"
     with path.open("a") as file:
         file.write("#")
     with pytest.raises(ConfigError) as info:
-        load_config(path)
+        load_project(path)
     assert error_line(info) == (
         f"error: {path.as_posix()}: the file is larger than 1 MiB. Use a smaller file."
     )
@@ -124,7 +124,7 @@ def test_a_file_that_is_too_large_is_not_read_completely(
     monkeypatch.setattr(config, "MAX_CASES_BYTES", 30)
     monkeypatch.setattr(recordings, "MAX_BYTES", 40)
     for load in (
-        lambda: load_config(path),
+        lambda: load_project(path),
         lambda: load_prompt(path, "x"),
         lambda: load_cases(path, "x", require_expected=False),
     ):
