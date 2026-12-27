@@ -536,6 +536,19 @@ def test_a_report_never_replaces_a_file_of_the_project(
     assert f"the file of {flag} is " in (tmp_path / "other").read_text("utf-8")
 
 
+@pytest.mark.parametrize("flag", ["--report-md", "--report-json"])
+def test_a_run_from_a_folder_in_evalpin_does_not_replace_a_recording(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, flag: str
+) -> None:
+    """The path is only a name, so the current folder decides which file it is."""
+    folder = repo / ".evalpin/recordings/qa"
+    monkeypatch.chdir(folder)
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    before = (folder / "q-1.json").read_bytes()
+    assert cli.main(["check", "--config", str(repo / "evalpin.yaml"), flag, "q-1.json"]) == 2
+    assert (folder / "q-1.json").read_bytes() == before
+
+
 def test_both_reports_on_files_of_the_project_change_nothing(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
