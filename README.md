@@ -430,7 +430,11 @@ platform. Use it also when you write your evaluations in TypeScript or Go.
 - [Make your first suite](https://github.com/evalpin/evalpin/blob/main/docs/first-suite.md): from an
   empty folder to a gate for your own prompt
 - [How evalpin works](https://github.com/evalpin/evalpin/blob/main/docs/how-it-works.md): the terms,
-  the trust model, how to choose `min` and `max_drop`, and privacy
+  the trust model, and privacy
+- [Recordings](https://github.com/evalpin/evalpin/blob/main/docs/recordings.md): when a recording is
+  fresh, stale, or missing, and what is in it
+- [Choose a gate](https://github.com/evalpin/evalpin/blob/main/docs/gates.md): the limits `min`,
+  `max_drop`, and `max`, the base score, and what to do if a gate fails
 - [Cost and the spend cap](https://github.com/evalpin/evalpin/blob/main/docs/spend-cap.md): see the
   calculated highest cost before a run, and what the cap cannot do
 - [Recipes](https://github.com/evalpin/evalpin/blob/main/docs/recipes.md): add a suite, use evalpin next

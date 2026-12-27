@@ -46,7 +46,7 @@ case.
 Good:
 
 - A person can calculate each result by hand. See
-  [the example with 20 cases](../how-it-works.md#example-with-20-cases).
+  [the example with 20 cases](../gates.md#example-with-20-cases).
 - The same recordings always give the same score.
 - A change of a grader cannot cause a false decrease.
 
