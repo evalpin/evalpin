@@ -59,11 +59,17 @@ def has_object(value: Any) -> bool:
 
 
 def normal_url(url: str) -> str:
-    """Scheme and host in lower case, no default port, and no ``/`` at the end."""
+    """Scheme and host in lower case, no default port, and no ``/`` at the end.
+
+    The URL must be valid. This function does not look for errors in it.
+    """
     parts = urlsplit(url)
+    host = parts.hostname or ""
+    if ":" in host:  # an IPv6 address: ``hostname`` has no brackets
+        host = f"[{host}]"
     default = {"http": 80, "https": 443}[parts.scheme]
     port = "" if parts.port in (None, default) else f":{parts.port}"
-    return f"{parts.scheme}://{parts.hostname}{port}{parts.path.rstrip('/')}"
+    return f"{parts.scheme}://{host}{port}{parts.path.rstrip('/')}"
 
 
 # --- the examples ---

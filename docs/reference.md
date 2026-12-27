@@ -1205,7 +1205,7 @@ uses only the standard library of Python and no evalpin code, so you can read it
 | `fake` | Object | Only for `fake`: `default_reply` and `rules`. Each rule has `match` and `reply`. |
 
 The normalized `base_url` has the scheme and the host in lower case. It has no default port (80 for
-`http`, 443 for `https`) and no `/` at the end.
+`http`, 443 for `https`) and no `/` at the end. An IPv6 address keeps its brackets, as in `http://[::1]:8080/v1`.
 
 These values are not in the key material, so a change of them makes no recording stale:
 
