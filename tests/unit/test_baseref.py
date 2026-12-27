@@ -597,6 +597,7 @@ def test_the_child_has_no_git_variable_from_the_parent_and_no_prompt_and_no_stdi
         assert env["KEEP_ME"] == "yes"
         assert call["stdin"] == subprocess.DEVNULL
         assert call["check"] is False
+        assert call["timeout"] == 60  # a git that waits must not stop CI for hours
         args = call["args"]
         assert isinstance(args, list)
         assert args[0] == "git"

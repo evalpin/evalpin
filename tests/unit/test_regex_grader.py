@@ -163,6 +163,36 @@ def test_a_bad_pattern_is_exit_2_and_names_the_grader(
     ]
 
 
+def test_a_bad_pattern_after_a_different_grader_is_found(tmp_path: Path) -> None:
+    graders = "{id: same, type: exact}, {id: bad, type: regex, options: {pattern: '('}}"
+    problem = "missing ), unterminated subpattern at position 0"
+    assert config_lines(tmp_path, graders) == [
+        f'suites[0].graders[1].options.pattern: grader "bad": the pattern is not valid: {problem}. '
+        "Correct the pattern."
+    ]
+
+
+@pytest.mark.parametrize(("done", "index", "name"), [(0, 1, "one"), (1, 2, "two"), (2, 2, "two")])
+def test_a_stop_of_the_process_names_the_pattern_with_no_answer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, done: int, index: int, name: str
+) -> None:
+    """``done`` is the number of answers. If each pattern has one, the last pattern gets the error."""
+
+    def stopped(patterns: list[str]) -> None:
+        assert patterns == ["a", "b"]
+        raise regex_process.RegexStoppedError("the pattern needs too much", done)
+
+    monkeypatch.setattr(regex_process, "pattern_errors", stopped)
+    graders = (
+        "{id: same, type: exact}, {id: one, type: regex, options: {pattern: a}}, "
+        "{id: two, type: regex, options: {pattern: b}}"
+    )
+    assert config_lines(tmp_path, graders) == [
+        f'suites[0].graders[{index}].options.pattern: grader "{name}": the pattern needs too much. '
+        "Use a simpler pattern."
+    ]
+
+
 def test_the_pattern_is_required(tmp_path: Path) -> None:
     (line,) = config_lines(tmp_path, "{id: g, type: regex}")
     assert line == "suites[0].graders[0].options: Field required"

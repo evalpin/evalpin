@@ -811,6 +811,16 @@ def test_a_new_pass_at_makes_nothing_stale_and_the_warning_has_both_values(
     ]
 
 
+def test_a_new_pass_at_of_a_later_judge_is_shown(repo: Callable[..., Repo]) -> None:
+    """The first judge did not change."""
+    judge = pass_at(4)[CONFIG.index("      - id: tone") :].replace("id: tone", "id: style")
+    project = repo({"q-1": Case(3)}, config=CONFIG + judge)
+    project.config = CONFIG + judge.replace("pass_at: 4", "pass_at: 2")
+    assert grader_warnings(project) == [
+        "warning: qa/style: grader changed (pass_at: was 4, now 2); the scores are not comparable"
+    ]
+
+
 @pytest.mark.parametrize(
     ("change", "part"),
     [
