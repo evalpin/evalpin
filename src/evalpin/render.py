@@ -8,16 +8,18 @@ import functools
 import math
 import unicodedata
 from collections.abc import Callable, Iterator
-from typing import Any, NoReturn
+from typing import Any, Final, NoReturn
 
 import jinja2
 from jinja2 import StrictUndefined
 from jinja2.runtime import Context
 from jinja2.sandbox import ImmutableSandboxedEnvironment
 
-from evalpin.config import SuiteFiles, _quote
+from evalpin.config import MIB, SuiteFiles, _quote
 from evalpin.errors import ConfigError, ConfigIssue
 from evalpin.messages import Message
+
+MAX_MESSAGES_BYTES: Final = MIB  # all messages of one case
 
 
 def _check_printable(value: object) -> object:
@@ -94,7 +96,8 @@ class _Iterator(_Opaque):
     __slots__ = ()
 
     def __iter__(self) -> Iterator[Any]:
-        return iter(self._value)
+        items: Iterator[Any] = iter(self._value)
+        return items
 
 
 def _not_printable(value: object) -> str:
@@ -234,6 +237,13 @@ def render_suite(
                 issues.append(ConfigIssue(file=file, path=path, problem=problem))
                 continue
             messages.append(Message(role=prompt_message.role, content=text))
+        size = sum(len(message.content.encode("utf-8", "surrogatepass")) for message in messages)
+        if size > MAX_MESSAGES_BYTES:
+            problem = (
+                f"{who}: the messages are larger than {MAX_MESSAGES_BYTES // MIB} MiB. "
+                "Use a shorter prompt or shorter vars."
+            )
+            issues.append(ConfigIssue(file=file, path="messages", problem=problem))
         rendered.append(tuple(messages))
     if issues:
         raise ConfigError(issues)

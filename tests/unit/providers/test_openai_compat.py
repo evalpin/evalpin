@@ -611,6 +611,28 @@ def test_retry_after(header: str | None, expected: float | None) -> None:
     assert info.value.status_code == 429
 
 
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig"])
+def test_a_body_in_utf_8_works(encoding: str) -> None:
+    content = json.dumps(
+        chat_completion("caf\u00e9", prompt_tokens=1, completion_tokens=1), ensure_ascii=False
+    ).encode(encoding)
+    with _provider(_status_reply(200, content=content)) as provider:
+        assert provider.complete(_request()).text == "caf\u00e9"
+
+
+@pytest.mark.parametrize("encoding", ["utf-16", "utf-16-le", "utf-32"])
+def test_a_body_that_is_not_utf_8_is_malformed(encoding: str) -> None:
+    """RFC 8259 permits only UTF-8. A UTF-16 text can be longer in UTF-8, so in the recording."""
+    content = json.dumps(chat_completion("ok", prompt_tokens=1, completion_tokens=1)).encode(
+        encoding
+    )
+    with (
+        _provider(_status_reply(200, content=content)) as provider,
+        pytest.raises(MalformedResponse, match="the body is not JSON"),
+    ):
+        provider.complete(_request())
+
+
 def test_error_text_from_json_body() -> None:
     body = {"error": {"message": "Rate limit reached for gpt-test"}}
     with _provider(_json_reply(body, status=400)) as provider, pytest.raises(BadRequest) as info:
@@ -628,6 +650,7 @@ def test_error_text_from_json_body() -> None:
         b'{"error": {"message": 5}}',
         b'{"error": {}}',
         b'{"message": "top level"}',
+        pytest.param('{"error": {"message": "text"}}'.encode("utf-16"), id="utf-16"),
     ],
 )
 def test_error_text_absent_or_unusable(content: bytes) -> None:
