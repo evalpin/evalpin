@@ -157,11 +157,27 @@ def test_unused_var_is_not_an_error() -> None:
     assert render_one("hi", {"unused": 1}) == "hi"
 
 
-def test_two_cases_with_errors_give_two_issues() -> None:
+def test_two_cases_with_one_cause_give_one_issue() -> None:
     files = make_files(["{{ x }}"], [("a-1", {}), ("ok", {"x": "1"}), ("b-2", {})])
     with pytest.raises(ConfigError) as info:
         render_suite(make_environment(), files)
-    assert [i.problem.split(":")[0] for i in info.value.issues] == ['case "a-1"', 'case "b-2"']
+    assert info.value.lines() == [
+        'error: prompts/p.yaml: messages[0].content: 2 cases ("a-1", "b-2"): \'x\' is undefined. '
+        'Add the variable to the "vars" of each case, or remove it from the template.'
+    ]
+
+
+def test_one_cause_in_many_cases_is_one_line() -> None:
+    cases: list[tuple[str, dict[str, object]]] = [(f"c-{i}", {"y": 1}) for i in range(1000)]
+    files = make_files(["{{ x }}", "{{ y }}{{ z }}"], [*cases, ("last", {"x": 1, "z": 2})])
+    with pytest.raises(ConfigError) as info:
+        render_suite(make_environment(), files)
+    who = '1000 cases ("c-0", "c-1", "c-2" and 997 more)'
+    assert [(i.path, i.problem.split(". ")[0]) for i in info.value.issues] == [
+        ("messages[0].content", f"{who}: 'x' is undefined"),
+        ("messages[1].content", f"{who}: 'z' is undefined"),
+        ("messages[1].content", "case \"last\": 'y' is undefined"),
+    ]
 
 
 def test_issues_of_several_messages_are_collected() -> None:
