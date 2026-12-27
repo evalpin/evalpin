@@ -191,7 +191,7 @@ CAUTION: `evalpin record` uses your API key and your money with the config of th
    Use only the installed command `evalpin`. Do not use `uv run evalpin` or `python -m evalpin`. They can
    run the code of the contributor, and that code can read your key.
 
-6. Read each new reply in the diff. Then commit the files and push them:
+6. Read each new reply in the diff, and each new grade of a judge. Then commit the files and push them:
 
    ```bash
    git commit -m "Update the recordings"
@@ -215,7 +215,9 @@ does not call the model for a fresh recording, so the workflow deletes the recor
 2. In this environment, permit deployments only from the branch `main`, and add yourself as a required
    reviewer. GitHub does not have all these rules in each plan.
 3. Add the API key as a secret of this environment, not of the repository. The workflow below uses the
-   name `OPENAI_API_KEY`. The name must be the value of `api_key_env` in `evalpin.yaml`.
+   name `OPENAI_API_KEY`. The name must be the value of `api_key_env` in `evalpin.yaml`. If the suite has a
+   [judge](reference.md#llm-rubric) with a different provider, add the key of that provider in the same way. Add
+   it also to `env` of the step `Record the suite again`.
 4. Use a key that is only for this workflow. Set a spend limit for it in the account of your provider.
 
 The rule for `main` is important. Without it, each person who can push a branch can change the workflow
