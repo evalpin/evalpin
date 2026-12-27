@@ -60,7 +60,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         last = request["messages"][-1]["content"]
-        status, content = 200, "Hello."
+        status: int = 200
+        content: str | None = "Hello."
         if request["model"] == "m-1":
             self.server.calls.append(f"reply {last.split()[-1]}")
         else:
@@ -81,6 +82,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, format: str, *args: object) -> None:  # noqa: A002 - the base name
         """Print nothing."""
+
+
+@pytest.fixture
+def allow_loopback() -> bool:
+    """Let the tests of this file connect to the local server. The rest stays blocked."""
+    return True
 
 
 @pytest.fixture
