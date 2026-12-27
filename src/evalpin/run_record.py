@@ -574,7 +574,7 @@ def _call(
                 cause=exc,
                 why=str(exc),
                 fix=again,
-            ) from None
+            ) from exc
         problem = str(exc)
         response = _no_text(exc.usage if isinstance(exc, providers.MalformedResponse) else None)
     except BaseException:
@@ -595,7 +595,7 @@ def _call(
                 why=str(exc),
                 fix=f"Raise {OUTPUT_LIMIT} or change the prompt. A new run calls the provider for "
                 "this case again, and you pay for the call again.",
-            ) from None
+            ) from exc
         problem = str(exc)
         response = _no_text(response.usage)
         recording = make_recording(call.material, response, cost)
