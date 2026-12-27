@@ -321,7 +321,7 @@ the base branch. The base branch can have [orphan recordings](#orphan-recordings
 changes the path of the cases file, the list can have the name of an orphan, and a new case with the id of an
 orphan can hide a removed case.
 If the base branch has an orphan recording and also a missing recording, the section can say that a case is removed
-although no case is removed.
+although no case is removed. It can also miss a removed case.
 
 With no base score file, `check` cannot compare the gates. A warning shows this. With `--suite`, `check` compares
 the limits and the cases of the selected suites only.
