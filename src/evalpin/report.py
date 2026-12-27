@@ -295,6 +295,7 @@ def _append(fd: int, data: bytes) -> None:
 def _replace(fd: int, data: bytes) -> None:
     if stat.S_ISREG(os.fstat(fd).st_mode):  # not a pipe or a terminal, such as /dev/stdout
         os.ftruncate(fd, 0)
+        os.lseek(fd, 0, os.SEEK_SET)  # on macOS, /dev/stdout has the position of the output
     paths.write_output(fd, data)
 
 

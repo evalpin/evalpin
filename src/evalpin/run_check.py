@@ -363,7 +363,7 @@ def _compared_suites(
     return names
 
 
-def _removed_suite_dirs(project: Project) -> list[Path]:
+def removed_suite_dirs(project: Project) -> list[Path]:
     """Return the recording folders of suites that are not in the config, sorted.
 
     Call ``find_orphans`` for the suites of the config first. It refuses a symbolic link in the
@@ -391,6 +391,24 @@ def _warning(text: str) -> Note:
     return Note(NoteKind.WARNING, text)
 
 
+def orphan_recordings(project: Project, *, all_suites: bool) -> list[Path]:
+    """Return the recordings that no case of the config uses.
+
+    Without ``all_suites``, only the folders of the suites in ``project`` count. ``OSError``: a
+    folder cannot be listed.
+    """
+    folder = paths.recordings_root(project.loaded.root)
+    orphans = [
+        path
+        for files in project.suites
+        for path in find_orphans(folder / files.suite.name, {case.id for case in files.cases})
+    ]
+    if all_suites:
+        for removed in removed_suite_dirs(project):
+            orphans.extend(find_orphans(removed, ()))
+    return orphans
+
+
 def _orphans(project: Project, *, all_suites: bool) -> tuple[tuple[str, ...] | None, list[Note]]:
     """Return the recordings that no case of the config uses, and a notice with them.
 
@@ -398,23 +416,13 @@ def _orphans(project: Project, *, all_suites: bool) -> tuple[tuple[str, ...] | N
     and not an error. The list is then ``None``. With ``--suite``, only the folders of the selected
     suites are listed.
     """
-    root = project.loaded.root
     try:
-        orphans = [
-            path
-            for files in project.suites
-            for path in find_orphans(
-                paths.recordings_root(root) / files.suite.name, {case.id for case in files.cases}
-            )
-        ]
-        if all_suites:
-            for folder in _removed_suite_dirs(project):
-                orphans.extend(find_orphans(folder, ()))
+        orphans = orphan_recordings(project, all_suites=all_suites)
     except OSError as exc:
         reason = exc.strerror or type(exc).__name__
         text = f"the orphan recordings are not known; a folder cannot be read: {reason}"
         return None, [_notice(text)]
-    names = tuple(path.relative_to(root).as_posix() for path in orphans)
+    names = tuple(path.relative_to(project.loaded.root).as_posix() for path in orphans)
     return names, [_notice(f"orphan recordings {path_list(names)}")] if names else []
 
 

@@ -21,6 +21,7 @@ from evalpin.record_events import (
     CallStarted,
     LiveProvider,
     Planned,
+    Pruned,
     RecordEvent,
     Scored,
     Warned,
@@ -494,3 +495,24 @@ def test_an_error_text_has_no_key_and_no_github_command() -> None:
         assert key not in text
         assert "\n::error::" not in text
         assert "\x1b[31m" not in text
+
+
+@pytest.mark.parametrize(("deleted", "word"), [(True, "deleted"), (False, "orphan")])
+def test_each_orphan_has_its_path_and_a_delete_has_a_next_step(deleted: bool, word: str) -> None:
+    names = [".evalpin/recordings/qa/old.json", ".evalpin/recordings/qa/older.json"]
+    same = Scored(scored("qa").metrics, changed=False)
+    events: list[RecordEvent] = [plan(fresh=1), same, Pruned(names, deleted)]
+    parts: list[str] = []
+    run(terminal(parts), events, 0, None)
+    shown = words("".join(parts))
+    assert f"{word}  {names[0]}" in shown
+    assert names[1] in shown
+    assert any(line.startswith("next") for line in shown) == deleted
+    lines: list[str] = []
+    run(LogOutput(lines.append), events, 0, None)
+    log = words("\n".join(lines))
+    label = "DELETE" if deleted else "ORPHAN"
+    assert [line for line in log if line.startswith(label)] == [
+        f"{label}  {name}" for name in names
+    ]
+    assert any(line.startswith("NEXT") for line in log) == deleted
