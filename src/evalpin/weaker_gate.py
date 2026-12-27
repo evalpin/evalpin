@@ -110,18 +110,19 @@ def _cases(
 ) -> list[WeakerGate]:
     """Return the removed cases. A new case must not hide one.
 
-    The numbers are not sufficient if the base has an orphan recording: a new case with its id
-    looks like an old case. An orphan is not in the cases file of the base, so the file decides. If
-    the file does not explain the numbers, for example because it had a different path, they stay.
+    The recordings of the base are not sufficient. With an orphan, a new case with its id looks like
+    an old case. If a recording is missing, its case looks removed. The cases file of the base
+    decides, but only if it explains the numbers: with a different path, it can be another file.
     """
     total = max((metric.case_count for metric in entry.metrics.values()), default=0)
     now = {case.id for case in files.cases}
     recorded = _recorded_cases(root, commit, files.suite.name)
     gone = recorded - now
     count = total - len(recorded & now)
-    if gone:
-        old = recorded & _listed_cases(root, commit, files.suite.cases)
-        if len(old - now) >= count:
+    if count > 0 or gone:
+        listed = _listed_cases(root, commit, files.suite.cases)
+        old = listed if gone <= listed and len(listed) >= total else recorded & listed
+        if old is listed or len(old - now) >= count:
             gone = old - now
             count = len(gone)
             total = max(total, len(old))  # the score file can be older than the cases file

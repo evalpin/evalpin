@@ -142,13 +142,8 @@ def test_what_had_no_gate_does_not_make_the_gate_weaker(tmp_path: Path) -> None:
         (4, ["a.json", "old.json"], ["q-1", "q-2", "q-3", "a"], "1 of 4 cases is removed: a"),
         # The score file on the base is older than the case a.
         (3, ["a.json"], ["q-1", "q-2", "q-3", "a"], "1 of 4 cases is removed: a"),
-        # A case with no recording on the base is only in the number.
-        (
-            5,
-            ["a.json"],
-            ["q-1", "q-2", "q-3", "a", "b"],
-            "2 of 5 cases are removed; 1 of these had a recording: a",
-        ),
+        # b has no recording on the base. The file has its name.
+        (5, ["a.json"], ["q-1", "q-2", "q-3", "a", "b"], "2 of 5 cases are removed: a, b"),
     ],
 )
 def test_an_orphan_recording_hides_no_removed_case(
@@ -163,6 +158,29 @@ def test_an_orphan_recording_hides_no_removed_case(
     names += orphans
     listed += in_file
     found = lines(tmp_path, {"qa": base(GateEntry(min_e4=1), cases=total)}, gate="{min: 1}")
+    assert found == ([] if text is None else [f"qa: {text}"], None)
+
+
+@pytest.mark.parametrize(
+    ("recorded", "in_file", "text"),
+    [
+        (["q-1", "q-2"], ["q-1", "q-2", "q-3"], None),
+        ([], ["q-1", "q-2", "q-3"], None),
+        (["q-1", "a"], ["q-1", "q-2", "a"], "1 of 3 cases is removed: a"),  # and not q-2
+        (["q-1", "q-2"], ["q-1", "q-2", "a"], "1 of 3 cases is removed: a"),
+    ],
+)
+def test_a_missing_recording_on_the_base_is_not_a_removed_case(
+    tmp_path: Path,
+    names: list[str],
+    listed: list[str],
+    recorded: list[str],
+    in_file: list[str],
+    text: str | None,
+) -> None:
+    names[:] = [f"{name}.json" for name in recorded]
+    listed += in_file
+    found = lines(tmp_path, {"qa": base(GateEntry(min_e4=1), cases=3)}, gate="{min: 1}")
     assert found == ([] if text is None else [f"qa: {text}"], None)
 
 

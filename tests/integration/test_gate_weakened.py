@@ -240,7 +240,19 @@ def test_a_base_with_no_recording_of_a_removed_case(project: Project) -> None:
     project.commit()
     project.write(cases=("q-1",))
     project.record()
-    assert project.weaker() == ["qa: 2 of 3 cases are removed; 1 of these had a recording: q-2"]
+    assert project.weaker() == ["qa: 2 of 3 cases are removed: q-2, q-3"]
+
+
+def test_a_change_that_repairs_a_missing_recording_removes_no_case(project: Project) -> None:
+    recordings = project.root / ".evalpin/recordings/qa"
+    (recordings / "q-3.json").unlink()
+    project.commit()
+    project.record()
+    assert (recordings / "q-3.json").is_file()
+    assert project.weaker() == []
+    project.write(cases=("q-2", "q-3"))
+    project.record()
+    assert project.weaker() == ["qa: 1 of 3 cases is removed: q-1"]
 
 
 def test_a_stale_recording_and_a_failed_gate_hide_nothing(project: Project) -> None:
