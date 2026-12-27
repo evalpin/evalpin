@@ -55,6 +55,7 @@ class Progress:
 
     plan: Planned | None = None
     suites: dict[str, SuiteCalls] = field(default_factory=dict)
+    name_width: int = 0  # of the longest ``suite/case``
     spent_usd: Decimal = Decimal(0)
     failed: CallFailed | None = None
     case_usd: Decimal = Decimal(0)  # the failed attempts of the current case
@@ -66,8 +67,9 @@ class Progress:
         match event:
             case Planned():
                 self.plan = event
-                for suite, _ in event.cases:
+                for suite, case_id in event.cases:
                     self.suites.setdefault(suite, SuiteCalls()).planned += 1
+                    self.name_width = max(self.name_width, len(f"{suite}/{case_id}"))
             case CallDone():
                 calls = self.suites[event.suite]
                 calls.written += 1
@@ -209,9 +211,7 @@ class RecordOutput:
 
     def _name(self, suite: str, case_id: str) -> str:
         """Return the label of the case, as wide as the longest one of the run."""
-        plan = self.progress.plan
-        width = max((len(f"{a}/{b}") for a, b in plan.cases), default=0) if plan else 0
-        return f"{suite}/{case_id}".ljust(width)
+        return f"{suite}/{case_id}".ljust(self.progress.name_width)
 
     def finish(self, code: int, error: EvalpinError | None = None) -> None:
         """Write the totals, the scores, and the next step."""

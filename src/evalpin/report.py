@@ -320,8 +320,8 @@ def deliver(data: bytes, report_md: Path | None, summary: str, project: Path = P
                 same = _is_file(fd, summary)
                 (_append if same else _replace)(fd, data)
         except OSError as exc:
-            if isinstance(exc, paths.OutputLinkError):
-                fix = "Delete the link, or use a path with no link."
+            if isinstance(exc, paths.RefusedOutputError):
+                fix = exc.fix
             raise errors.UsageError(
                 f"cannot write the report {one_line(str(report_md))}",
                 why=one_line(exc.strerror or type(exc).__name__),

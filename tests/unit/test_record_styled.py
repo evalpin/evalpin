@@ -27,12 +27,11 @@ from evalpin.record_events import (
     Warned,
 )
 from evalpin.record_styled import LogOutput, TerminalOutput
+from evalpin.record_text import RecordOutput
 from evalpin.scoring import MetricScore
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
-
-    from evalpin.record_text import RecordOutput
+    from collections.abc import Callable, Iterator, Sequence
 
 D = Decimal
 WIDTHS: Final = (72, 80, 100)
@@ -516,3 +515,36 @@ def test_each_orphan_has_its_path_and_a_delete_has_a_next_step(deleted: bool, wo
         f"{label}  {name}" for name in names
     ]
     assert any(line.startswith("NEXT") for line in log) == deleted
+
+
+class _CountedCases(list[tuple[str, str]]):
+    """The cases of a plan. It counts how often a caller reads all of them."""
+
+    reads = 0
+
+    def __iter__(self) -> Iterator[tuple[str, str]]:
+        self.reads += 1
+        return super().__iter__()
+
+
+@pytest.mark.parametrize("make", [RecordOutput, LogOutput, lambda _write: terminal([])])
+def test_a_line_of_a_call_does_not_read_all_cases(
+    make: Callable[[Callable[[str], None]], RecordOutput],
+) -> None:
+    # If each line reads all cases, the time of a run grows with the square of their number.
+    cases = _CountedCases(plan(("qa", 4)).cases)
+    output = make(lambda _text: None)
+    output.show(replace(plan(("qa", 4)), cases=cases))
+    after_the_plan = cases.reads
+    assert after_the_plan > 0
+
+    for event in [
+        *calls("qa", 1, 2),
+        CallStarted("qa", "c-3"),
+        CallRetried("qa", "c-3", 429, 1, 3, 1, D(0), CENT * 2),
+        CallFailed("qa", "c-3", CENT, CENT * 3),
+        CallsEnded(),
+    ]:
+        output.show(event)
+
+    assert cases.reads == after_the_plan
