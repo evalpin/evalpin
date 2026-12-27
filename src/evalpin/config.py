@@ -10,7 +10,7 @@ import json
 import math
 import re
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
@@ -963,13 +963,21 @@ def _select_suites(config: Config, wanted: Sequence[str]) -> frozenset[str]:
     return frozenset(wanted or names)
 
 
-def load_project(path: Path, *, suites: Sequence[str] = ()) -> Project:
+def load_project(
+    path: Path,
+    *,
+    suites: Sequence[str] = (),
+    on_config: Callable[[LoadedConfig], None] | None = None,
+) -> Project:
     """Load the config, then the prompt and the cases of each suite. Collect all issues.
 
     The rules of the config file apply to every suite. ``suites`` selects the suites whose
-    files are read. Empty means all. The result is always in config order.
+    files are read. Empty means all. The result is always in config order. ``on_config`` gets the
+    config as soon as its paths are known, before evalpin reads another file.
     """
     loaded, issues, checks = _load_checked(path)
+    if on_config is not None:
+        on_config(loaded)
     selected = _select_suites(loaded.config, suites)
     files: list[SuiteFiles] = []
     for suite, check in zip(loaded.config.suites, checks, strict=True):

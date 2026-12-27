@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 ISSUES_URL = "https://github.com/evalpin/evalpin/issues"
 CANARY = "sk-canary-0123456789abcdef01234567"
 BOX_CHARS = "┌┐└┘│─╭╮╰╯┃━"
-LATER_FLAGS = ["--report-json", "--write-scores", "--verbose"]
+LATER_FLAGS = ["--write-scores", "--verbose"]
 
 
 def _replace_check(monkeypatch: pytest.MonkeyPatch, action: Callable[[], object]) -> None:
@@ -113,13 +113,13 @@ def test_help_lists_the_commands_in_plain_text(capsys: pytest.CaptureFixture[str
     [
         (
             "check",
-            ["--config", "--suite", "--base-ref", "--report-md"],
+            ["--config", "--suite", "--base-ref", "--report-md", "--report-json"],
             ["--max-cost", "--max-calls", "--all", "--dry-run", "--prune"],
         ),
         (
             "record",
             ["--config", "--suite", "--max-cost", "--max-calls", "--all", "--dry-run", "--prune"],
-            ["--base-ref", "--report-md"],
+            ["--base-ref", "--report-md", "--report-json"],
         ),
     ],
 )
