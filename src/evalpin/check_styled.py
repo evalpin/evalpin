@@ -12,16 +12,32 @@ from rich.cells import cell_len
 from rich.text import Text
 
 from evalpin import paint, scorefile
-from evalpin.check_result import CheckResult, Move, NoteKind, ReplyChange, SuiteResult
+from evalpin.check_result import (
+    CheckResult,
+    GradeCause,
+    GradeChange,
+    Move,
+    NoteKind,
+    ReplyChange,
+    SuiteResult,
+)
 from evalpin.check_text import (
+    GRADE_HINT,
     StaleGroup,
     case_names,
+    change_text,
     changed_text,
     count,
+    grade_move,
+    grade_text,
+    grade_totals,
+    grades_title,
+    move_width,
     moves_text,
     next_step,
     plain_lines,
     quoted,
+    reason_text,
     result_text,
     stale_groups,
 )
@@ -52,6 +68,7 @@ _LOG_REPLIES: Final = 20
 _LOG_WIDTH: Final = 100
 _TONES: Final = {"PASS": GOOD, "FAIL": BAD, "NOT CHECKED": OLD, "no gate": NEUTRAL}
 _MARKS: Final = {"PASS": "✓", "FAIL": "✕", "NOT CHECKED": "!", "no gate": "·"}
+_MOVE_TONES: Final = {Move.WORSE: BAD, Move.LOWER: BAD, Move.HIGHER: GOOD, Move.BETTER: GOOD}
 _BAR: Final = 20
 _NUMBERS: Final = 31  # the cells for the numbers of a metric, with the spaces before them
 
@@ -122,8 +139,10 @@ def headline(result: CheckResult) -> tuple[str, str]:
     skipped = sum(item.max_drop_skipped for _, item in scores)
     if skipped:
         return title, f"max_drop is not checked for {count(skipped, 'score')}."
-    if result.reply_changes:
-        return title, "Read the changed replies before you merge."
+    if result.reply_changes or result.grades.files:
+        parts = ["replies"] if result.reply_changes else []
+        parts += ["grades"] if result.grades.files else []
+        return title, f"Read the changed {' and '.join(parts)} before you merge."
     return title, "Read the changed recordings before you merge." if result.changed else ""
 
 
@@ -229,7 +248,9 @@ def terminal_lines(result: CheckResult, width: int) -> list[str]:
         first_rows(width, state.symbol, state.word, state.tone, *headline(result)),
         *blocks,
         _reply_rows(result, width),
+        _low_rows(result, width),
         _change_rows(result, width),
+        _grade_rows(result, width),
         [row for word, tone, text in _notes(result) for row in _note_rows(word, tone, text, width)],
         [] if step is None else next_rows(step, width),
         # As in the plain text, with no style, because scripts look for it.
@@ -387,7 +408,7 @@ def _change_rows(result: CheckResult, width: int) -> list[Text]:
     room = width - len(space)
     shown, more = _shown_changes(result, _TERMINAL_REPLIES)
     for change in shown:
-        tone = {Move.WORSE: BAD, Move.BETTER: GOOD}.get(change.move, NEUTRAL)
+        tone = _MOVE_TONES.get(change.move, NEUTRAL)
         color = SOFT if tone is NEUTRAL else style(tone.front)
         tag = f"  {change.move}"
         name = cut_start(safe(change.label), room - len(tag))
@@ -397,6 +418,60 @@ def _change_rows(result: CheckResult, width: int) -> list[Text]:
             rows.append(Text.assemble(space, (f"  {word:<5}", SOFT), shorter))
     if more:
         rows.append(Text(f"{space}and {more} more", SOFT))
+    return rows
+
+
+def _low_rows(result: CheckResult, width: int) -> list[Text]:
+    """Return the lowest grades of the judges that fail, each with the reason and the reply."""
+    low = result.low_grades
+    if not low:
+        return []
+    space = " " * (MARGIN + 2)
+    room = width - len(space)
+    bad = style(BAD.front)
+    rows = [Text(" " * MARGIN + count(len(low), "low grade"), BOLD)]
+    for item in low[:_TERMINAL_REPLIES]:
+        tag = f"  {grade_text(item.grade)}" + (f"  {Move.LOWER}" if item.lower else "")
+        rows.append(Text.assemble(space, cut_start(safe(item.label), room - len(tag)), (tag, bad)))
+        rows += _text_rows(space, room, "reason", reason_text(item.grade).strip())
+        rows += _text_rows(space, room, "reply", quoted(item.reply))
+    if len(low) > _TERMINAL_REPLIES:
+        rows.append(Text(f"{space}and {len(low) - _TERMINAL_REPLIES} more", SOFT))
+    return rows
+
+
+def _text_rows(space: str, room: int, word: str, text: str) -> list[Text]:
+    """Return a row with a word and a text that is cut, or no row for no text."""
+    if not text:
+        return []
+    return [Text.assemble(space, (f"  {word:<8}", SOFT), cut(safe(text), room - 10))]
+
+
+def _grade_tone(change: GradeChange) -> Tone:
+    """Return the color. A change with the same request is never good: nothing explains it."""
+    if change.cause is GradeCause.SAME_REQUEST:
+        return OLD
+    return GOOD if change.delta > 0 else BAD
+
+
+def _grade_rows(result: CheckResult, width: int) -> list[Text]:
+    """Return the grades that are not those of the base."""
+    if not (title := grades_title(result)):
+        return []
+    space = " " * (MARGIN + 2)
+    room = width - len(space)
+    rows = [Text(" " * MARGIN + line, BOLD) for line in wrap(safe(title), width - MARGIN)]
+    for text in (*grade_totals(result), GRADE_HINT):
+        rows += [Text(space + line, SOFT) for line in wrap(text, room)]
+    changes = result.grades.changes
+    for change in changes[:_TERMINAL_REPLIES]:
+        tag = f"  {grade_move(change)}"
+        name = cut_start(safe(change.label), room - len(tag))
+        rows.append(Text.assemble(space, name, (tag, style(_grade_tone(change).front))))
+        rows += _text_rows(space, room, "points", f"{change_text(change)}  {change.cause}")
+        rows += _text_rows(space, room, "reason", reason_text(change.after).strip())
+    if len(changes) > _TERMINAL_REPLIES:
+        rows.append(Text(f"{space}and {len(changes) - _TERMINAL_REPLIES} more", SOFT))
     return rows
 
 
@@ -437,7 +512,7 @@ def log_lines(result: CheckResult) -> list[str]:
     if not result.findings.gate_failed:
         blocks.reverse()
     parts += [part for block in blocks for part in block]
-    parts += [_log_replies(result), _log_changes(result)]
+    parts += [_log_replies(result), _log_low(result), _log_changes(result), _log_grades(result)]
     notes = Text("\n").join(
         Text.assemble(log_label(f"{word}:", tone.log), f" {text}")
         for word, tone, text in _notes(result)
@@ -538,12 +613,52 @@ def _log_changes(result: CheckResult) -> list[Text]:
     bold = style(None, bold=True)
     rows = [Text(safe(moves_text(result)), bold)]
     shown, more = _shown_changes(result, _LOG_REPLIES)
+    moves = move_width(shown)
     width = max((len(change.label) for change in shown), default=0)
     for change in shown:
-        back = {Move.WORSE: BAD.log, Move.BETTER: GOOD.log}.get(change.move, NEUTRAL.log)
+        back = _MOVE_TONES.get(change.move, NEUTRAL).log
         name = (f" {safe(change.label):<{width}}", bold)
         texts = f"  was {safe(quoted(change.before))}  now {safe(quoted(change.after))}"
-        rows.append(Text.assemble(log_label(f"{change.move:<11}", back), name, texts))
+        rows.append(Text.assemble(log_label(f"{change.move:<{moves}}", back), name, texts))
     if more:
         rows.append(Text(f"    and {more} more"))
+    return rows
+
+
+def _log_low(result: CheckResult) -> list[Text]:
+    low = result.low_grades
+    if not low:
+        return []
+    bold = style(None, bold=True)
+    shown = low[:_LOG_REPLIES]
+    width = max(len(item.label) for item in shown)
+    rows = [Text(count(len(low), "low grade"), bold)]
+    for item in shown:
+        name = (f" {safe(item.label):<{width}}", bold)
+        texts = f"  {grade_text(item.grade)}{reason_text(item.grade)}  got {quoted(item.reply)}"
+        rows.append(Text.assemble(log_label("✕", BAD.log), name, safe(texts)))
+        if item.lower:
+            rows[-1].append("  ")
+            rows[-1].append(*log_label(Move.LOWER, BAD.log))
+    if len(low) > len(shown):
+        rows.append(Text(f"    and {len(low) - len(shown)} more"))
+    return rows
+
+
+def _log_grades(result: CheckResult) -> list[Text]:
+    if not (title := grades_title(result)):
+        return []
+    bold = style(None, bold=True)
+    rows = [Text(safe(title), bold)]
+    rows += [Text(f"  {line}") for line in (*grade_totals(result), GRADE_HINT)]
+    changes = result.grades.changes
+    shown = changes[:_LOG_REPLIES]
+    width = max((len(change.label) for change in shown), default=0)
+    for change in shown:
+        tag = log_label(f"{grade_move(change):<6}", _grade_tone(change).log)
+        name = (f" {safe(change.label):<{width}}", bold)
+        texts = f"  {change_text(change)}  {change.cause}{reason_text(change.after)}"
+        rows.append(Text.assemble(tag, name, safe(texts)))
+    if len(changes) > len(shown):
+        rows.append(Text(f"    and {len(changes) - len(shown)} more"))
     return rows

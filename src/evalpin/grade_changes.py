@@ -1,0 +1,250 @@
+"""Compare the grades of the judges with the grades on the base branch (#60).
+
+A grade is one digit in a file, and a pull request can edit it. So ``check`` shows each grade that
+is different from the base. The comparison uses the request key and not the path: a new id of a
+grader hides nothing. This is information, and it has no effect on the gate.
+"""
+
+import json
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import TYPE_CHECKING, Final
+
+from evalpin import baseref, paths
+from evalpin.check_result import GradeCause, GradeChange, GradeReview, JudgeGrade
+from evalpin.check_text import count, quoted
+from evalpin.errors import BaseRefError, KeyMaterialError
+from evalpin.graders.rubric import InvalidGradeError
+from evalpin.keys import canonical_bytes, request_key
+from evalpin.messages import JsonValue
+from evalpin.recordings import Fresh, Recording, RecordingReadError, parse_recording
+
+if TYPE_CHECKING:
+    from evalpin.run_check import EvaluatedGrade, PreparedGrade
+
+_MAX_MODELS: Final = 3
+# The words for the changed fields of the key material. All other fields keep their name.
+_FIELDS: Final = {
+    "grader": "template",
+    "messages": "rubric or scale",
+    "object_params": "params",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class Comparison:
+    """The result for all suites.
+
+    ``new_replies`` maps ``<suite>/<case>`` to the change in points of each grader whose reply is
+    new. ``changed_parts`` maps ``<suite>/<grader>`` to what is different in the grader.
+    """
+
+    review: GradeReview = field(default_factory=GradeReview)
+    new_replies: Mapping[str, Mapping[str, int]] = field(default_factory=dict)
+    changed_parts: Mapping[str, str] = field(default_factory=dict)
+    warnings: tuple[str, ...] = ()
+    problem: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _Match:
+    """The points of a grade on the base, and the model that gave them."""
+
+    cause: GradeCause
+    points: int
+    model: str | None
+
+
+type _BaseFiles = Mapping[str, Recording]
+
+
+def judge_grade(item: "EvaluatedGrade") -> JudgeGrade | None:
+    """Return the grade for the output, or ``None`` if there is no valid one."""
+    if item.grade is None:
+        return None
+    return JudgeGrade(item.grade.points, item.prepared.grader.scale, item.grade.reason)
+
+
+def compare(
+    root: Path,
+    commit: baseref.BaseCommit | None,
+    grades: Sequence["EvaluatedGrade"],
+    changed: Sequence["EvaluatedGrade"],
+) -> Comparison:
+    """Compare the ``changed`` grades with the base. Their files are not the files of the base."""
+    own = [item for item in grades if item.grade is not None]
+    warnings = _mixed_models(own)
+    items = [item for item in changed if item.grade is not None]
+    if commit is None or not items:
+        return Comparison(warnings=tuple(warnings))
+    suites = dict.fromkeys(item.prepared.case.suite.name for item in items)
+    try:
+        bases = {suite: _read_base(root, commit, suite) for suite in suites}
+    except BaseRefError as exc:
+        review = GradeReview(files=len(items), not_compared=len(items))
+        return Comparison(review, warnings=tuple(warnings), problem=exc.what)
+    by_key = {suite: _by_key(files) for suite, files in bases.items()}
+    changes: list[GradeChange] = []
+    new_replies: dict[str, dict[str, int]] = {}
+    parts: dict[str, str] = {}
+    models: dict[str, list[tuple[str, str]]] = {}
+    not_compared = 0
+    for item in items:
+        prepared, after = item.prepared, judge_grade(item)
+        suite, grader = prepared.case.suite.name, prepared.config.id
+        metric = f"{suite}/{grader}"
+        match = _find(prepared, bases[suite], by_key[suite])
+        if metric not in parts:
+            parts[metric] = _changed_parts(prepared, bases[suite])
+        if match is None or after is None:
+            not_compared += 1
+            continue
+        model = _model(item)
+        if model is not None and match.model is not None and model != match.model:
+            models.setdefault(metric, []).append((match.model, model))
+        if match.points == after.points:
+            continue
+        changes.append(GradeChange(prepared.label, match.cause, match.points, after))
+        if match.cause is GradeCause.NEW_REPLY:
+            new_replies.setdefault(prepared.case.label, {})[grader] = after.points - match.points
+    warnings += [
+        f"{metric}: {count(len(pairs), 'grade comes', 'grades come')} from a different model than "
+        f"on the base: was {quoted(pairs[0][0])}, now {quoted(pairs[0][1])}"
+        for metric, pairs in models.items()
+    ]
+    return Comparison(
+        GradeReview(tuple(sorted(changes, key=_order)), len(items), not_compared),
+        new_replies,
+        {metric: text for metric, text in parts.items() if text},
+        tuple(warnings),
+    )
+
+
+def _order(change: GradeChange) -> tuple[bool, bool, int]:
+    """Sort the changes: the largest increase with the same request first.
+
+    A pull request can edit a grade, and only an increase helps it.
+    """
+    return change.cause is not GradeCause.SAME_REQUEST, change.delta < 0, -abs(change.delta)
+
+
+def _read_base(root: Path, commit: baseref.BaseCommit, suite: str) -> _BaseFiles:
+    """Return the grades of the suite on the base by name. A file that is not valid is left out."""
+    folder = paths.recording_path(Path(), suite, "x").parent.as_posix()
+    files = baseref.read_base_folder(root, commit, folder, lambda name: name.count(".") == 2)
+    found: dict[str, Recording] = {}
+    for name, content in sorted(files.items()):
+        try:
+            recording = parse_recording(content)
+        except RecordingReadError:
+            continue
+        if recording.key_material.get("kind") == "grading":
+            found[name.removesuffix(".json")] = recording
+    return found
+
+
+def _by_key(files: _BaseFiles) -> dict[str, list[str]]:
+    """Return the names for each request. The key is calculated, and not read from the file."""
+    names: dict[str, list[str]] = {}
+    for name, recording in files.items():
+        try:
+            key = request_key(recording.key_material)
+        except (KeyMaterialError, RecursionError):
+            continue
+        names.setdefault(key, []).append(name)
+    return names
+
+
+def _find(
+    prepared: "PreparedGrade", files: _BaseFiles, by_key: Mapping[str, Sequence[str]]
+) -> _Match | None:
+    """Return the grade of the same request, or of the same case with a different reply."""
+    if names := by_key.get(prepared.request_key):
+        case = f"{prepared.case.case.id}."
+        name = min(names, key=lambda name: (name != prepared.name, not name.startswith(case), name))
+        cause, reply = GradeCause.SAME_REQUEST, prepared.reply
+    else:
+        name = prepared.name
+        if name not in files:
+            return None
+        old_reply = _old_reply(files[name].key_material, prepared.material)
+        if old_reply is None:
+            return None
+        cause, reply = GradeCause.NEW_REPLY, old_reply
+    response = files[name].response
+    try:
+        points = prepared.grader.grade(response.text, reply).points
+    except InvalidGradeError:
+        return None
+    return _Match(cause, points, response.model)
+
+
+def _old_reply(old: Mapping[str, JsonValue], new: Mapping[str, JsonValue]) -> str | None:
+    """Return the reply that the old request has, if only the data of the case is different.
+
+    With an equal reply, the text of the case is different. Then the grades are not comparable.
+    """
+    try:
+        if canonical_bytes(_grader_part(old)) != canonical_bytes(_grader_part(new)):
+            return None
+        before, after = _reply_in(old), _reply_in(new)
+    except (KeyMaterialError, ValueError, RecursionError):
+        return None
+    return None if before == after else before
+
+
+def _grader_part(material: Mapping[str, JsonValue]) -> dict[str, JsonValue]:
+    """Return the material with only the first message, which has the rubric and the scale."""
+    messages = material.get("messages")
+    return {**material, "messages": messages[:-1] if isinstance(messages, list) else None}
+
+
+def _reply_in(material: Mapping[str, JsonValue]) -> str | None:
+    messages = material.get("messages")
+    last = messages[-1] if isinstance(messages, list) and messages else None
+    content = last.get("content") if isinstance(last, dict) else None
+    data = json.loads(content) if isinstance(content, str) else None
+    reply = data.get("reply") if isinstance(data, dict) else None
+    return reply if isinstance(reply, str) else None
+
+
+def _changed_parts(prepared: "PreparedGrade", files: _BaseFiles) -> str:
+    """Return the names of what is different in the grader, for example ``model, params``."""
+    end = f".{prepared.config.id}"
+    old = next((f.key_material for name, f in files.items() if name.endswith(end)), None)
+    if old is None:
+        return ""
+    before, after = _grader_part(old), _grader_part(prepared.material)
+    try:
+        names = [
+            _FIELDS.get(key, key)
+            for key in sorted(before.keys() | after.keys())
+            if canonical_bytes(before.get(key)) != canonical_bytes(after.get(key))
+        ]
+    except (KeyMaterialError, RecursionError):
+        return ""
+    return ", ".join(dict.fromkeys(names))
+
+
+def _model(item: "EvaluatedGrade") -> str | None:
+    return item.status.recording.response.model if isinstance(item.status, Fresh) else None
+
+
+def _mixed_models(grades: Sequence["EvaluatedGrade"]) -> list[str]:
+    """Return a warning for each metric with grades of more than one model.
+
+    The name in the config can be an alias, and the provider can move it to a new model.
+    """
+    found: dict[str, dict[str, None]] = {}
+    for item in grades:
+        if (model := _model(item)) is not None:
+            metric = f"{item.prepared.case.suite.name}/{item.prepared.config.id}"
+            found.setdefault(metric, {})[model] = None
+    return [
+        f"{metric}: the grades come from {len(models)} models: "
+        + ", ".join(map(quoted, list(models)[:_MAX_MODELS]))
+        + (f" and {len(models) - _MAX_MODELS} more" if len(models) > _MAX_MODELS else "")
+        for metric, models in found.items()
+        if len(models) > 1
+    ]

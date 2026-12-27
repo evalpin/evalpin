@@ -48,6 +48,11 @@ PASSED: Final = result(metric(8500, 9000, GateUnits(7000, 500)))
 GOLDEN: Final = f"""\
 {{
   "base_ref": "origin/main",
+  "changed_grades": {{
+    "changes": [],
+    "count": 0,
+    "not_compared": 0
+  }},
   "changed_recordings": [
     {{
       "change": "modified",

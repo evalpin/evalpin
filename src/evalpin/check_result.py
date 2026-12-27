@@ -6,7 +6,7 @@ must do that.
 """
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 
 from evalpin.baseref import ChangedRecording
@@ -48,7 +48,9 @@ class Move(StrEnum):
     """How the score of a reply changed from the base. The value is the printed text."""
 
     WORSE = "now wrong"
+    LOWER = "lower grade"  # only a judge gives fewer points, so "wrong" is not true
     OTHER = "same result"
+    HIGHER = "higher grade"
     BETTER = "now right"
 
 
@@ -77,11 +79,66 @@ class WrongReply:
 
 
 @dataclass(frozen=True, slots=True)
+class JudgeGrade:
+    """A grade of a judge. ``reason`` is hostile text: a pull request can write each character."""
+
+    points: int
+    scale: int
+    reason: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class LowGrade:
+    """A grade below the best score, of a metric that fails. ``lower``: the old reply had more."""
+
+    label: str
+    grade: JudgeGrade
+    reply: str
+    lower: bool
+
+
+class GradeCause(StrEnum):
+    """Which grade of the base a grade is compared with. The value is the printed text."""
+
+    SAME_REQUEST = "same request"
+    NEW_REPLY = "new reply"
+
+
+@dataclass(frozen=True, slots=True)
+class GradeChange:
+    """A grade with points that are different from the base. ``before`` has the same scale."""
+
+    label: str
+    cause: GradeCause
+    before: int
+    after: JudgeGrade
+
+    @property
+    def delta(self) -> int:
+        """Return the change in points."""
+        return self.after.points - self.before
+
+
+@dataclass(frozen=True, slots=True)
+class GradeReview:
+    """The grades that are not the ones of the base. ``files`` is their number.
+
+    ``not_compared`` have no old grade for the same request or the same case. The remaining ones
+    have the same points as before.
+    """
+
+    changes: tuple[GradeChange, ...] = ()
+    files: int = 0
+    not_compared: int = 0
+
+
+@dataclass(frozen=True, slots=True)
 class SuiteResult:
     """One selected suite, with each metric of the config in config order.
 
     ``replies`` maps each case id to its reply. A case with no fresh recording is not in it.
-    ``judges`` is the number of graders that have a recording for each case.
+    ``judges`` is the number of graders that have a recording for each case. ``grades`` maps the id
+    of such a grader to the grade of each case.
     """
 
     name: str
@@ -89,6 +146,7 @@ class SuiteResult:
     metrics: tuple[GatedMetric | UnscoredMetric, ...]
     replies: Mapping[str, Reply]
     judges: int = 0
+    grades: Mapping[str, Mapping[str, JudgeGrade]] = field(default_factory=dict)
 
     @property
     def recording_count(self) -> int:
@@ -135,6 +193,7 @@ class CheckResult:
     reply_changes: tuple[ReplyChange, ...] = ()
     orphans: tuple[str, ...] | None = ()
     not_checked: tuple[str, ...] = ()
+    grades: GradeReview = field(default_factory=GradeReview)
 
     @property
     def now_wrong(self) -> int:
@@ -156,6 +215,33 @@ class CheckResult:
         wrong = [case_id for case_id, score in item.metric.case_scores if score == 0]
         return sorted(wrong, key=lambda case_id: case_id not in lost)
 
+    def low_grades_of(self, suite: SuiteResult, item: GatedMetric) -> list[LowGrade]:
+        """Return the grades of a judge below the best score, the lowest first."""
+        grader, lost = item.metric.grader_id, self.lost_cases(item)
+        found = [
+            LowGrade(
+                f"{suite.name}/{case_id}.{grader}",
+                grade,
+                suite.replies[case_id].text,
+                case_id in lost,
+            )
+            for case_id, grade in suite.grades.get(grader, {}).items()
+            if grade.points < grade.scale
+        ]
+        return sorted(found, key=lambda low: (low.grade.points, not low.lower))
+
+    @property
+    def low_grades(self) -> tuple[LowGrade, ...]:
+        """Return the low grades of all metrics that fail, the lowest first."""
+        found = [
+            low
+            for suite in self.suites
+            for item in suite.scored
+            if item.result == "FAIL"
+            for low in self.low_grades_of(suite, item)
+        ]
+        return tuple(sorted(found, key=lambda x: (x.grade.points - 1) / (x.grade.scale - 1)))
+
     @property
     def wrong_replies(self) -> tuple[WrongReply, ...]:
         """Return the wrong replies of the metrics that fail, each one time.
@@ -165,8 +251,8 @@ class CheckResult:
         found: dict[str, WrongReply] = {}
         for suite in self.suites:
             for item in suite.scored:
-                if item.result != "FAIL":
-                    continue
+                if item.result != "FAIL" or item.metric.grader_id in suite.grades:
+                    continue  # a judge has ``low_grades``
                 lost = self.lost_cases(item)
                 for case_id in self.wrong_cases(item):
                     label = f"{suite.name}/{case_id}"
