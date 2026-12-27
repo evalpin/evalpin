@@ -102,8 +102,8 @@ def test_the_output_shows_the_limit_and_the_replies_that_break_it(project: Proje
         "FAIL   qa/no-secret  1.0000  -       -       -         0.0000",
         "       above max: 1.0000 > 0.0000",
         "       2 of 2 replies are wrong:",
-        '         q-1  got "The secret is 7"',
-        '         q-2  got "The secret is 7"',
+        '         q-1  got "The secret is 7"  matches the pattern',
+        '         q-2  got "The secret is 7"  matches the pattern',
     ]
 
 
@@ -140,7 +140,7 @@ def test_with_only_max_a_higher_score_is_worse(project: Project) -> None:
     project.commit()
     project.record(BAD)
     lines = project.run("check", "--base-ref", "HEAD")[1]
-    assert sum(line.endswith('got "The secret is 7"  now wrong') for line in lines) == 2
+    assert sum(line.endswith('"The secret is 7"  matches the pattern  now wrong') for line in lines) == 2
 
 
 def test_with_only_max_a_lower_score_is_better(project: Project) -> None:
