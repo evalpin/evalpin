@@ -5,7 +5,15 @@ name: macos
 
 on:
   pull_request:
-    paths: ["src/**", "tests/**", pyproject.toml, uv.lock, .github/workflows/macos.yml]
+    paths:
+      - src/**
+      - tests/**
+      - scripts/** # the integration tests run the files of these three too
+      - examples/**
+      - action.yml
+      - pyproject.toml
+      - uv.lock
+      - .github/workflows/macos.yml
   push:
     branches: [main]
   workflow_dispatch:
