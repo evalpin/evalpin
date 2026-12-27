@@ -952,6 +952,20 @@ def test_a_file_that_is_not_a_regular_file_in_the_base_is_left_out(
     assert baseref.read_base_files(sub_dir, base, names) == {}
 
 
+def test_a_folder_of_the_base_gives_its_regular_files_that_are_wanted(
+    repo: Path, sub_dir: Path
+) -> None:
+    folder = ".evalpin/recordings/qa"
+    for name in ("a.tone.json", "b.tone.json", "a.json", "below/c.tone.json"):
+        _write(sub_dir, f"{folder}/{name}", name.encode())
+    (sub_dir / folder / "link.tone.json").symlink_to("/etc/passwd")
+    base = _base(repo, sub_dir)
+    _write(sub_dir, f"{folder}/a.tone.json", b"changed later")
+    found = baseref.read_base_folder(sub_dir, base, folder, lambda name: "tone" in name)
+    assert found == {"a.tone.json": b"a.tone.json", "b.tone.json": b"b.tone.json"}
+    assert baseref.read_base_folder(sub_dir, base, f"{folder}-other", lambda _name: True) == {}
+
+
 def test_no_base_file_starts_no_git(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     base = baseref.resolve_commit(repo, "origin/main")
     monkeypatch.setattr("evalpin.baseref.subprocess.run", None)

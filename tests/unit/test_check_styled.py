@@ -17,6 +17,10 @@ from evalpin import errors, styled
 from evalpin.baseref import ChangedRecording
 from evalpin.check_result import (
     CheckResult,
+    GradeCause,
+    GradeChange,
+    GradeReview,
+    JudgeGrade,
     Move,
     Note,
     NoteKind,
@@ -33,7 +37,7 @@ from evalpin.stale import Change
 from evalpin.styled import wrap
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
     from pathlib import Path
 
 WIDTHS: Final = (72, 80, 100)
@@ -97,7 +101,42 @@ CHANGES: Final = (
     ReplyChange("qa/c-8", Move.BETTER, "c", "yes"),
 )
 MOVED: Final = replace(PASS, reply_changes=CHANGES)
+LONG: Final = "The reply does not help, and 界界界 it is much too long for one row. " * 9
+SAME, NEW = GradeCause.SAME_REQUEST, GradeCause.NEW_REPLY
+GRADE_CHANGES: Final = (
+    GradeChange("qa/c-9.tone", SAME, 2, JudgeGrade(5, 5, LONG)),
+    GradeChange("qa/" + "c" * 90 + ".tone", SAME, 4, JudgeGrade(3, 5, None)),
+    GradeChange("qa/c-2.tone", NEW, 1, JudgeGrade(3, 5, "Good.")),
+    GradeChange("qa/c-3.tone", NEW, 5, JudgeGrade(1, 5, "Rude.")),
+)
+REGRADED: Final = replace(
+    PASS,
+    reply_changes=(
+        ReplyChange("qa/c-3", Move.LOWER, "yes", "no", ("tone",)),
+        ReplyChange("qa/c-2", Move.HIGHER, "no", "yes"),
+    ),
+    grades=GradeReview(GRADE_CHANGES, files=9, not_compared=3),
+)
+LOW: Final = replace(
+    EMPTY,
+    suites=(
+        replace(
+            suite("qa", 4375, GateUnits(9000, None), grader_id="tone", wrong=0),
+            grades={
+                "tone": {
+                    "c-1": JudgeGrade(3, 5, None),
+                    "c-2": JudgeGrade(5, 5, "Good."),
+                    "c-3": JudgeGrade(1, 5, "Rude."),
+                    "c-4": JudgeGrade(2, 5, LONG),
+                }
+            },
+        ),
+    ),
+    reply_changes=(ReplyChange("qa/c-3", Move.LOWER, "yes", "no", ("tone",)),),
+)
 ALL: Final = {
+    "regraded": REGRADED,
+    "low grades": LOW,
     "moved": MOVED,
     "moved and failed": replace(FAIL, reply_changes=CHANGES),
     "pass": PASS,
@@ -576,3 +615,60 @@ def test_a_reply_that_is_now_wrong_only_for_another_metric_is_named() -> None:
         text = Text.from_ansi("\n".join(form(result))).plain
         assert text.count("now wrong") >= 2  # the count, and the row with the name
         assert '"yes ok"' in text
+
+
+# ---------------------------------------------------------------- the grades of a judge
+
+
+def test_the_terminal_shows_the_changed_grades() -> None:
+    text = screen(REGRADED)
+    assert text.startswith(
+        "✓ PASS  Every score is high enough. Read the changed replies and grades"
+    )
+    start = text.index("  9 grades are different from origin/main")
+    rows = text[start:].split("\n")
+    assert rows[:9] == [
+        "  9 grades are different from origin/main",
+        "    2 grades changed with the same request: 1 higher, 1 lower",
+        "    2 grades changed with a new reply: 1 higher, 1 lower",
+        "    3 grades have nothing to compare",
+        "    2 grades have the same points as before",
+        "    `check` cannot find an edited grade. To check them, run `evalpin record --all` in a trusted",
+        "    place.",
+        "    qa/c-9.tone  higher",
+        "      points  was 2/5  now 5/5  same request",
+    ]
+    assert '      points  was 5/5  now 1/5  new reply\n      reason  "Rude."' in text
+
+
+def test_the_log_shows_the_changed_grades() -> None:
+    text = log(REGRADED)
+    assert "9 grades are different from origin/main\n  2 grades changed with the same" in text
+    assert " lower   qa/c-3.tone" in text
+    assert 'was 5/5  now 1/5  new reply  "Rude."' in text
+    assert " lower grade   qa/c-3" in text
+    assert " higher grade  qa/c-2" in text
+
+
+@pytest.mark.parametrize("form", [screen, log])
+def test_a_judge_that_fails_shows_the_lowest_grades_first(form: Callable[..., str]) -> None:
+    text = form(LOW)
+    assert "3 low grades" in text
+    assert "wrong repl" not in text
+    places = [text.index(f"qa/c-{n}.tone  {points}/5") for n, points in ((3, 1), (4, 2), (1, 3))]
+    assert places == sorted(places)
+    assert "qa/c-2.tone" not in text
+    assert text.count("lower grade") == 3  # the mark, the total, and the changed reply
+
+
+@pytest.mark.parametrize(("form", "shown"), [(screen, 5), (log, 20)])
+def test_long_lists_of_grades_have_a_count(form: Callable[..., str], shown: int) -> None:
+    grades = {f"c-{n}": JudgeGrade(1, 5, None) for n in range(1, 31)}
+    failed = replace(
+        suite("qa", 0, GateUnits(9000, None), grader_id="tone", wrong=0, count=30),
+        grades={"tone": grades},
+    )
+    changes = tuple(GradeChange(f"qa/{name}.tone", SAME, 2, x) for name, x in grades.items())
+    text = form(replace(EMPTY, suites=(failed,), grades=GradeReview(changes, files=30)))
+    assert text.count(f"and {30 - shown} more") == 2
+    assert "30 grades changed with the same request: 30 lower" in text

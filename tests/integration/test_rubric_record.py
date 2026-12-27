@@ -252,6 +252,8 @@ def test_paid_answers_with_no_text_do_not_block_the_other_grades(
         recording = read_recording(project.root / f".evalpin/recordings/qa/q-{n}.tone.json")
         assert recording.response.text == ("" if n in bad else GOOD)
         assert recording.cost_usd == Decimal("0.0011")
+        assert recording.usage is not None
+        assert (recording.usage.input_tokens, recording.usage.output_tokens) == (100, 10)
     code, text = project.run("check")
     assert code == 3, text
     assert "no valid grade: the answer has no text" in text

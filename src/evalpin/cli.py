@@ -176,6 +176,12 @@ def check(
             "--report-json", metavar="PATH", help="Write the JSON report.", readable=False
         ),
     ] = None,
+    write_scores: Annotated[
+        bool,
+        typer.Option(
+            "--write-scores", help="Write the score file from the recordings. Not for CI."
+        ),
+    ] = False,
 ) -> int:
     """Replay recordings, verify them, and apply the gate. This is the CI command."""
     # Import here, so that --version and --help do not load the check pipeline.
@@ -188,6 +194,7 @@ def check(
         base_ref=base_ref,
         report_md=report_md,
         report_json=report_json,
+        write_scores=write_scores,
         emit=_write_stdout,
         form=pick_form(sys.stdout, os.environ),
     )

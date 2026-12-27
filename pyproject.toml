@@ -117,7 +117,7 @@ ignore = [
 "urllib.request".msg = "No network access in the package."
 "http.client".msg = "No network access in the package."
 "requests".msg = "No network access in the package."
-"subprocess".msg = "Only src/evalpin/baseref.py may run git."
+"subprocess".msg = "Only src/evalpin/baseref.py may run git, and only src/evalpin/regex_process.py may run a pattern."
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = [
@@ -129,6 +129,9 @@ ignore = [
 ]
 "src/evalpin/baseref.py" = [
   "TID251", # the one place that may run git through subprocess
+]
+"src/evalpin/regex_process.py" = [
+  "TID251", # the one place that may run a pattern in a child process with limits
 ]
 
 # ---------------------------------------------------------------- mypy

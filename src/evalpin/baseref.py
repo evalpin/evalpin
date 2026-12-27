@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Final
 from evalpin.errors import BaseRefError
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Mapping, Sequence
+    from collections.abc import Callable, Collection, Mapping, Sequence
     from pathlib import Path
 
 NO_BASE_REF_NOTICE: Final = "no base ref; only `min` is checked"
@@ -383,9 +383,36 @@ def read_base_files(config_dir: Path, base: BaseCommit, files: Collection[str]) 
     name, because a pull request selects the names.
     """
     wanted = {os.fsencode(f"{base.prefix}{file}"): file for file in files}
-    if not wanted:
-        return {}
     folders = sorted({file.rpartition("/")[0] for file in files})
+    return _read_folders(config_dir, base, folders, wanted.get)
+
+
+def read_base_folder(
+    config_dir: Path, base: BaseCommit, folder: str, keep: Callable[[str], bool]
+) -> dict[str, bytes]:
+    """Return the content of each regular file in this folder of the base for that ``keep`` is true.
+
+    ``folder`` is relative to ``config_dir``. ``keep`` gets the name of a file, and the result has
+    the same names. A file in a folder below this one is left out.
+    """
+    start = os.fsencode(f"{base.prefix}{folder}/")
+
+    def name_of(path: bytes) -> str | None:
+        name = os.fsdecode(path.removeprefix(start))
+        return name if "/" not in name and keep(name) else None
+
+    return _read_folders(config_dir, base, [folder], name_of)
+
+
+def _read_folders(
+    config_dir: Path,
+    base: BaseCommit,
+    folders: Sequence[str],
+    name_of: Callable[[bytes], str | None],
+) -> dict[str, bytes]:
+    """Return the regular files in the folders by ``name_of`` their path. ``None``: not read."""
+    if not folders:  # git reads an empty list as "all files"
+        return {}
     pathspecs = [f":(top,literal){base.prefix}{folder}/" for folder in folders]
     options = ["-r", "--full-tree", "-z"]
     listing = _read_base(
@@ -395,8 +422,8 @@ def read_base_files(config_dir: Path, base: BaseCommit, files: Collection[str]) 
     for entry in listing.stdout.split(b"\0")[:-1]:
         info, _, name = entry.partition(b"\t")
         mode, _kind, object_id = info.split(b" ")
-        if name in wanted and mode.startswith(b"100"):  # not a symbolic link
-            ids[wanted[name]] = object_id
+        if mode.startswith(b"100") and (file := name_of(name)) is not None:  # no symbolic link
+            ids[file] = object_id
     if not ids:
         return {}
     unique = list(dict.fromkeys(ids.values()))

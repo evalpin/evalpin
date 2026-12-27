@@ -20,9 +20,15 @@ from typing import Final
 
 from evalpin import errors, paths
 from evalpin.baseref import ChangedRecording
-from evalpin.check_result import CheckResult, Move, ReplyChange, WrongReply
+from evalpin.check_result import CheckResult, GradeChange, LowGrade, Move, ReplyChange, WrongReply
 from evalpin.check_text import (
+    GRADE_HINT,
+    MAX_REASON,
     case_names,
+    grade_move,
+    grade_text,
+    grade_totals,
+    grades_title,
     move_counts,
     next_step,
     quoted,
@@ -139,6 +145,22 @@ def _reply_line(item: ReplyChange) -> str:
     return f"- **{item.move}**: {code_span(item.label)} {texts}"
 
 
+def _reason(reason: str | None) -> str:
+    return "" if reason is None else f", reason {code_span(quoted(reason, MAX_REASON))}"
+
+
+def _low_line(item: LowGrade) -> str:
+    word = f" (**{Move.LOWER}**)" if item.lower else ""
+    texts = f"{grade_text(item.grade)}{_reason(item.grade.reason)}"
+    return f"- {code_span(item.label)}: {texts}, got {code_span(quoted(item.reply))}{word}"
+
+
+def _grade_line(item: GradeChange) -> str:
+    before = f"was {item.before}/{item.after.scale}, now {grade_text(item.after)}"
+    texts = f"{code_span(item.label)} {before}, {item.cause}{_reason(item.after.reason)}"
+    return f"- **{grade_move(item)}**: {texts}"
+
+
 def _stale_blocks(result: CheckResult) -> list[str]:
     """Return a block for each different change of the stale recordings, with all names."""
     sizes = {suite.name: suite.case_count for suite in result.suites}
@@ -204,7 +226,9 @@ def _lists(result: CheckResult) -> dict[str, list[str]]:
     return {
         "metrics": [_row(item) for item in result.metrics],
         "wrong replies": [_wrong_line(item) for item in result.wrong_replies],
+        "low grades": [_low_line(item) for item in result.low_grades],
         "changed replies": [_reply_line(item) for item in result.reply_changes],
+        "changed grades": [_grade_line(item) for item in result.grades.changes],
         "changes of stale recordings": _stale_blocks(result),
         "missing recordings": [f"- {code_span(crop(label))}" for label in result.missing],
         # Not cropped: the new value is at the end of the line.
@@ -228,11 +252,22 @@ def _render(result: CheckResult, lists: Mapping[str, Sequence[str]], limit: int 
     parts.append(header + section("metrics", None))
     if wrong := lists["wrong replies"]:
         parts += [f"### Wrong replies ({len(wrong)})", section("wrong replies")]
+    if low := lists["low grades"]:
+        parts += [f"### Low grades ({len(low)})", section("low grades")]
     if result.reply_changes:
         parts += [
             f"### Changed replies ({len(result.reply_changes)}): {move_counts(result)}",
             section("changed replies"),
         ]
+    if result.grades.files:
+        parts += [
+            f"### Changed grades ({result.grades.files})",
+            # The name of the base ref is a text of the user, so it is in a code span.
+            f"{code_span(grades_title(result))}. {GRADE_HINT}",
+            "\n".join(f"- {line}" for line in grade_totals(result)),
+        ]
+        if result.grades.changes:
+            parts.append(section("changed grades"))
     if result.stale:
         parts += [
             f"### Stale recordings ({len(result.stale)})",
