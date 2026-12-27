@@ -153,6 +153,18 @@ def test_removed_cases_are_only_in_the_section_gate_weakened(repo: Path) -> None
     assert "       qa: 2 of 4 cases are removed: q-3, q-4" in lines
 
 
+def test_removed_and_new_cases_together_show_both_numbers(repo: Path) -> None:
+    """The section names only the removed case. So the warning must say that there are new ones."""
+    kept = {name: text for name, text in FOUR.items() if name != "q-4"}
+    write_cases(repo / "cases/qa.jsonl", kept | {"q-5": "ok", "q-6": "ok", "q-7": "ok"})
+    (repo / ".evalpin/recordings/qa/q-4.json").unlink()
+    record(repo)
+    assert check(repo) == (
+        0,
+        ["warning: qa/exact-answer: the number of cases changed: base 4, now 6", CASES_CHANGED],
+    )
+
+
 def test_removed_cases_with_no_gate_show_both_numbers(repo: Path) -> None:
     """The section is only about gates, so the warning stays."""
     config = repo / "evalpin.yaml"
