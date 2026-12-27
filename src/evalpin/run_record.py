@@ -360,8 +360,8 @@ def _refuse_link_to_config(config: Path) -> None:
     link = link_in_checkout(config.parent)
     if link is not None:
         raise UsageError(
-            f"cannot record with the config {config}",
-            why=f"{link} is a symbolic link, and a pull request can add such a link",
+            f"cannot record with the config {config.as_posix()}",
+            why=f"{link.as_posix()} is a symbolic link, and a pull request can add such a link",
             fix="Use a path with no link.",
         )
 
