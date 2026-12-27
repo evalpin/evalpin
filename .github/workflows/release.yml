@@ -1,4 +1,4 @@
-# Release of the package (05 sections 7 and 15.2). A push of a tag vX.Y.Z starts it.
+# Release of the package. A push of a tag vX.Y.Z starts it.
 # Only the owner can push a v* tag (tag ruleset "release tags"). No job uses a secret:
 # PyPI trusted publishing and the attestations use short-lived OIDC tokens.
 #

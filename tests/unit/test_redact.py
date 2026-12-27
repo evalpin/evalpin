@@ -1,4 +1,4 @@
-"""Tests for the central secret redactor of evalpin.errors (EG-039). Golden values come from the design."""
+"""Tests for the central secret redactor of evalpin.errors (#26). Golden values come from the design."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""Tests for the score file (#11). Expected values come from 02 sections 7.6 and 9.2, by hand."""
+"""Tests for the score file (#11). The expected values are written by hand."""
 
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ from evalpin.scoring import GateUnits, MetricScore, gate_units, score_metric
 FP_A = "sha256:21468f42b541ae9167c3db020e66b704e5da96f646e60e2fba9c7deb902bd710"
 FP_B = "sha256:5ed1d31ca3961de156b70e74cb083b80802b7cf3ecbaebf5584e341fa0dc6712"
 
-# 02 section 7.6, adapted: evalpin_version, version 0.1.0, a real fingerprint, only exact-answer.
+# With evalpin_version, version 0.1.0, a real fingerprint, only exact-answer.
 GOLDEN_BYTES = (
     b"{\n"
     b'  "evalpin_version": "0.1.0",\n'
@@ -672,7 +672,7 @@ def test_acceptance_hand_edited_score_file_does_not_match_the_recordings(tmp_pat
 
 
 def test_acceptance_gate_change_is_a_difference() -> None:
-    """02 US-08: a changed gate shows in the score file even if the scores are equal."""
+    """A changed gate shows in the score file even if the scores are equal."""
     grader = build_grader(ExactGraderConfig(id="g", type="exact"))
     cases = [Case(id="q", vars={}, expected="x")]
     plain = score_metric("qa", grader, cases, {"q": "x"})
