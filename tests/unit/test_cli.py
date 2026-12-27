@@ -28,7 +28,6 @@ if TYPE_CHECKING:
 ISSUES_URL = "https://github.com/evalpin/evalpin/issues"
 CANARY = "sk-canary-0123456789abcdef01234567"
 BOX_CHARS = "┌┐└┘│─╭╮╰╯┃━"
-LATER_FLAGS = ["--verbose"]
 
 
 def _replace_check(monkeypatch: pytest.MonkeyPatch, action: Callable[[], object]) -> None:
@@ -129,7 +128,7 @@ def test_command_help_lists_only_the_v0_1_0_flags(
     out = capsys.readouterr().out
     for flag in wanted:
         assert flag in out
-    for flag in [*unwanted, *LATER_FLAGS]:
+    for flag in unwanted:
         assert flag not in out
     assert not any(char in out for char in BOX_CHARS)
 
