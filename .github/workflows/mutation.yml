@@ -34,7 +34,7 @@ jobs:
           - group: run-check
             modules: run_check
           - group: base
-            modules: baseref grade_changes weaker_gate
+            modules: baseref check_result errors grade_changes weaker_gate
           - group: record
             modules: render run_record urls
           - group: score

@@ -16,11 +16,9 @@ PACKAGE: Final = ROOT / "src" / "evalpin"
 LEFT_OUT: Final = {
     "__init__": "has only the version",
     "__main__": "only starts cli",
-    "check_result": "is data: run_check decides what is in it",
     "check_styled": "makes text",
     "check_text": "makes text",
     "cli": "reads the options and calls the other modules",
-    "errors": "is mostly the text of the errors",
     "graders.__init__": "only selects the grader",
     "json_report": "writes the values that run_check found",
     "paint": "makes text",
