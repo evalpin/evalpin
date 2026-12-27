@@ -68,7 +68,7 @@ Bad:
 - Added on 2026-12-26: a benchmark job measures the time of `check` each week. It does not block a merge
   ([#78](https://github.com/evalpin/evalpin/issues/78)).
 - The plan was to run the fixed examples of the request key on three operating systems.
-  Added on 2026-12-27: CI runs them on Linux and macOS ([#46](https://github.com/evalpin/evalpin/issues/46)), but not on Windows.
+  Added on 2026-12-27: CI runs them on Linux, macOS ([#46](https://github.com/evalpin/evalpin/issues/46)), and Windows ([#73](https://github.com/evalpin/evalpin/issues/73)).
 - The first text of this record named the ruff rule `BLE001`. The project does not use this rule. The ruff
   rule `E722` bans a bare `except`.
 
