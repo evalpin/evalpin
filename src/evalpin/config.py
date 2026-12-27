@@ -30,6 +30,7 @@ from pydantic import (
 )
 from pydantic_core import ErrorDetails, PydanticCustomError
 
+from evalpin import regex_process
 from evalpin.errors import CliUsageError, ConfigError, ConfigIssue
 from evalpin.paths import leaves_checkout
 from evalpin.urls import base_url_problem, is_loopback_host, scheme_and_host
@@ -46,7 +47,8 @@ DEFAULT_TIMEOUT_S: Final = 60
 MAX_TIMEOUT_S: Final = 2_147_483
 
 _PROVIDER_TAGS: Final = frozenset({"fake", "openai-compatible"})
-_GRADER_TAGS: Final = frozenset({"exact", "contains", "llm-rubric"})
+_GRADER_TAGS: Final = frozenset({"exact", "contains", "regex", "llm-rubric"})
+MAX_PATTERN_LENGTH: Final = 200
 _NEED_EXPECTED: Final = frozenset({"exact", "contains"})
 
 
@@ -175,6 +177,23 @@ class ContainsGraderConfig(_Model):
     gate: Gate | None = None
 
 
+class RegexOptions(_Model):
+    """Options of the ``regex`` grader."""
+
+    pattern: str
+    mode: Literal["search", "fullmatch"] = "search"
+    flags: list[Literal["ignorecase", "multiline", "dotall"]] = []
+
+
+class RegexGraderConfig(_Model):
+    """The ``regex`` grader."""
+
+    id: str = Field(pattern=GRADER_ID_PATTERN)
+    type: Literal["regex"]
+    options: RegexOptions
+    gate: Gate | None = None
+
+
 class LlmRubricOptions(_Model):
     """Options of the ``llm-rubric`` grader."""
 
@@ -198,9 +217,10 @@ class LlmRubricGraderConfig(_Model):
     gate: Gate | None = None
 
 
-type DeterministicGraderConfig = ExactGraderConfig | ContainsGraderConfig
+type DeterministicGraderConfig = ExactGraderConfig | ContainsGraderConfig | RegexGraderConfig
 GraderConfig = Annotated[
-    ExactGraderConfig | ContainsGraderConfig | LlmRubricGraderConfig, Field(discriminator="type")
+    ExactGraderConfig | ContainsGraderConfig | RegexGraderConfig | LlmRubricGraderConfig,
+    Field(discriminator="type"),
 ]
 
 
@@ -718,12 +738,49 @@ def _check_suite(
     return _SuiteCheck(issues, files_ok)
 
 
+def _pattern_problem(pattern: str) -> str | None:
+    """Return the problem of a pattern that is clear before the compile."""
+    if not pattern:
+        return "the pattern is empty, so it is in every reply. Write the pattern to find."
+    if len(pattern) > MAX_PATTERN_LENGTH:
+        return f"the pattern has more than {MAX_PATTERN_LENGTH} characters. Use a shorter pattern."
+    return None
+
+
+def _check_patterns(display: str, config: Config, checks: Sequence[_SuiteCheck]) -> None:
+    """Add an issue for each ``regex`` pattern that is not valid. One process compiles all."""
+    found: list[tuple[list[ConfigIssue], str, str, str]] = []
+    for i, (suite, check) in enumerate(zip(config.suites, checks, strict=True)):
+        for j, grader in enumerate(suite.graders):
+            if not isinstance(grader, RegexGraderConfig):
+                continue
+            path, who = f"suites[{i}].graders[{j}].options.pattern", f"grader {_quote(grader.id)}"
+            problem = _pattern_problem(grader.options.pattern)
+            if problem is None:
+                found.append((check.issues, path, who, grader.options.pattern))
+            else:
+                check.issues.append(_issue(display, path, f"{who}: {problem}"))
+    if not found:
+        return
+    try:
+        errors = regex_process.pattern_errors([pattern for *_, pattern in found])
+    except regex_process.RegexStoppedError as exc:
+        issues, path, who, _ = found[min(exc.done, len(found) - 1)]
+        issues.append(_issue(display, path, f"{who}: {exc.problem}. Use a simpler pattern."))
+        return
+    for (issues, path, who, _), error in zip(found, errors, strict=True):
+        if error is not None:
+            problem = f"the pattern is not valid: {one_line(error)}. Correct the pattern."
+            issues.append(_issue(display, path, f"{who}: {problem}"))
+
+
 def _schema_issue(display: str, err: ErrorDetails) -> ConfigIssue:
     """Build the issue of one schema error. A bad grader type is an error of its ``type`` field."""
     path, problem = format_loc(err["loc"]), _problem(Config, err)
     if err["loc"][-2:-1] == ("graders",):
         if err["type"] == "union_tag_invalid":
-            path, problem = f"{path}.type", "Input should be 'exact', 'contains' or 'llm-rubric'"
+            path = f"{path}.type"
+            problem = "Input should be 'exact', 'contains', 'regex' or 'llm-rubric'"
         elif err["type"] == "union_tag_not_found":
             path, problem = f"{path}.type", "Field required"
     return _issue(display, path, problem)
@@ -757,6 +814,7 @@ def _load_checked(path: Path) -> tuple[LoadedConfig, list[ConfigIssue], list[_Su
     checks = [
         _check_suite(loaded, display, i, suite, seen_names) for i, suite in enumerate(config.suites)
     ]
+    _check_patterns(display, config, checks)
     issues = _check_providers(config, display)
     if not config.suites:
         issues.append(_issue(display, "suites", "the list is empty. Add at least one suite."))

@@ -262,6 +262,7 @@ the table are about the report, so they are only in the output, after the result
 | `notice: recordings changed from the base: <list>` | The number and the names of the modified and deleted recordings, and the number of added ones. The report has a section for them. |
 | `notice: the replies on the base are not known (<number>): <names>` | evalpin cannot read these recordings on the base branch, so it cannot compare the replies. |
 | `notice: the replies on the base are not known: <reason>` | `git` cannot read the recordings of the base branch. |
+| `notice: <suite>/<grader>: the replies on the base are not compared: <reason>` | The pattern of a [`regex`](#graders) grader went above a limit on these replies. This grader has no part in the comparison. The result does not change. |
 | `notice: the grades on the base are not known: <reason>` | `git` cannot read the grades of the base branch. |
 | ``notice: <suite>/<grader>: the judge is a `fake` provider, and not a model`` | The suite uses a live provider, but the grades of this [`llm-rubric`](#llm-rubric) grader are scripted. |
 | `notice: removed: <name>` | The base score file has this suite or grader, and the config does not. |
@@ -543,6 +544,15 @@ suites:
         gate:
           min: 0.9
           max_drop: 0.05
+      - id: shows-total
+        type: regex
+        options:
+          pattern: 'total: [0-9]+'
+          mode: search
+          flags: [ignorecase]
+        gate:
+          min: 0.9
+          max_drop: 0.05
       - id: clear
         type: llm-rubric
         provider: openai
@@ -725,18 +735,18 @@ it does for the [request key](#canonical-json).
 A grader gives each case a score from 0 to 1. The score of a grader in a suite is the mean of these
 scores, rounded to 4 decimal places. A half is rounded up. So one wrong case in 20,000 gives 1.0000.
 
-The key `type` selects the grader: `exact`, `contains`, or [`llm-rubric`](#llm-rubric). The first two types
-have the same keys, and they do not call a model. Use one of them as the main gate if you can.
+The key `type` selects the grader: `exact`, `contains`, `regex`, or [`llm-rubric`](#llm-rubric). The first three
+types have the same keys, and they do not call a model. Use one of them as the main gate if you can.
 
-<!-- fields: ExactGraderConfig ContainsGraderConfig -->
+<!-- fields: ExactGraderConfig ContainsGraderConfig RegexGraderConfig -->
 | Key | Required | Rule |
 |-----|----------|------|
 | `id` | Yes | The [id](#names) of the grader. |
-| `type` | Yes | `exact` or `contains` |
-| `options` | No | The options of the grader. |
+| `type` | Yes | `exact`, `contains`, or `regex` |
+| `options` | Only for `regex` | The options of the grader. |
 | `gate` | No | The [gate](#gate). With no gate, `check` prints the score and it cannot fail. |
 
-These two graders compare the reply with `expected` of the case. They do not change Unicode forms.
+`exact` and `contains` compare the reply with `expected` of the case. No grader changes Unicode forms.
 
 **`exact`** gives 1 when the reply and `expected` are equal, and 0 when they are not equal. It
 applies the options to both texts, in the order of this table.
@@ -755,6 +765,31 @@ counts in both texts.
 | Option | Default | Effect |
 |--------|---------|--------|
 | `casefold` | `false` | Ignores upper case and lower case. |
+
+**`regex`** gives 1 when the pattern matches the reply, and 0 when it does not. It does not use `expected`.
+
+<!-- fields: RegexOptions -->
+| Option | Default | Effect |
+|--------|---------|--------|
+| `pattern` | None. You must write it. | A regular expression with the [syntax of Python](https://docs.python.org/3/library/re.html). It has 1 to 200 characters. Its syntax depends on your version of Python. In YAML, put it in single quotes. |
+| `mode` | `search` | `search` finds the pattern anywhere in the reply. With `fullmatch`, the pattern must match the complete reply. |
+| `flags` | `[]` | A list of `ignorecase`, `multiline`, and `dotall`. |
+
+Some patterns are very slow, for example `(a+)+$`. So evalpin runs each `regex` grader in a separate process
+with these limits:
+
+- 2 seconds of CPU time for each reply
+- 60 seconds of CPU time for all replies of the grader
+- 180 seconds of clock time
+- 1 GiB of memory. macOS can ignore this limit.
+
+evalpin sets no such limits on Windows. There, the process has only one limit: 60 seconds of clock time.
+
+A pattern that is not valid or goes above a limit is exit 2. It never gives a score. A pattern that is near a
+limit can pass on one computer and fail on a different one, so use a simple pattern.
+
+`check` also compares the replies that changed with the replies on the base branch. If a pattern goes above a
+limit there, `check` prints a notice. The result does not change.
 
 ### llm-rubric
 
@@ -817,6 +852,22 @@ replies of a pull request, and do not use a judge as the only gate.
 A change of the rubric, the scale, or the judge makes all grades of the grader stale. It also changes the
 [fingerprint](#grader-fingerprint) of the grader, so `max_drop` does not apply in that pull request. Change the
 grader and the prompt in two pull requests.
+
+#### Gate of a judge
+
+We did not measure the noise of a judge, so this page recommends no value for `min` or `max_drop`. These facts help
+you to find your own values:
+
+- **The size of a step.** If the grade of one case changes by 1 point, the score changes by `1 / (n * (scale - 1))`,
+  where n is the number of cases. With 20 cases and the scale 5, this is 0.0125. If one case falls from the best
+  grade to the worst, the score falls by 1/n, which is 0.05. So a `max_drop` below 0.0125 fails after 1 point.
+- **Only recorded grades count.** `check` gives the same score each time. `record` does not ask the judge again for
+  a grade that is fresh.
+- **New grades can move the score with no better or worse reply.** You get new grades after a new reply, a
+  different question or `expected` text, a different judge or rubric, and `record --all`.
+- **To see the noise of your judge,** commit the recordings. Delete only the files of the grades, which are
+  `.evalpin/recordings/<suite>/*.<grader id>.json`. Then run `evalpin record` and `evalpin check --base-ref HEAD`.
+  The replies stay, so only the judge can cause a changed grade. Do this two or three times. It costs money.
 
 ### Gate
 
@@ -1085,7 +1136,7 @@ All numbers in this file are integers. The keys are sorted, and the indent is 2 
 | 1 | `GATE_FAILED` | `check` | A score is below `min`, or it dropped by more than `max_drop`. |
 | 2 | `USAGE_ERROR` | `check`, `record` | You can correct the problem. See the list below. |
 | 3 | `STALE` | `check` | A recording is stale or missing, or the score file does not match the recordings. Run `evalpin record` and commit the result. |
-| 4 | `BUDGET_EXCEEDED` | `record` | The worst-case cost is above the spend cap, or the run reached the spend cap or the call cap. With `--all`: the call cap is below the number of cases. |
+| 4 | `BUDGET_EXCEEDED` | `record` | The worst-case cost is above the spend cap, or the run reached the spend cap or the call cap. With `--all`: the call cap is below the number of cases and grades. |
 | 5 | `PROVIDER_ERROR` | `record` | A call failed, also after its [retries](#retries), or evalpin cannot store the reply. A reply cannot be stored if it has a lone surrogate (one half of a character). A low `max_tokens` can cause this. |
 | 70 | `INTERNAL_ERROR` | `check`, `record` | evalpin has a bug. The message shows where to report it. |
 | 130 | None | `check`, `record` | You stopped the run with Ctrl-C. |
