@@ -406,6 +406,15 @@ def test_a_gate_with_two_sides_shows_both_after_a_pass() -> None:
     assert row.endswith("max 0.2500")
 
 
+@pytest.mark.parametrize("form", [screen, log])
+def test_low_grades_do_not_explain_a_score_above_max(form: Callable[[CheckResult], str]) -> None:
+    (old,) = LOW.suites
+    metric = old.scored[0]
+    high = replace(metric, metric=replace(metric.metric, gate=GateUnits(max_e4=1000)))
+    assert "Rude." in form(LOW)
+    assert "Rude." not in form(replace(LOW, suites=(replace(old, metrics=(high,)),)))
+
+
 def test_the_log_has_a_column_for_max_only_if_a_gate_has_it() -> None:
     both = replace(EMPTY, suites=(*ABOVE.suites, *FAIL.suites))
     head, above, fail = next(

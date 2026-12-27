@@ -172,3 +172,15 @@ def test_a_max_that_is_not_valid_is_exit_2(project: Project, value: str) -> None
     code, lines = project.run("check")
     assert code == 2
     assert "suites[0].graders[0].gate.max" in lines[0]
+
+
+def test_a_project_with_no_max_has_no_column_for_it(project: Project) -> None:
+    project.record(GOOD, "{min: 0}")
+    markdown = project.root / "r.md"
+    code, lines = project.run("check", "--report-md", str(markdown))
+    assert code == 0
+    assert not any("max_drop  max" in line for line in lines)
+    row = "| PASS | `qa/no-secret` | 0.0000 | - | - | 0.0000 | 0.0000 | - |\n"
+    assert f"| min | max_drop |\n|---|---|---|---|---|---|---|---|\n{row}" in markdown.read_text(
+        "utf-8"
+    )
