@@ -121,7 +121,8 @@ def test_report_file_and_job_summary_of_a_drop(repo: Path, tmp_path: Path) -> No
         "Then run `evalpin record`, and commit the files in .evalpin/.\n\n"
         "| Result | Metric | Score | Base | Change | Needs | min | max_drop |\n"
         "|---|---|---|---|---|---|---|---|\n"
-        "| **FAIL** (over max_drop) | `qa/exact-answer` | 0.5000 | 1.0000 | -0.5000 | 0.9000 "
+        "| **FAIL** (over max_drop)<br>one case changes this score by up to 0.5000, which is more "
+        "than max_drop 0.1000 | `qa/exact-answer` | 0.5000 | 1.0000 | -0.5000 | 0.9000 "
         "| 0.5000 | 0.1000 |\n\n"
         '### Wrong replies (1)\n\n- `qa/q-1`: expected `"no"`, got `"ok"`\n\n'
         "### Warnings and notices\n\n- `notice: cases file changed: cases.jsonl`\n"

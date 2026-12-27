@@ -209,6 +209,21 @@ def _numbers(item: GatedMetric, *, with_base: bool, with_max: bool) -> str:
     return "  ".join(f"{cell:<6}" for cell in (format_units(item.metric.score_e4), *cells)).rstrip()
 
 
+def step_text(item: GatedMetric) -> str | None:
+    """Return a sentence if ``max_drop`` fails and permits no change of one case.
+
+    "Up to", because the step is rounded up: a drop of 1/12 is 0.0833 or 0.0834.
+    """
+    gate, step = item.metric.gate, item.step_over_max_drop_e4
+    if gate is None or step is None:
+        return None
+    what = "one case" if item.metric.case_steps == 1 else "one point"
+    return (
+        f"{what} changes this score by up to {format_units(step)}, "
+        f"which is more than max_drop {units_or_dash(gate.max_drop_e4)}"
+    )
+
+
 def failed_rules(item: GatedMetric, base_ref: str | None) -> list[str]:
     """Return a line for each rule that fails, and for a ``max_drop`` that nothing checks."""
     metric, gate = item.metric, item.metric.gate
@@ -222,6 +237,8 @@ def failed_rules(item: GatedMetric, base_ref: str | None) -> list[str]:
             f"over max_drop: dropped {format_units(-item.delta_e4)} from {base_ref}, "
             f"the limit is {units_or_dash(gate.max_drop_e4)}"
         )
+    if (text := step_text(item)) is not None:
+        reasons.append(text)
     if item.above_max:
         reasons.append(f"above max: {format_units(metric.score_e4)} > {units_or_dash(gate.max_e4)}")
     if item.max_drop_skipped and item.not_compared is not None:

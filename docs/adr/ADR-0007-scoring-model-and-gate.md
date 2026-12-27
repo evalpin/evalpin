@@ -2,7 +2,8 @@
 
 - Status: Accepted
 - Date: 2026-12-13
-- Corrected: 2026-12-20, see [State on 2026-12-20](#state-on-2026-12-20)
+- Corrected: 2026-12-20 and 2026-12-27, see [State on 2026-12-20](#state-on-2026-12-20) and
+  [State on 2026-12-27](#state-on-2026-12-27)
 
 ## Context
 
@@ -64,6 +65,18 @@ Bad:
   - a grader that calls a model ([#60](https://github.com/evalpin/evalpin/issues/60))
   - a list of weaker gates in the report ([#59](https://github.com/evalpin/evalpin/issues/59))
   - a warning for a `max_drop` below 1/n ([#68](https://github.com/evalpin/evalpin/issues/68))
+
+## State on 2026-12-27
+
+- The grader that calls a model is in the code: `llm-rubric`
+  ([#60](https://github.com/evalpin/evalpin/issues/60)). A second model, the judge, gives an integer from 1 to
+  `scale`, and evalpin changes it to a score from 0 to 1.
+- `record` calls the judge, and `check` reads the recorded answer. So decisions 2 to 6 apply to this grader too, and
+  the same recordings always give the same score.
+- An answer with no valid score makes the recording stale. It is never the score 0, because it says nothing about the reply.
+- The fingerprint contains the rubric, the scale, and the judge. After a change of one of them, `max_drop` does not
+  apply in that pull request.
+- We did not measure how frequently a judge gives a different grade to the same reply.
 
 ## Sources
 

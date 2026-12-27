@@ -35,6 +35,7 @@ from evalpin.check_text import (
     quoted,
     result_text,
     stale_groups,
+    step_text,
 )
 from evalpin.config import one_line
 from evalpin.scoring import (
@@ -115,7 +116,9 @@ def result_reasons(item: GatedMetric) -> list[str]:
 def _result_text(item: GatedMetric) -> str:
     reasons = result_reasons(item)
     word = f"**{item.result}**" if item.result == "FAIL" else item.result
-    return f"{word} ({', '.join(reasons)})" if reasons else word
+    step = step_text(item)
+    more = "" if step is None else f"<br>{step}"
+    return f"{word} ({', '.join(reasons)}){more}" if reasons else word
 
 
 def _row(item: GatedMetric | UnscoredMetric, *, with_max: bool) -> str:
