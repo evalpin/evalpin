@@ -1,6 +1,5 @@
-"""Tests for evalpin.baseref (EG-031, US-09). Draft, written from the spec only.
+"""Tests for evalpin.baseref (#18).
 
-Spec: 02 section 5.4 and 03 sections 2.3 (notes), 5.4 item 2, 8.1.
 Every test builds real git repositories in tmp_path. No network is used.
 Calls to the module under test go through the thin aliases in the block "API" below,
 so a rename in the module needs a change in one place.
@@ -11,6 +10,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import sys
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -195,7 +195,7 @@ def test_base_score_file_at_the_top_level_has_the_plain_path_and_the_committed_b
     assert result.content == TOP_SCORES
 
 
-# ------------------------------------------------------------------ 3. sub-folder config (A02-02)
+# ------------------------------------------------------------------ 3. sub-folder config
 def test_git_prefix_in_a_sub_folder_ends_with_a_slash(sub_dir: Path) -> None:
     assert git_prefix(sub_dir) == f"{SUB}/"
 
@@ -286,7 +286,7 @@ def test_shallow_clone_without_the_base_branch_raises_with_the_fetch_depth_fix_a
     with pytest.raises(BaseRefError) as excinfo:
         read_base_score_file(clone, "origin/main")
     assert excinfo.value.exit_code == ExitCode.USAGE_ERROR
-    # The exact text of 02 section 5.4, in the error-line form.
+    # The exact text, in the error-line form.
     assert error_lines(excinfo.value) == [
         "error: base ref `origin/main` not found. Use `actions/checkout` with `fetch-depth: 0`,"
         " or run: git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main"
@@ -437,6 +437,16 @@ def test_changed_recordings_keeps_a_space_in_the_file_name(repo: Path, sub_dir: 
     assert changed_recordings(sub_dir, "origin/main") == [
         ("A", f"{SUB}/.evalpin/recordings/with space.json")
     ]
+
+
+def test_changed_recordings_ignores_the_temporary_file_of_a_write_that_stopped(
+    repo: Path, sub_dir: Path
+) -> None:
+    folder = f"{SUB}/.evalpin/recordings"
+    _write(repo, f"{folder}/qa/.q-001.json.0123456789abcdef.tmp", b"{")
+    _write(repo, f"{folder}/.hidden/x.json", b"{}")  # only the name of the file counts
+    _commit_all(repo, "a file that a write left", 2)
+    assert changed_recordings(sub_dir, "origin/main") == [("A", f"{folder}/.hidden/x.json")]
 
 
 def test_changed_recordings_gives_the_real_name_for_a_non_ascii_file(
@@ -620,6 +630,7 @@ def test_a_config_dir_that_does_not_exist_is_not_reported_as_a_missing_git(
 
 
 # ------------------------------------------------------------------ 15. review fixes
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows does not permit this file name")
 def test_a_config_dir_that_starts_with_a_colon_is_not_read_as_pathspec_magic(
     tmp_path: Path,
 ) -> None:
@@ -941,12 +952,27 @@ def test_a_file_that_is_not_a_regular_file_in_the_base_is_left_out(
     assert baseref.read_base_files(sub_dir, base, names) == {}
 
 
+def test_a_folder_of_the_base_gives_its_regular_files_that_are_wanted(
+    repo: Path, sub_dir: Path
+) -> None:
+    folder = ".evalpin/recordings/qa"
+    for name in ("a.tone.json", "b.tone.json", "a.json", "below/c.tone.json"):
+        _write(sub_dir, f"{folder}/{name}", name.encode())
+    (sub_dir / folder / "link.tone.json").symlink_to("/etc/passwd")
+    base = _base(repo, sub_dir)
+    _write(sub_dir, f"{folder}/a.tone.json", b"changed later")
+    found = baseref.read_base_folder(sub_dir, base, folder, lambda name: "tone" in name)
+    assert found == {"a.tone.json": b"a.tone.json", "b.tone.json": b"b.tone.json"}
+    assert baseref.read_base_folder(sub_dir, base, f"{folder}-other", lambda _name: True) == {}
+
+
 def test_no_base_file_starts_no_git(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     base = baseref.resolve_commit(repo, "origin/main")
     monkeypatch.setattr("evalpin.baseref.subprocess.run", None)
     assert baseref.read_base_files(repo, base, []) == {}
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows does not permit this file name")
 def test_git_gets_no_name_of_a_file_on_its_standard_input(
     repo: Path, sub_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

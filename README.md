@@ -79,7 +79,8 @@ check proves, and what it does not prove.
 
 You need `git` and [`uv`](https://docs.astral.sh/uv/). You do not need an API key.
 
-CI tests Linux only. macOS is expected to work, but CI does not test it. Windows is not tested.
+CI tests the `main` branch on Linux, macOS, and Windows Server 2025. Version 0.1.0 does not have the
+corrections for Windows. The commands below are for bash.
 
 ### 1. Install evalpin and get the example
 
@@ -214,6 +215,7 @@ evalpin check  1 suite, 4 cases, base origin/main
                         score   base    needs   min     max_drop
 FAIL   qa/exact-answer  0.5000  0.7500  0.6500  0.4000  0.1000
        over max_drop: dropped 0.2500 from origin/main, the limit is 0.1000
+       one case changes this score by up to 0.2500, which is more than max_drop 0.1000
        2 of 4 replies are wrong:
          q-3  expected "green"  got "I do not know."  now wrong
          q-4  expected "Mercury"  got "Venus"
@@ -256,13 +258,16 @@ live:
   max_cost_usd: 0.01
 ```
 
-In the suite, set `provider: openai`, `model: your-model`, and `params: {max_tokens: 300}`. Replace
-`your-model` with the name of a model of your provider, in the suite and in `prices`. Put your API
-key in the environment variable `OPENAI_API_KEY`. Then run `evalpin record`.
+In the suite, set `provider: openai`, `model: your-model`, and `params: {max_completion_tokens: 2000}`.
+Replace `your-model` with the name of a model of your provider, in the suite and in `prices`. Put your
+API key in the environment variable `OPENAI_API_KEY`. Then run `evalpin record`.
+
+Some providers know only `max_tokens`. Look in the docs of your provider before the first call: a
+provider can ignore a name that it does not know, and then the spend cap does not hold.
 
 - `record` calculates the worst-case cost before the first call. If it is above the cap, `record`
   makes no call and exits with 4.
-- With these example prices, a live run of the 4-case example costs about USD 0.001 or less. This
+- With these example prices, a live run of the 4-case example costs less than USD 0.005. This
   is a calculation, not a bill. Use the real prices of your provider.
 - The cap uses the prices in your config. It cannot include a parameter that a provider bills
   separately. Set a limit in the account of your provider too.
@@ -341,7 +346,7 @@ new recordings.
 - Recordings have no signature. If a pull request changes the text of a recorded reply, `check`
   finds that only when the scores no longer match the score file. Read each change in `.evalpin/`
   before you merge.
-- The spend cap needs a provider that obeys the output limit, such as `max_tokens`. If a provider
+- The spend cap needs a provider that obeys the output limit in `params`. If a provider
   ignores it, one call can cost more than the cap.
 - Recordings hold your prompts and the model replies as plain text. Do not record private data.
 - A small number of cases gives a coarse score. With 4 cases, one wrong reply changes the score by
@@ -423,6 +428,8 @@ platform. Use it also when you write your evaluations in TypeScript or Go.
 
 ## Documentation
 
+- [Make your first suite](https://github.com/evalpin/evalpin/blob/main/docs/first-suite.md): from an
+  empty folder to a gate for your own prompt
 - [How evalpin works](https://github.com/evalpin/evalpin/blob/main/docs/how-it-works.md): the terms,
   the trust model, how to choose `min` and `max_drop`, and privacy
 - [Reference](https://github.com/evalpin/evalpin/blob/main/docs/reference.md): the config, the

@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import dataclasses
 import socket
+import sys
 import textwrap
 from decimal import Decimal
 from pathlib import Path
+from typing import NoReturn
 
 import pytest
 
@@ -19,6 +21,7 @@ from evalpin.config import (
     ContainsOptions,
     ExactGraderConfig,
     FakeProviderConfig,
+    LlmRubricGraderConfig,
     OpenAICompatibleProviderConfig,
     format_loc,
     load_config,
@@ -262,7 +265,7 @@ def test_missing_prompt_gives_one_exact_line(tmp_path: Path) -> None:
     assert len(error.issues) == 1
     assert len(error.lines()) == 1
     expected = (
-        f"error: {cfg_path}: suites[0].prompt: "
+        f"error: {cfg_path.as_posix()}: suites[0].prompt: "
         'file "prompts/missing.yaml" does not exist. Create the file or correct the path.'
     )
     assert error.lines() == [expected]
@@ -286,7 +289,7 @@ def test_version_2_gives_exact_line(tmp_path: Path) -> None:
     error = load_error(cfg_path)
     assert error.exit_code == 2
     assert error.lines() == [
-        f"error: {cfg_path}: version: unsupported config version 2; this evalpin reads version 1"
+        f"error: {cfg_path.as_posix()}: version: unsupported config version 2; this evalpin reads version 1"
     ]
 
 
@@ -297,20 +300,24 @@ def test_missing_config_file(tmp_path: Path) -> None:
     cfg_path = tmp_path / "evalpin.yaml"
     error = load_error(cfg_path)
     issue = single_issue(error)
-    assert issue.file == str(cfg_path)
+    assert issue.file == cfg_path.as_posix()
     assert issue.path == ""
     assert issue.problem == "the file does not exist. Check the path of the config file."
     assert error.lines() == [
-        f"error: {cfg_path}: the file does not exist. Check the path of the config file."
+        f"error: {cfg_path.as_posix()}: the file does not exist. Check the path of the config file."
     ]
 
 
 def test_config_path_that_is_a_directory(tmp_path: Path) -> None:
     issue = single_issue(load_error(tmp_path))
     assert issue.path == ""
-    assert (
-        issue.problem == "the path is a directory, not a file. Check the path of the config file."
-    )
+    if sys.platform == "win32":  # it says only that the access is not permitted
+        assert issue.problem.startswith("the file cannot be read (Permission denied). ")
+    else:
+        assert (
+            issue.problem
+            == "the path is a directory, not a file. Check the path of the config file."
+        )
 
 
 def test_config_path_under_a_file(tmp_path: Path) -> None:
@@ -324,13 +331,13 @@ def test_config_path_under_a_file(tmp_path: Path) -> None:
 def test_config_file_that_cannot_be_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     cfg_path = write_project(tmp_path, MINIMAL)
 
-    def denied(_self: Path) -> bytes:
+    def denied(_self: Path, _mode: str) -> NoReturn:
         raise PermissionError(13, "Permission denied")
 
-    monkeypatch.setattr(Path, "read_bytes", denied)
+    monkeypatch.setattr(Path, "open", denied)
     error = load_error(cfg_path)
     assert error.lines() == [
-        f"error: {cfg_path}: the file cannot be read (Permission denied). "
+        f"error: {cfg_path.as_posix()}: the file cannot be read (Permission denied). "
         "Check the permissions of the file."
     ]
     assert error.exit_code == 2
@@ -340,7 +347,7 @@ def test_invalid_utf8(tmp_path: Path) -> None:
     cfg_path = tmp_path / "evalpin.yaml"
     cfg_path.write_bytes(b"version: \xff\n")
     issue = single_issue(load_error(cfg_path))
-    assert issue.file == str(cfg_path)
+    assert issue.file == cfg_path.as_posix()
     assert issue.path == ""
     assert issue.problem == "the file is not valid UTF-8. Save the file as UTF-8."
 
@@ -404,7 +411,7 @@ def test_version_wrong_type_is_a_schema_error(tmp_path: Path, value: str) -> Non
     [
         ("version: 1\n", "version: 1\nextra: 1\n", "extra"),
         ("    type: fake\n", "    type: fake\n    colour: red\n", "providers.demo.colour"),
-        ("providers:\n", "live:\n  retries: 2\nproviders:\n", "live.retries"),
+        ("providers:\n", "live:\n  speed: 2\nproviders:\n", "live.speed"),
         ("    model: m1\n", "    model: m1\n    temp: 1\n", "suites[0].temp"),
         (
             "        type: exact\n",
@@ -427,8 +434,8 @@ def test_unknown_keys(tmp_path: Path, old: str, new: str, expected_path: str) ->
 def test_unknown_key_grader_has_the_hint_graders(tmp_path: Path) -> None:
     config_path = write_project(tmp_path, mutated("    graders:\n", "    grader:\n"))
     assert load_error(config_path).lines() == [
-        f"error: {config_path}: suites[0].graders: Field required",
-        f"error: {config_path}: suites[0].grader: "
+        f"error: {config_path.as_posix()}: suites[0].graders: Field required",
+        f"error: {config_path.as_posix()}: suites[0].grader: "
         "Extra inputs are not permitted; did you mean `graders`?",
     ]
 
@@ -497,7 +504,7 @@ def test_unknown_key_with_a_command_has_a_hint_on_one_safe_line(tmp_path: Path) 
     text = mutated("    model: m1\n", '    model: m1\n    "graders\\n\\e[2K": 1\n')
     config_path = write_project(tmp_path, text)
     assert load_error(config_path).lines() == [
-        f"error: {config_path}: suites[0].graders\\n\\u001b[2K: "
+        f"error: {config_path.as_posix()}: suites[0].graders\\n\\u001b[2K: "
         "Extra inputs are not permitted; did you mean `graders`?"
     ]
 
@@ -595,12 +602,12 @@ def test_negative_price_is_rejected(tmp_path: Path) -> None:
     assert issue.path == "providers.demo.prices.gpt.input_per_mtok"
 
 
-@pytest.mark.parametrize("grader_type", ["llm-rubric", "regex", "Exact", "1", "[exact]"])
+@pytest.mark.parametrize("grader_type", ["rubric", "Regex", "Exact", "1", "[exact]"])
 def test_unknown_grader_type(tmp_path: Path, grader_type: str) -> None:
     text = mutated("type: exact", f"type: {grader_type}")
     issue = single_issue(load_error(write_project(tmp_path, text)))
     assert issue.path == "suites[0].graders[0].type"
-    assert issue.problem == "Input should be 'exact' or 'contains'"
+    assert issue.problem == "Input should be 'exact', 'contains', 'regex' or 'llm-rubric'"
 
 
 def test_grader_that_is_not_a_mapping(tmp_path: Path) -> None:
@@ -664,6 +671,10 @@ def test_gate_boundaries_are_valid(tmp_path: Path, value: str) -> None:
         ("max_calls: 1.5", "live.max_calls"),
         ("max_calls: true", "live.max_calls"),
         ("max_calls: 1.0", "live.max_calls"),
+        ("retries: -1", "live.retries"),
+        ("retries: 11", "live.retries"),
+        ("retries: 1.0", "live.retries"),
+        ("retries: true", "live.retries"),
     ],
 )
 def test_live_limits_are_rejected(tmp_path: Path, line: str, expected_path: str) -> None:
@@ -942,7 +953,10 @@ def test_deeply_nested_yaml_is_reported(tmp_path: Path) -> None:
     text = "version: 1\nx: " + "[" * 5000 + "]" * 5000
     issue = single_issue(load_error(write_project(tmp_path, text)))
     assert issue.path == ""
-    assert issue.problem == "the file is nested too deeply. Use fewer nested levels."
+    # The file and the first 63 brackets are the 64 permitted levels.
+    assert issue.problem == (
+        "line 2, column 67: the file is nested too deeply. Use at most 64 nested levels."
+    )
 
 
 @pytest.mark.parametrize("value", ["0", "-5"])
@@ -993,3 +1007,55 @@ def test_version_true_gives_the_plain_message(tmp_path: Path) -> None:
         load_error(write_project(tmp_path, mutated("version: 1", "version: true")))
     )
     assert issue.problem == "Input should be 1"
+
+
+JUDGE = """\
+      - id: tone
+        type: llm-rubric
+        provider: demo
+        model: judge-1
+        params: {temperature: 0}
+        options: {rubric: 'Is it polite?'}
+"""
+
+
+def test_rubric_grader_with_its_defaults(tmp_path: Path) -> None:
+    grader = load_config(write_project(tmp_path, MINIMAL + JUDGE)).config.suites[0].graders[1]
+    assert isinstance(grader, LlmRubricGraderConfig)
+    assert (grader.provider, grader.model, grader.options.scale) == ("demo", "judge-1", 5)
+    assert grader.params == {"temperature": 0}
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "path"),
+    [
+        ("provider: demo", "provider: other", "provider"),
+        ("provider: demo", "provider: ''", "provider"),
+        ("        provider: demo\n", "", "provider"),
+        ("model: judge-1", "model: ''", "model"),
+        ("model: judge-1", "model: ' '", "model"),
+        ("        model: judge-1\n", "", "model"),
+        ("{temperature: 0}", "{'n': 2}", "params.n"),
+        ("{temperature: 0}", "{stream: true}", "params.stream"),
+        ("{temperature: 0}", "{tools: []}", "params.tools"),
+        ("{temperature: 0}", "{service_tier: flex}", "params.service_tier"),
+        ("{temperature: 0}", "{model: x}", "params.model"),
+        ("{temperature: 0}", "{messages: []}", "params.messages"),
+        ("{temperature: 0}", "{max_tokens: '9'}", "params.max_tokens"),
+        ("{rubric: 'Is it polite?'}", "{rubric: ' '}", "options.rubric"),
+        ("{rubric: 'Is it polite?'}", "{scale: 5}", "options.rubric"),
+        ("        options: {rubric: 'Is it polite?'}\n", "", "options"),
+        ("polite?'}", "polite?', scale: 1}", "options.scale"),
+        ("polite?'}", "polite?', scale: 11}", "options.scale"),
+        ("polite?'}", "polite?', scale: true}", "options.scale"),
+        ("id: tone", "id: g1", "id"),
+        ("id: tone", "id: con", "id"),
+        ("id: tone", "id: a.b", "id"),
+    ],
+)
+def test_the_rules_of_a_judge(tmp_path: Path, old: str, new: str, path: str) -> None:
+    """Only the judge has the problem, and the suite is correct."""
+    assert JUDGE.count(old) == 1
+    text = MINIMAL + JUDGE.replace(old, new)
+    issue = single_issue(load_error(write_project(tmp_path, text)))
+    assert issue.path == f"suites[0].graders[1].{path}"

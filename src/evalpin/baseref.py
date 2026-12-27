@@ -15,13 +15,13 @@ from __future__ import annotations
 import os
 import re
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final
 
 from evalpin.errors import BaseRefError
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Mapping, Sequence
+    from collections.abc import Callable, Collection, Mapping, Sequence
     from pathlib import Path
 
 NO_BASE_REF_NOTICE: Final = "no base ref; only `min` is checked"
@@ -84,10 +84,19 @@ class BaseScoreFile:
 
 @dataclass(frozen=True, slots=True)
 class ChangedRecording:
-    """One changed recording file. `path` is relative to the repository top level."""
+    """One changed recording file. `path` is relative to the repository top level.
+
+    `prefix` is the folder of the config in the repository: "" at the top, else "a/b/".
+    """
 
     status: str
     path: str
+    prefix: str = field(default="", compare=False)
+
+    @property
+    def project_path(self) -> str:
+        """Return the path from the folder of the config, as in the other messages."""
+        return self.path.removeprefix(self.prefix)
 
 
 def resolve_base_ref(cli_value: str | None, environ: Mapping[str, str]) -> str | None:
@@ -374,9 +383,36 @@ def read_base_files(config_dir: Path, base: BaseCommit, files: Collection[str]) 
     name, because a pull request selects the names.
     """
     wanted = {os.fsencode(f"{base.prefix}{file}"): file for file in files}
-    if not wanted:
-        return {}
     folders = sorted({file.rpartition("/")[0] for file in files})
+    return _read_folders(config_dir, base, folders, wanted.get)
+
+
+def read_base_folder(
+    config_dir: Path, base: BaseCommit, folder: str, keep: Callable[[str], bool]
+) -> dict[str, bytes]:
+    """Return the content of each regular file in this folder of the base for that ``keep`` is true.
+
+    ``folder`` is relative to ``config_dir``. ``keep`` gets the name of a file, and the result has
+    the same names. A file in a folder below this one is left out.
+    """
+    start = os.fsencode(f"{base.prefix}{folder}/")
+
+    def name_of(path: bytes) -> str | None:
+        name = os.fsdecode(path.removeprefix(start))
+        return name if "/" not in name and keep(name) else None
+
+    return _read_folders(config_dir, base, [folder], name_of)
+
+
+def _read_folders(
+    config_dir: Path,
+    base: BaseCommit,
+    folders: Sequence[str],
+    name_of: Callable[[bytes], str | None],
+) -> dict[str, bytes]:
+    """Return the regular files in the folders by ``name_of`` their path. ``None``: not read."""
+    if not folders:  # git reads an empty list as "all files"
+        return {}
     pathspecs = [f":(top,literal){base.prefix}{folder}/" for folder in folders]
     options = ["-r", "--full-tree", "-z"]
     listing = _read_base(
@@ -386,8 +422,8 @@ def read_base_files(config_dir: Path, base: BaseCommit, files: Collection[str]) 
     for entry in listing.stdout.split(b"\0")[:-1]:
         info, _, name = entry.partition(b"\t")
         mode, _kind, object_id = info.split(b" ")
-        if name in wanted and mode.startswith(b"100"):  # not a symbolic link
-            ids[wanted[name]] = object_id
+        if mode.startswith(b"100") and (file := name_of(name)) is not None:  # no symbolic link
+            ids[file] = object_id
     if not ids:
         return {}
     unique = list(dict.fromkeys(ids.values()))
@@ -433,7 +469,9 @@ def changed_recordings(
     """
     # A pathspec is relative to the top level, so it does not depend on config_dir.
     folder = f":(top,literal){base.prefix}{_RECORDINGS_PATH}"
-    return _changes(config_dir, base, [f"{folder}{suite}/" for suite in suites] or [folder])
+    changes = _changes(config_dir, base, [f"{folder}{suite}/" for suite in suites] or [folder])
+    # A write that stopped can leave a temporary file. No recording has such a name.
+    return tuple(change for change in changes if not change.path.rpartition("/")[2].startswith("."))
 
 
 def _changes(
@@ -452,8 +490,9 @@ def _changes(
             "git diff gave output that evalpin cannot read",
             fix="Run the git diff command by hand to see the problem.",
         )
+    prefix = _display(os.fsencode(base.prefix))  # the same text as in the paths
     changes = [
-        ChangedRecording(status=status, path=path)
+        ChangedRecording(status=status, path=path, prefix=prefix)
         for status, path in zip(fields[0::2], fields[1::2], strict=True)
     ]
     return tuple(sorted(changes, key=lambda change: change.path))

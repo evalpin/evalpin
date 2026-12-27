@@ -67,10 +67,11 @@ Bad:
 - Ctrl-C gives exit code 130. The first text had no code for it.
 - `record` writes the score file only if one of its compared values changes. The first text said that
   `record` always writes the file.
-- The first text had a third command, `init`. It is planned
-  ([#62](https://github.com/evalpin/evalpin/issues/62)). The options `check --write-scores`
-  ([#90](https://github.com/evalpin/evalpin/issues/90)) and `record --all`
-  ([#103](https://github.com/evalpin/evalpin/issues/103)) are planned too.
+- The option `check --write-scores` ([#90](https://github.com/evalpin/evalpin/issues/90)) is planned.
+- Added on 2026-12-26: `record --all` ([#103](https://github.com/evalpin/evalpin/issues/103)) makes a call for each
+  case, also for the cases with a fresh recording.
+- Added on 2026-12-27: `init` ([#62](https://github.com/evalpin/evalpin/issues/62)) writes a small example project.
+  The first text had this command too. It makes no call and replaces no file.
 
 ## Sources
 

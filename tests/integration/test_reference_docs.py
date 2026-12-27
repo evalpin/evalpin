@@ -18,9 +18,16 @@ from typing import Any, Final, NoReturn
 import pytest
 from pydantic import BaseModel
 
-from evalpin import cli, config, recordings, scorefile
-from evalpin.errors import INTERRUPTED_EXIT_CODE, BaseRefError, ConfigError, ExitCode
-from evalpin.graders import GRADERS, build_grader
+from evalpin import baseref, cli, config, json_report, recordings, render, scorefile
+from evalpin.check_result import CheckResult, GradeCause, GradeChange, GradeReview, JudgeGrade
+from evalpin.errors import (
+    INTERRUPTED_EXIT_CODE,
+    BaseRefError,
+    ConfigError,
+    ExitCode,
+    UsageError,
+)
+from evalpin.graders import GRADERS, LlmRubricGrader, build_grader
 from evalpin.keys import build_key_material, canonical_bytes, grader_fingerprint, request_key
 from evalpin.render import make_environment, render_suite
 from evalpin.run_check import run_check
@@ -51,6 +58,7 @@ def models(module: Any) -> dict[str, type[BaseModel]]:
     }
 
 
+GRADER_TYPES: Final = {*GRADERS, LlmRubricGrader.type_name}
 MODELS: Final = models(config) | models(recordings) | models(scorefile)
 
 
@@ -114,7 +122,7 @@ def test_the_full_config_sets_every_key(tmp_path: Path) -> None:
         openai.prices["your-model"],
         suite,
     ]
-    assert {grader.type for grader in suite.graders} == set(GRADERS)
+    assert {grader.type for grader in suite.graders} == GRADER_TYPES
     for grader in suite.graders:
         parts += [grader, grader.options, grader.gate]
     for part in parts:
@@ -145,7 +153,7 @@ def test_the_key_examples(tmp_path: Path) -> None:
     vector = next(item for item in vectors if item["name"] == "fake-init")
     assert EXAMPLES["canonical"] == vector["canonical_json"] + "\n"
     assert recording["request_key"] == vector["request_key"]
-    assert set(table_after("### Key material")) == set(material) | {"object_params"}
+    assert set(table_after("### Key material")) == set(material) | {"object_params", "grader"}
 
 
 def test_the_object_params_example(tmp_path: Path) -> None:
@@ -162,7 +170,9 @@ def test_the_object_params_example(tmp_path: Path) -> None:
 
 
 def test_the_fingerprint_example(tmp_path: Path) -> None:
-    grader = build_grader(config.load_project(write_project(tmp_path)).suites[0].suite.graders[0])
+    entry = config.load_project(write_project(tmp_path)).suites[0].suite.graders[0]
+    assert isinstance(entry, config.ExactGraderConfig)
+    grader = build_grader(entry)
     data = json.loads(EXAMPLES["fingerprint"])
     metric = json.loads(EXAMPLES["scores"])["suites"]["math"]["metrics"]["exact-answer"]
     fingerprint = grader_fingerprint(grader.type_name, grader.grader_id, grader.fingerprint_data())
@@ -190,8 +200,8 @@ def test_each_table_has_every_field(name: str) -> None:
 
 
 def test_every_grader_is_on_the_page() -> None:
-    section = TEXT.split("\n### Graders\n", 1)[1].split("\n### ", 1)[0]
-    assert set(re.findall(r"^\*\*`(\w+)`\*\*", section, re.M)) == set(GRADERS)
+    section = TEXT.split("\n### Graders\n", 1)[1].split("\n### Gate\n", 1)[0]
+    assert set(re.findall(r"^\*\*`([\w-]+)`\*\*", section, re.M)) == GRADER_TYPES
 
 
 def test_the_parameters_that_are_not_supported() -> None:
@@ -256,13 +266,27 @@ def help_rows(section: str, *command: str) -> list[list[str]]:
     return [re.split(r" {2,}", line.strip(), maxsplit=1) for line in lines]
 
 
+def test_the_page_has_the_size_limits() -> None:
+    limits = (
+        config.MAX_CONFIG_BYTES,
+        config.MAX_PROMPT_BYTES,
+        config.MAX_CASES_BYTES,
+        render.MAX_MESSAGES_BYTES,
+        recordings.MAX_REQUEST_BYTES,
+        recordings.MAX_REQUEST_BYTES,  # a call to a judge
+        recordings.MAX_BYTES,
+    )
+    shown = [row[1] for row in marked_table("limits")]
+    assert shown == [f"{limit // 1024**2} MiB" for limit in limits]
+
+
 def test_the_page_has_every_command() -> None:
     assert [row[0] for row in marked_table("commands")] == [
         f"`evalpin {name}`" for name, _ in help_rows("Commands")
     ]
 
 
-@pytest.mark.parametrize("command", ["evalpin", "check", "record"])
+@pytest.mark.parametrize("command", ["evalpin", "check", "record", "init"])
 def test_the_page_has_every_flag_of_the_help(command: str) -> None:
     rows = marked_table(f"flags: {command}")
     real = help_rows("Options", *([] if command == "evalpin" else [command]))
@@ -270,6 +294,39 @@ def test_the_page_has_every_flag_of_the_help(command: str) -> None:
     for (_, default, _), (_, text) in zip(rows, real, strict=True):
         shown = re.search(r"\[default: (.*?)\]", text)
         assert shown is None or default == f"`{shown[1]}`"
+
+
+def test_the_json_report_has_the_keys_of_the_page(tmp_path: Path) -> None:
+    """Compare the tables with the reports of a stale run and of a run that stops with an error."""
+
+    def keys(*markers: str) -> set[str]:
+        cells = [row[0] for marker in markers for row in marked_table(f"json: {marker}")]
+        return {name for cell in cells for name in re.findall(r"`(\w+)`", cell)}
+
+    path = write_project(tmp_path)
+    out = tmp_path / "out.json"
+    argv = ["check", "--config", str(path), "--report-json", str(out)]
+    assert cli.main(["record", "--config", str(path)]) == 0
+    assert cli.main(argv) == 0
+    metric = json.loads(out.read_bytes())["suites"][0]["metrics"][0]
+    assert set(metric) == keys("metric")
+    prompt = tmp_path / "prompts/math.yaml"
+    prompt.write_text(prompt.read_text(encoding="utf-8") + " \n  - {role: user, content: x}\n")
+    assert cli.main(argv) == 3
+    document = json.loads(out.read_bytes())
+    assert set(document) == keys("all", "result")
+    case_keys = {"suite", "case_id", "kind", "grader_id"}
+    change = GradeChange("qa/a.tone", GradeCause.NEW_REPLY, 1, JudgeGrade(2, 5, None))
+    result = CheckResult((), "main", (), (), (), (), (), None, grades=GradeReview((change,), 1))
+    changed = json.loads(json_report.render(result))["changed_grades"]
+    assert set(changed) == {"count", "not_compared", "changes"}
+    assert set(changed["changes"][0]) == case_keys | keys("grade")
+    assert set(document["stale"][0]) == case_keys | keys("stale")
+    path.write_text("version: 2\n", encoding="utf-8")
+    assert cli.main(argv) == 2
+    assert set(json.loads(out.read_bytes())) == keys("all") | {"errors"}
+    assert keys("words") == {*json_report.RESULTS.values(), "skipped"}
+    assert keys("reasons") == {*json_report.REASONS.values(), json_report.UNREADABLE}
 
 
 def test_each_notice_is_on_the_page_and_each_row_is_real(
@@ -287,13 +344,16 @@ def test_each_notice_is_on_the_page_and_each_row_is_real(
         identity = ("-c", "user.name=Test", "-c", "user.email=test@example.invalid")
         subprocess.run(["git", *identity, *argv], cwd=root, check=True, capture_output=True)  # noqa: S603, S607
 
-    def check(*suites: str, base: str | None = "HEAD", summary: str = "") -> None:
+    def check(
+        *suites: str, base: str | None = "HEAD", summary: str = "", write: bool = False
+    ) -> None:
         environ = {"GITHUB_STEP_SUMMARY": summary}
         run_check(
             config=path,
             suites=suites,
             base_ref=base,
             report_md=None,
+            write_scores=write,
             emit=lines.append,
             environ=environ,
         )
@@ -321,18 +381,88 @@ def test_each_notice_is_on_the_page_and_each_row_is_real(
     reply.write_text(reply.read_text(encoding="utf-8").replace('"stop"', '"length"'))
     check()
 
+    project, path = path, root / "judge" / "evalpin.yaml"
+    path.parent.mkdir()
+    judged = (
+        "version: 1\nproviders:\n  bot: {type: fake, default_reply: Hello}\n"
+        "  judge: {type: fake, default_reply: '{\"score\": 3}'}\nsuites:\n  - name: qa\n"
+        "    provider: bot\n    model: m\n    prompt: p.yaml\n    cases: c.jsonl\n    graders:\n"
+        "      - {id: tone, type: llm-rubric, provider: judge, model: j-1, options: {rubric: Polite.}}\n"
+    )
+    path.write_text(judged, encoding="utf-8")
+    (path.parent / "p.yaml").write_text("messages: [{role: user, content: '{{ q }}'}]\n", "utf-8")
+    rows = [json.dumps({"id": name, "vars": {"q": name}}) + "\n" for name in ("a", "b")]
+    (path.parent / "c.jsonl").write_text("".join(rows), encoding="utf-8")
+    grades = [path.parent / f".evalpin/recordings/qa/{name}.tone.json" for name in ("a", "b")]
+
+    def set_models(*models: str) -> None:
+        for file, model in zip(grades, models, strict=True):
+            data = json.loads(file.read_text(encoding="utf-8"))
+            data["response"]["model"] = model
+            file.write_text(json.dumps(data), encoding="utf-8")
+
+    assert cli.main(["record", "--config", str(path)]) == 0
+    set_models("old", "old")
+    git("add", "judge")  # the other project keeps its changes
+    git("commit", "-q", "-m", "judge")
+    set_models("new-1", "new-2")
+    check()  # two models, and not the one of the base
+    gated = judged.replace("{rubric: Polite.}}", "{rubric: Polite.}, gate: {min: 0.1}}")
+    assert gated != judged
+    path.write_text(gated, encoding="utf-8")
+    check(write=True)  # the file gets the gate
+    kept = grades[0].read_bytes()
+    grades[0].unlink()
+    check(base=None, write=True)  # the suite has no new scores
+    grades[0].write_bytes(kept)
+    path.write_text(judged, encoding="utf-8")
+    path.write_text(judged.replace("Hello", "Hi").replace("j-1", "j-2"), encoding="utf-8")
+    assert cli.main(["record", "--config", str(path)]) == 0
+    check()  # the judge and the replies changed together
+    path = project
+
     def broken(*_args: object) -> NoReturn:
         raise PermissionError(13, "Permission denied")
 
     def no_git(*_args: object) -> NoReturn:
         raise BaseRefError("git cat-file failed with exit code 128")
 
+    real = baseref.read_base_files
+
+    def other_replies(*args: Any) -> dict[str, bytes]:
+        found = {}
+        for name, content in real(*args).items():
+            data = json.loads(content)
+            data["response"]["text"] += " and more"
+            found[name] = json.dumps(data).encode()
+        return found
+
+    def too_slow(*_args: object) -> NoReturn:
+        raise UsageError("the pattern needs more than 2 s of CPU time")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("evalpin.baseref.read_base_files", other_replies)
+        patch.setattr("evalpin.run_check.score_replies", too_slow)
+        check()
     monkeypatch.setattr("evalpin.baseref.read_base_files", lambda *_args: {})
     check()
     monkeypatch.setattr("evalpin.baseref.read_base_files", no_git)
+    monkeypatch.setattr("evalpin.baseref.read_base_folder", no_git)
+    path = root / "judge" / "evalpin.yaml"
+    check()  # the grades on the base are not known
+    path = project
     monkeypatch.setattr("evalpin.run_check.find_orphans", broken)
     monkeypatch.setattr("evalpin.report.render", broken)
     check(summary="summary.md")
+
+    other = tmp_path / "other"
+    other.mkdir()
+    path = write_project(other, "config full")
+    text = path.read_text(encoding="utf-8")
+    judge = "provider: openai\n        model: your-judge"
+    assert text.count(judge) == 1
+    path.write_text(text.replace(judge, judge.replace("openai", "demo")), encoding="utf-8")
+    check(base=None)  # a live suite with a scripted judge
 
     printed = {line for line in lines if line.startswith(("notice: ", "warning: "))}
     patterns = [

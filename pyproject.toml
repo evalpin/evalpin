@@ -17,6 +17,7 @@ classifiers = [
   "Development Status :: 3 - Alpha",
   "Environment :: Console",
   "Intended Audience :: Developers",
+  "Operating System :: MacOS",
   "Operating System :: POSIX :: Linux",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3 :: Only",
@@ -64,12 +65,33 @@ dev = [
 release = [
   "twine>=7.0.0",
 ]
+# The docs site: uv run --locked --only-group docs sphinx-build ...
+docs = [
+  "furo>=2025.12.19",
+  "myst-parser>=5.2.1",
+  "sphinx>=9.2.0",
+  "sphinx-copybutton>=0.5.2",
+  "sphinxcontrib-mermaid>=1.0.0",
+]
+
+[tool.uv]
+# An editable install has a copy of the example. So a change of the example builds it again.
+cache-keys = [{ file = "pyproject.toml" }, { file = "examples/quickstart/**/*" }]
+
+[tool.uv.dependency-groups]
+docs = { requires-python = ">=3.13" } # Sphinx 9.2 needs it
 
 [tool.hatch.build.targets.sdist]
-include = ["src/evalpin", "tests", "LICENSE", "NOTICE", "README.md", "pyproject.toml"]
+include = [
+  "src/evalpin", "examples/quickstart", "tests", "LICENSE", "NOTICE", "README.md", "pyproject.toml",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/evalpin"]
+
+# `evalpin init` writes this example. It is not in src/, so there is only one copy.
+[tool.hatch.build.targets.wheel.force-include]
+"examples/quickstart" = "evalpin/_example"
 
 # ---------------------------------------------------------------- ruff
 [tool.ruff]
@@ -95,7 +117,7 @@ ignore = [
 "urllib.request".msg = "No network access in the package."
 "http.client".msg = "No network access in the package."
 "requests".msg = "No network access in the package."
-"subprocess".msg = "Only src/evalpin/baseref.py may run git."
+"subprocess".msg = "Only src/evalpin/baseref.py may run git, and only src/evalpin/regex_process.py may run a pattern."
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = [
@@ -107,6 +129,9 @@ ignore = [
 ]
 "src/evalpin/baseref.py" = [
   "TID251", # the one place that may run git through subprocess
+]
+"src/evalpin/regex_process.py" = [
+  "TID251", # the one place that may run a pattern in a child process with limits
 ]
 
 # ---------------------------------------------------------------- mypy

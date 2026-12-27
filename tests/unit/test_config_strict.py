@@ -198,7 +198,7 @@ def test_a1_duplicate_key(
 ) -> None:
     config_path, lines = strict_lines(tmp_path, BASE.replace(old, new, 1))
     assert lines == [
-        f'error: {config_path}: line {line}, column {column}: duplicate key "{key}". '
+        f'error: {config_path.as_posix()}: line {line}, column {column}: duplicate key "{key}". '
         "Remove one of the two keys."
     ]
 
@@ -211,16 +211,56 @@ def test_a1_strict_problem_has_no_not_valid_yaml_prefix(tmp_path: Path) -> None:
 def test_other_yaml_error_keeps_the_old_text(tmp_path: Path) -> None:
     config_path, lines = strict_lines(tmp_path, "version: [\n")
     assert len(lines) == 1
-    assert lines[0].startswith(f"error: {config_path}: the file is not valid YAML: ")
+    assert lines[0].startswith(f"error: {config_path.as_posix()}: the file is not valid YAML: ")
     assert lines[0].endswith(". Correct the YAML syntax.")
 
 
-def test_deep_nesting_keeps_the_recursion_text(tmp_path: Path) -> None:
-    text = "version: " + "[" * 3000 + "]" * 3000 + "\n"
-    config_path, lines = strict_lines(tmp_path, text)
+def nested_param(levels: int, style: str) -> str:
+    """Return a config with this number of nested levels. The suite and ``params`` are 4 of them."""
+    more = levels - 4
+    if style == "flow":
+        return with_params("      x: " + "[" * more + "]" * more + "\n")
+    lines = [" " * (6 + n) + "x:\n" for n in range(more)]
+    return with_params("".join(lines) + " " * (6 + more) + "x: 1\n")
+
+
+@pytest.mark.parametrize("style", ["flow", "block"])
+def test_64_nested_levels_are_accepted(tmp_path: Path, style: str) -> None:
+    config_path = write_project(tmp_path, nested_param(64, style))
+    assert len(load_project(config_path).suites) == 1
+
+
+@pytest.mark.parametrize("levels", [65, 400, 1000])
+@pytest.mark.parametrize(
+    ("style", "where"), [("flow", "line 10, column 70"), ("block", "line 71, column 68")]
+)
+def test_more_nested_levels_are_an_error(
+    tmp_path: Path, style: str, where: str, levels: int
+) -> None:
+    """The message shows the place where level 65 starts."""
+    config_path, lines = strict_lines(tmp_path, nested_param(levels, style))
     assert lines == [
-        f"error: {config_path}: the file is nested too deeply. Use fewer nested levels."
+        f"error: {config_path.as_posix()}: {where}: the file is nested too deeply. "
+        "Use at most 64 nested levels."
     ]
+
+
+def test_deep_yaml_with_no_end_is_too_deep(tmp_path: Path) -> None:
+    _, lines = strict_lines(tmp_path, "version: " + "[" * 3000 + "\n")
+    assert len(lines) == 1
+    assert lines[0].endswith("nested too deeply. Use at most 64 nested levels.")
+
+
+def test_levels_that_are_not_nested_have_no_limit(tmp_path: Path) -> None:
+    config_path = write_project(tmp_path, with_params("      x: [" + "[], " * 200 + "[]]\n"))
+    assert len(load_project(config_path).suites) == 1
+
+
+def test_a_prompt_file_has_the_same_limit(tmp_path: Path) -> None:
+    path = tmp_path / "p.yaml"
+    path.write_text("messages: " + "[" * 64 + "]" * 64, encoding="utf-8")
+    with pytest.raises(ConfigError, match=r"p\.yaml: line 1, column 74: the file is nested too"):
+        load_prompt(path, "p.yaml")
 
 
 # ---------------------------------------------------------------------------
@@ -242,7 +282,7 @@ def test_a2_anchor_or_alias(
 ) -> None:
     config_path, lines = strict_lines(tmp_path, BASE.replace(old, new, 1))
     assert lines == [
-        f"error: {config_path}: line {line}, column {column}: "
+        f"error: {config_path.as_posix()}: line {line}, column {column}: "
         f'an anchor or alias ("&{name}", "*{name}") is not allowed. Write the value in full.'
     ]
 
@@ -252,7 +292,7 @@ def test_a2_anchor_with_alias_reports_the_anchor_first(tmp_path: Path) -> None:
     text = text.replace(MODEL_LINE, "    model: *r\n")
     config_path, lines = strict_lines(tmp_path, text)
     assert lines == [
-        f"error: {config_path}: line 5, column 20: "
+        f"error: {config_path.as_posix()}: line 5, column 20: "
         'an anchor or alias ("&r", "*r") is not allowed. Write the value in full.'
     ]
 
@@ -267,12 +307,12 @@ MERGE_PROBLEM = 'the merge key "<<" is not allowed. Write the keys in full.'
 def test_a3_merge_key_in_suite(tmp_path: Path) -> None:
     text = BASE.replace(MODEL_LINE, MODEL_LINE + "    <<: {a: 1}\n")
     config_path, lines = strict_lines(tmp_path, text)
-    assert lines == [f"error: {config_path}: line 9, column 5: {MERGE_PROBLEM}"]
+    assert lines == [f"error: {config_path.as_posix()}: line 9, column 5: {MERGE_PROBLEM}"]
 
 
 def test_a3_merge_key_at_top_level(tmp_path: Path) -> None:
     config_path, lines = strict_lines(tmp_path, "<<: {}\n" + BASE)
-    assert lines == [f"error: {config_path}: line 1, column 1: {MERGE_PROBLEM}"]
+    assert lines == [f"error: {config_path.as_posix()}: line 1, column 1: {MERGE_PROBLEM}"]
 
 
 def test_a3_quoted_merge_key_is_not_a_merge_key(tmp_path: Path) -> None:
@@ -299,7 +339,7 @@ def test_a4_explicit_tag(
 ) -> None:
     config_path, lines = strict_lines(tmp_path, BASE.replace(old, new, 1))
     assert lines == [
-        f'error: {config_path}: line {line}, column {column}: the tag "{tag}" is not allowed. '
+        f'error: {config_path.as_posix()}: line {line}, column {column}: the tag "{tag}" is not allowed. '
         "Remove the tag."
     ]
 
@@ -308,7 +348,10 @@ def test_a4_python_tag_is_a_config_error_not_an_object(tmp_path: Path) -> None:
     text = with_model('!!python/object/apply:os.system ["true"]')
     config_path, lines = strict_lines(tmp_path, text)
     assert len(lines) == 1
-    pattern = re.escape(f"error: {config_path}: {MODEL_POS}: ") + r'the tag ".+" is not allowed\.'
+    pattern = (
+        re.escape(f"error: {config_path.as_posix()}: {MODEL_POS}: ")
+        + r'the tag ".+" is not allowed\.'
+    )
     assert re.match(pattern, lines[0])
     assert lines[0].endswith(" Remove the tag.")
 
@@ -327,7 +370,7 @@ def test_a4_the_plain_bang_tag_is_allowed(tmp_path: Path) -> None:
 def test_a5_unquoted_boolean_word_as_value(tmp_path: Path, word: str) -> None:
     config_path, lines = strict_lines(tmp_path, with_model(word))
     assert lines == [
-        f'error: {config_path}: {MODEL_POS}: the unquoted word "{word}" is not allowed '
+        f'error: {config_path.as_posix()}: {MODEL_POS}: the unquoted word "{word}" is not allowed '
         "(YAML 1.1 reads it as a boolean). Write true or false, or quote the word."
     ]
 
@@ -337,7 +380,7 @@ def test_a5_unquoted_boolean_word_as_key(tmp_path: Path, word: str) -> None:
     text = BASE.replace(MODEL_LINE, MODEL_LINE + f"    {word}: 1\n")
     config_path, lines = strict_lines(tmp_path, text)
     assert lines == [
-        f'error: {config_path}: line 9, column 5: the unquoted word "{word}" is not allowed '
+        f'error: {config_path.as_posix()}: line 9, column 5: the unquoted word "{word}" is not allowed '
         "(YAML 1.1 reads it as a boolean). Write true or false, or quote the word."
     ]
 
@@ -346,7 +389,7 @@ def test_a5_unquoted_boolean_word_in_flow_mapping(tmp_path: Path) -> None:
     text = BASE.replace(MODEL_LINE, MODEL_LINE + "    params: {x: on}\n")
     config_path, lines = strict_lines(tmp_path, text)
     assert lines == [
-        f'error: {config_path}: line 9, column 17: the unquoted word "on" is not allowed '
+        f'error: {config_path.as_posix()}: line 9, column 17: the unquoted word "on" is not allowed '
         "(YAML 1.1 reads it as a boolean). Write true or false, or quote the word."
     ]
 
@@ -378,7 +421,7 @@ NUMBER_FORMS = ["010", "0x1f", "0o7", "0b1", "1_000", "1:30", "1_0.5", ".inf", "
 def test_a6_number_is_not_allowed(tmp_path: Path, form: str) -> None:
     config_path, lines = strict_lines(tmp_path, with_model(form))
     assert lines == [
-        f'error: {config_path}: {MODEL_POS}: the number "{form}" is not allowed. '
+        f'error: {config_path.as_posix()}: {MODEL_POS}: the number "{form}" is not allowed. '
         "Write a plain decimal number such as 10 or 0.5, or quote the text."
     ]
 
@@ -387,7 +430,7 @@ def test_a6_max_cost_usd_with_leading_zero(tmp_path: Path) -> None:
     # "live:" is line 14, "  max_cost_usd: " has 16 characters, so the value is at column 17.
     config_path, lines = strict_lines(tmp_path, with_live("  max_cost_usd: 010\n"))
     assert lines == [
-        f'error: {config_path}: line 15, column 17: the number "010" is not allowed. '
+        f'error: {config_path.as_posix()}: line 15, column 17: the number "010" is not allowed. '
         "Write a plain decimal number such as 10 or 0.5, or quote the text."
     ]
 
@@ -424,7 +467,7 @@ def test_a6_plain_numbers_are_allowed(tmp_path: Path) -> None:
 def test_a7_number_read_as_text(tmp_path: Path, form: str, decimal: str) -> None:
     config_path, lines = strict_lines(tmp_path, with_model(form))
     assert lines == [
-        f'error: {config_path}: {MODEL_POS}: the number "{form}" is read as text by YAML 1.1. '
+        f'error: {config_path.as_posix()}: {MODEL_POS}: the number "{form}" is read as text by YAML 1.1. '
         f"Write {decimal}, or quote the text."
     ]
 
@@ -443,7 +486,7 @@ def test_a7_quoted_number_text_is_allowed(tmp_path: Path) -> None:
 def test_a8_unquoted_date(tmp_path: Path, form: str) -> None:
     config_path, lines = strict_lines(tmp_path, with_model(form))
     assert lines == [
-        f'error: {config_path}: {MODEL_POS}: the unquoted date "{form}" is not allowed '
+        f'error: {config_path.as_posix()}: {MODEL_POS}: the unquoted date "{form}" is not allowed '
         "(YAML 1.1 reads it as a date). Quote the text."
     ]
 
@@ -462,13 +505,17 @@ HUGE = "1" + "0" * 4999
 
 def test_a9_huge_int_under_version(tmp_path: Path) -> None:
     config_path, lines = strict_lines(tmp_path, BASE.replace("version: 1\n", f"version: {HUGE}\n"))
-    assert lines == [f"error: {config_path}: line 1, column 10: the number is too large."]
+    assert lines == [
+        f"error: {config_path.as_posix()}: line 1, column 10: the number is too large."
+    ]
 
 
 def test_a9_huge_int_under_max_calls(tmp_path: Path) -> None:
     # "  max_calls: " has 13 characters, so the value is at column 14 of line 15.
     config_path, lines = strict_lines(tmp_path, with_live(f"  max_calls: {HUGE}\n"))
-    assert lines == [f"error: {config_path}: line 15, column 14: the number is too large."]
+    assert lines == [
+        f"error: {config_path.as_posix()}: line 15, column 14: the number is too large."
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -481,19 +528,23 @@ NOT_TEXT_PROBLEM = "is not text. Quote the key."
 @pytest.mark.parametrize("key", ["1", "1.5", "true", "null", "~"])
 def test_a10_key_in_providers(tmp_path: Path, key: str) -> None:
     config_path, lines = strict_lines(tmp_path, BASE.replace("  demo:\n", f"  {key}:\n"))
-    assert lines == [f'error: {config_path}: line 3, column 3: the key "{key}" {NOT_TEXT_PROBLEM}']
+    assert lines == [
+        f'error: {config_path.as_posix()}: line 3, column 3: the key "{key}" {NOT_TEXT_PROBLEM}'
+    ]
 
 
 def test_a10_top_level_integer_key(tmp_path: Path) -> None:
     config_path, lines = strict_lines(tmp_path, "1: 2\n" + BASE)
-    assert lines == [f'error: {config_path}: line 1, column 1: the key "1" {NOT_TEXT_PROBLEM}']
+    assert lines == [
+        f'error: {config_path.as_posix()}: line 1, column 1: the key "1" {NOT_TEXT_PROBLEM}'
+    ]
 
 
 @pytest.mark.parametrize("key", ["[a, b]", "{a: 1}"])
 def test_a10_collection_as_key(tmp_path: Path, key: str) -> None:
     config_path, lines = strict_lines(tmp_path, f"? {key}\n: 1\n" + BASE)
     assert len(lines) == 1
-    pattern = re.escape(f"error: {config_path}: line 1, column 3: the key ") + r".* "
+    pattern = re.escape(f"error: {config_path.as_posix()}: line 1, column 3: the key ") + r".* "
     assert re.fullmatch(pattern + re.escape(NOT_TEXT_PROBLEM), lines[0])
 
 
@@ -538,7 +589,7 @@ def test_prompt_file_uses_the_strict_loader(tmp_path: Path, prompt_text: str, pr
 def test_r5_unquoted_value_or_merge_tag_as_value(tmp_path: Path, form: str) -> None:
     config_path, lines = strict_lines(tmp_path, with_model(form))
     assert lines == [
-        f'error: {config_path}: {MODEL_POS}: the unquoted "{form}" is not allowed. Quote the text.'
+        f'error: {config_path.as_posix()}: {MODEL_POS}: the unquoted "{form}" is not allowed. Quote the text.'
     ]
 
 
@@ -550,7 +601,9 @@ def test_r5_unquoted_value_or_merge_tag_as_value(tmp_path: Path, form: str) -> N
 def test_b_provider_type_with_newline(tmp_path: Path) -> None:
     config_path, lines = strict_lines(tmp_path, BASE.replace("type: fake", 'type: "a\\nb"'))
     assert len(lines) == 1
-    assert lines[0].startswith(f"error: {config_path}: providers.demo: Input tag 'a\\nb' found")
+    assert lines[0].startswith(
+        f"error: {config_path.as_posix()}: providers.demo: Input tag 'a\\nb' found"
+    )
 
 
 ESCAPES = [
@@ -570,7 +623,9 @@ def test_b_unknown_suite_key_with_control_character(
 ) -> None:
     text = BASE.replace(MODEL_LINE, MODEL_LINE + f'    "k{yaml_escape}x": 1\n')
     config_path, lines = strict_lines(tmp_path, text)
-    assert lines == [f"error: {config_path}: suites[0].k{shown}x: Extra inputs are not permitted"]
+    assert lines == [
+        f"error: {config_path.as_posix()}: suites[0].k{shown}x: Extra inputs are not permitted"
+    ]
 
 
 @pytest.mark.parametrize(
@@ -590,7 +645,7 @@ def test_r3_unknown_provider_name_escapes_format_and_control_characters(
     config_path = write_project(tmp_path, text)
     lines = project_lines(config_path)
     assert lines == [
-        f'error: {config_path}: suites[0].provider: unknown provider "a{shown}b". '
+        f'error: {config_path.as_posix()}: suites[0].provider: unknown provider "a{shown}b". '
         'Use a key of "providers".'
     ]
     assert len(lines[0].splitlines()) == 1
@@ -635,7 +690,7 @@ def test_b_cases_line_unknown_key_with_newline(tmp_path: Path) -> None:
 def test_c1_suite_name(tmp_path: Path, name: str) -> None:
     config_path = write_project(tmp_path, BASE.replace("name: smoke", f"name: {name}"))
     assert project_lines(config_path) == [
-        f'error: {config_path}: suites[0].name: "{name}" {DEVICE_PROBLEM}'
+        f'error: {config_path.as_posix()}: suites[0].name: "{name}" {DEVICE_PROBLEM}'
     ]
 
 
@@ -643,7 +698,7 @@ def test_c1_suite_name(tmp_path: Path, name: str) -> None:
 def test_c1_grader_id(tmp_path: Path, name: str) -> None:
     config_path = write_project(tmp_path, BASE.replace("id: g1", f"id: {name}"))
     assert project_lines(config_path) == [
-        f'error: {config_path}: suites[0].graders[0].id: "{name}" {DEVICE_PROBLEM}'
+        f'error: {config_path.as_posix()}: suites[0].graders[0].id: "{name}" {DEVICE_PROBLEM}'
     ]
 
 
@@ -732,7 +787,9 @@ VALID_URLS = [
 @pytest.mark.parametrize(("url", "problem"), URL_PROBLEMS)
 def test_c2_base_url_problem_in_config(tmp_path: Path, url: str, problem: str) -> None:
     config_path = write_project(tmp_path, with_url(url))
-    assert project_lines(config_path) == [f"error: {config_path}: providers.oa.base_url: {problem}"]
+    assert project_lines(config_path) == [
+        f"error: {config_path.as_posix()}: providers.oa.base_url: {problem}"
+    ]
 
 
 @pytest.mark.parametrize("url", VALID_URLS)
@@ -814,7 +871,7 @@ HTTP_HOSTS = [
 def test_c3_http_with_non_loopback_host(tmp_path: Path, url: str, host: str) -> None:
     config_path = write_project(tmp_path, with_url(url))
     assert project_lines(config_path) == [
-        f'error: {config_path}: providers.oa.base_url: an "http" URL sends the API key in '
+        f'error: {config_path.as_posix()}: providers.oa.base_url: an "http" URL sends the API key in '
         f'clear text to "{host}". Use https, or a loopback host.'
     ]
 
@@ -861,7 +918,7 @@ def with_path(field_line: str, value: str) -> str:
 def test_c4_absolute_path(tmp_path: Path, field: str, line: str, value: str, shown: str) -> None:
     config_path = write_project(tmp_path, with_path(line, value))
     assert project_lines(config_path) == [
-        f"error: {config_path}: suites[0].{field}: {shown} is an absolute path. "
+        f"error: {config_path.as_posix()}: suites[0].{field}: {shown} is an absolute path. "
         "Use a path relative to the config directory."
     ]
 
@@ -879,7 +936,7 @@ def test_r4_backslash_in_path(
 ) -> None:
     config_path = write_project(tmp_path, with_path(line, value))
     assert project_lines(config_path) == [
-        f"error: {config_path}: suites[0].{field}: {shown} uses a backslash. "
+        f"error: {config_path.as_posix()}: suites[0].{field}: {shown} uses a backslash. "
         "Use / as the separator."
     ]
 
@@ -890,7 +947,7 @@ def test_r4_drive_letter_without_separator_is_absolute(
 ) -> None:
     config_path = write_project(tmp_path, with_path(line, "C:x"))
     assert project_lines(config_path) == [
-        f'error: {config_path}: suites[0].{field}: "C:x" is an absolute path. '
+        f'error: {config_path.as_posix()}: suites[0].{field}: "C:x" is an absolute path. '
         "Use a path relative to the config directory."
     ]
 
@@ -905,7 +962,7 @@ def test_c4_path_leaves_config_directory(
     if target_exists:
         (tmp_path / "x.yaml").write_text(VALID_PROMPT, encoding="utf-8")
     assert project_lines(config_path) == [
-        f"error: {config_path}: suites[0].{field}: {json.dumps(value)} leaves the config "
+        f"error: {config_path.as_posix()}: suites[0].{field}: {json.dumps(value)} leaves the config "
         "directory. Use a path inside it."
     ]
 
@@ -937,7 +994,7 @@ def test_c4_symlink_that_leaves_the_config_directory(
         relative = "prompts/gone.yaml"
     config_path.write_text(with_path(line, relative), encoding="utf-8")
     assert project_lines(config_path) == [
-        f"error: {config_path}: suites[0].{field}: {json.dumps(relative)} leaves the config "
+        f"error: {config_path.as_posix()}: suites[0].{field}: {json.dumps(relative)} leaves the config "
         "directory. Use a path inside it."
     ]
 
@@ -981,7 +1038,7 @@ def test_c5_forbidden_param_key(tmp_path: Path, key: str, value: str, tail: str)
     name = key.strip('"')
     config_path = write_project(tmp_path, with_params(f"      {key}: {value}\n"))
     assert project_lines(config_path) == [
-        f'error: {config_path}: suites[0].params.{name}: the key "{name}" is not allowed in '
+        f'error: {config_path.as_posix()}: suites[0].params.{name}: the key "{name}" is not allowed in '
         f"params. {tail}"
     ]
 
@@ -993,7 +1050,7 @@ INT_RANGE = "the integer is out of range (at most 9007199254740991 in absolute v
 def test_c5_integer_out_of_range(tmp_path: Path, value: str) -> None:
     config_path = write_project(tmp_path, with_params(f"      big: {value}\n"))
     assert project_lines(config_path) == [
-        f"error: {config_path}: suites[0].params.big: {INT_RANGE}"
+        f"error: {config_path.as_posix()}: suites[0].params.big: {INT_RANGE}"
     ]
 
 
@@ -1002,7 +1059,7 @@ def test_c5_nested_integer_out_of_range(tmp_path: Path, value: str) -> None:
     config_path = write_project(tmp_path, with_params(f"      big: {value}\n"))
     lines = project_lines(config_path)
     assert len(lines) == 1
-    assert lines[0].startswith(f"error: {config_path}: suites[0].params.big")
+    assert lines[0].startswith(f"error: {config_path.as_posix()}: suites[0].params.big")
     assert lines[0].endswith(f": {INT_RANGE}")
 
 
@@ -1018,7 +1075,7 @@ def test_c5_integers_at_the_limit_and_booleans_are_allowed(tmp_path: Path) -> No
 def test_c5_number_params_must_be_numbers(tmp_path: Path, key: str, value: str) -> None:
     config_path = write_project(tmp_path, with_params(f"      {key}: {value}\n"))
     assert project_lines(config_path) == [
-        f'error: {config_path}: suites[0].params.{key}: "{key}" must be a number.'
+        f'error: {config_path.as_posix()}: suites[0].params.{key}: "{key}" must be a number.'
     ]
 
 
@@ -1027,7 +1084,7 @@ def test_c5_number_params_must_be_numbers(tmp_path: Path, key: str, value: str) 
 def test_c5_integer_params_must_be_integers(tmp_path: Path, key: str, value: str) -> None:
     config_path = write_project(tmp_path, with_params(f"      {key}: {value}\n"))
     assert project_lines(config_path) == [
-        f'error: {config_path}: suites[0].params.{key}: "{key}" must be an integer.'
+        f'error: {config_path.as_posix()}: suites[0].params.{key}: "{key}" must be an integer.'
     ]
 
 
@@ -1050,7 +1107,7 @@ def test_c5_known_params_with_valid_types_are_allowed(tmp_path: Path) -> None:
 def test_c6_more_than_four_decimal_places(tmp_path: Path, field: str, value: str) -> None:
     config_path = write_project(tmp_path, with_gate(f"{{{field}: {value}}}"))
     assert project_lines(config_path) == [
-        f"error: {config_path}: suites[0].graders[0].gate.{field}: use at most 4 decimal places."
+        f"error: {config_path.as_posix()}: suites[0].graders[0].gate.{field}: use at most 4 decimal places."
     ]
 
 
@@ -1071,8 +1128,8 @@ def test_c6_every_unit_of_0_0001_is_a_valid_gate_value(units: int) -> None:
 def test_c6_both_fields_give_two_lines_in_order(tmp_path: Path) -> None:
     config_path = write_project(tmp_path, with_gate("{min: 0.12345, max_drop: 0.00001}"))
     assert project_lines(config_path) == [
-        f"error: {config_path}: suites[0].graders[0].gate.min: use at most 4 decimal places.",
-        f"error: {config_path}: suites[0].graders[0].gate.max_drop: use at most 4 decimal places.",
+        f"error: {config_path.as_posix()}: suites[0].graders[0].gate.min: use at most 4 decimal places.",
+        f"error: {config_path.as_posix()}: suites[0].graders[0].gate.max_drop: use at most 4 decimal places.",
     ]
 
 
@@ -1090,7 +1147,7 @@ def test_empty_graders_list_prints_with_the_other_issues(tmp_path: Path) -> None
     assert len(lines) == 2
     assert 'suites[0].provider: unknown provider "nope"' in lines[0]
     assert lines[1] == (
-        f"error: {config_path}: suites[0].graders: the list is empty. Add at least one grader."
+        f"error: {config_path.as_posix()}: suites[0].graders: the list is empty. Add at least one grader."
     )
 
 
@@ -1106,7 +1163,7 @@ def test_c7_config_issue_and_cases_issue_in_one_error(tmp_path: Path) -> None:
         '{"id": "q-001", "vars": {}}\n', encoding="utf-8"
     )
     assert project_lines(config_path) == [
-        f'error: {config_path}: suites[0].graders[1].id: duplicate id "g1". Use a unique id.',
+        f'error: {config_path.as_posix()}: suites[0].graders[1].id: duplicate id "g1". Use a unique id.',
         'error: cases/c.jsonl: line 1: expected: case "q-001" has no "expected". '
         "The exact grader needs it.",
     ]
@@ -1126,7 +1183,7 @@ def test_c7_other_suite_files_are_checked_when_one_suite_has_a_path_issue(
     lines = project_lines(config_path)
     assert sorted(lines) == sorted(
         [
-            f'error: {config_path}: suites[1].prompt: "/etc/x" is an absolute path. '
+            f'error: {config_path.as_posix()}: suites[1].prompt: "/etc/x" is an absolute path. '
             "Use a path relative to the config directory.",
             'error: cases/c.jsonl: line 1: expected: case "q-001" has no "expected". '
             "The exact grader needs it.",
@@ -1141,7 +1198,7 @@ def test_c7_yaml_error_stops_early(tmp_path: Path) -> None:
         '{"id": "q-001", "vars": {}}\n', encoding="utf-8"
     )
     assert project_lines(config_path) == [
-        f'error: {config_path}: line 9, column 5: duplicate key "model". '
+        f'error: {config_path.as_posix()}: line 9, column 5: duplicate key "model". '
         "Remove one of the two keys."
     ]
 
@@ -1153,7 +1210,7 @@ def test_c7_schema_error_stops_early(tmp_path: Path) -> None:
         '{"id": "q-001", "vars": {}}\n', encoding="utf-8"
     )
     assert project_lines(config_path) == [
-        f"error: {config_path}: bogus: Extra inputs are not permitted"
+        f"error: {config_path.as_posix()}: bogus: Extra inputs are not permitted"
     ]
 
 
@@ -1168,7 +1225,7 @@ def test_acceptance_1_duplicate_key_exits_2_and_names_the_key_and_the_line(tmp_p
         load_config(config_path)
     assert exc_info.value.exit_code == 2
     assert exc_info.value.lines() == [
-        f'error: {config_path}: line 9, column 5: duplicate key "model". '
+        f'error: {config_path.as_posix()}: line 9, column 5: duplicate key "model". '
         "Remove one of the two keys."
     ]
 
@@ -1180,7 +1237,7 @@ def test_acceptance_2_path_with_dotdot_out_of_the_config_directory_exits_2(tmp_p
         load_project(config_path)
     assert exc_info.value.exit_code == 2
     assert exc_info.value.lines() == [
-        f'error: {config_path}: suites[0].cases: "../c.jsonl" leaves the config directory. '
+        f'error: {config_path.as_posix()}: suites[0].cases: "../c.jsonl" leaves the config directory. '
         "Use a path inside it."
     ]
 
@@ -1190,7 +1247,9 @@ def test_acceptance_3_base_url_with_user_and_password_exits_2(tmp_path: Path) ->
     with pytest.raises(ConfigError) as exc_info:
         load_project(config_path)
     assert exc_info.value.exit_code == 2
-    assert exc_info.value.lines() == [f"error: {config_path}: providers.oa.base_url: {P_USER}"]
+    assert exc_info.value.lines() == [
+        f"error: {config_path.as_posix()}: providers.oa.base_url: {P_USER}"
+    ]
 
 
 def test_acceptance_4_all_config_errors_of_one_run_print_together(tmp_path: Path) -> None:
@@ -1236,16 +1295,16 @@ def test_acceptance_4_all_config_errors_of_one_run_print_together(tmp_path: Path
         load_project(config_path)
     lines = checked_lines(exc_info.value)
     expected = [
-        f"error: {config_path}: providers.oa.base_url: {P_USER}",
-        f'error: {config_path}: suites[0].params.stream: the key "stream" is not allowed in '
+        f"error: {config_path.as_posix()}: providers.oa.base_url: {P_USER}",
+        f'error: {config_path.as_posix()}: suites[0].params.stream: the key "stream" is not allowed in '
         "params. evalpin does not support it.",
-        f"error: {config_path}: suites[0].graders[0].gate.min: use at most 4 decimal places.",
-        f'error: {config_path}: suites[1].name: duplicate name "smoke". Use a unique name.',
-        f'error: {config_path}: suites[1].provider: unknown provider "nope". '
+        f"error: {config_path.as_posix()}: suites[0].graders[0].gate.min: use at most 4 decimal places.",
+        f'error: {config_path.as_posix()}: suites[1].name: duplicate name "smoke". Use a unique name.',
+        f'error: {config_path.as_posix()}: suites[1].provider: unknown provider "nope". '
         'Use a key of "providers".',
-        f'error: {config_path}: suites[1].prompt: "/etc/x" is an absolute path. '
+        f'error: {config_path.as_posix()}: suites[1].prompt: "/etc/x" is an absolute path. '
         "Use a path relative to the config directory.",
-        f'error: {config_path}: suites[2].name: "con" {DEVICE_PROBLEM}',
+        f'error: {config_path.as_posix()}: suites[2].name: "con" {DEVICE_PROBLEM}',
     ]
     assert len(lines) == len(expected)
     assert sorted(lines) == sorted(expected)
@@ -1258,7 +1317,7 @@ def test_acceptance_5_http_with_non_loopback_host_and_api_key_env_exits_2(tmp_pa
         load_project(config_path)
     assert exc_info.value.exit_code == 2
     assert exc_info.value.lines() == [
-        f'error: {config_path}: providers.oa.base_url: an "http" URL sends the API key in '
+        f'error: {config_path.as_posix()}: providers.oa.base_url: an "http" URL sends the API key in '
         'clear text to "example.com". Use https, or a loopback host.'
     ]
 

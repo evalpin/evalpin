@@ -70,6 +70,8 @@ def command(workflow: str, job: str, part: str) -> str:
 
 def shell(cwd: Path, script: str, **env: str) -> subprocess.CompletedProcess[str]:
     """Run a script as a GitHub `run` step does: `bash -e`, with no variable of the real CI."""
+    if sys.platform == "win32":
+        pytest.skip("the workflow runs on Linux and needs bash")
     return subprocess.run(  # noqa: S603  # text of the page
         ["bash", "-e", "-c", script],  # noqa: S607  # bash from PATH
         cwd=cwd,

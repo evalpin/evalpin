@@ -12,7 +12,8 @@ from typing import Final
 
 from evalpin import keys
 from evalpin.config import Case, Gate
-from evalpin.graders import DeterministicGrader
+from evalpin.errors import UsageError
+from evalpin.graders import DeterministicGrader, LlmRubricGrader
 
 UNITS_PER_ONE: Final = 10000
 
@@ -81,7 +82,11 @@ class GateUnits:
 
 @dataclass(frozen=True, slots=True)
 class MetricScore:
-    """The score of one grader in one suite."""
+    """The score of one grader in one suite.
+
+    ``case_steps`` is the number of steps from the worst to the best score of a case: 1 for a
+    grader that gives 0 or 1, and ``scale - 1`` for a judge.
+    """
 
     suite: str
     grader_id: str
@@ -90,6 +95,16 @@ class MetricScore:
     grader_fingerprint: str
     gate: GateUnits | None
     case_scores: tuple[tuple[str, Fraction], ...]
+    case_steps: int = 1
+
+
+@dataclass(frozen=True, slots=True)
+class UnscoredMetric:
+    """A metric with no score, because a recording of its suite is stale or missing."""
+
+    suite: str
+    grader_id: str
+    gate: GateUnits | None
 
 
 def gate_units(gate: Gate | None) -> GateUnits | None:
@@ -102,6 +117,17 @@ def gate_units(gate: Gate | None) -> GateUnits | None:
     )
 
 
+def score_replies(
+    suite: str, grader: DeterministicGrader, replies: Sequence[tuple[Case, str]]
+) -> list[Fraction]:
+    """Score all replies with one grader. An error names the suite and the grader."""
+    try:
+        return [result.score for result in grader.scores(replies)]
+    except UsageError as exc:
+        where = f"{suite}/{grader.grader_id}"
+        raise UsageError(exc.what, where=where, why=exc.why, fix=exc.fix) from exc
+
+
 def score_metric(
     suite: str,
     grader: DeterministicGrader,
@@ -110,7 +136,18 @@ def score_metric(
     gate: Gate | None = None,
 ) -> MetricScore:
     """Score every case and return the metric. ``outputs`` maps case id to output text."""
-    case_scores = tuple((case.id, grader.score(case, outputs[case.id]).score) for case in cases)
+    scores = score_replies(suite, grader, [(case, outputs[case.id]) for case in cases])
+    ids = [case.id for case in cases]
+    return metric_score(suite, grader, list(zip(ids, scores, strict=True)), gate)
+
+
+def metric_score(
+    suite: str,
+    grader: DeterministicGrader | LlmRubricGrader,
+    case_scores: Sequence[tuple[str, Fraction]],
+    gate: Gate | None = None,
+) -> MetricScore:
+    """Return the metric of a grader from the case ids and their scores."""
     return MetricScore(
         suite=suite,
         grader_id=grader.grader_id,
@@ -120,7 +157,8 @@ def score_metric(
             grader.type_name, grader.grader_id, grader.fingerprint_data()
         ),
         gate=gate_units(gate),
-        case_scores=case_scores,
+        case_scores=tuple(case_scores),
+        case_steps=grader.scale - 1 if isinstance(grader, LlmRubricGrader) else 1,
     )
 
 
@@ -173,6 +211,17 @@ class GatedMetric:
         if self.base_e4 is None or self.not_compared is not None:
             return False
         return max_drop_gate_fails(self.metric.score_e4, self.base_e4, self.metric.gate)
+
+    @property
+    def step_over_max_drop_e4(self) -> int | None:
+        """Return one step of one case, rounded up, if ``max_drop`` failed and permits no step.
+
+        A ``max_drop`` of 0 is a clear choice, so it gives ``None``.
+        """
+        gate, steps = self.metric.gate, self.metric.case_count * self.metric.case_steps
+        if not self.over_max_drop or gate is None or not gate.max_drop_e4:
+            return None
+        return -(-UNITS_PER_ONE // steps) if gate.max_drop_e4 * steps < UNITS_PER_ONE else None
 
     @property
     def max_drop_skipped(self) -> bool:

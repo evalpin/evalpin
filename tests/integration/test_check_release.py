@@ -1,13 +1,16 @@
-"""Tests for scripts/check_release.sh, the gate of the release workflow (EG-050)."""
+"""Tests for scripts/check_release.sh, the gate of the release workflow (#36)."""
 
 from __future__ import annotations
 
 import os
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the script needs bash")
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "check_release.sh"
 

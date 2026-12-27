@@ -1,4 +1,4 @@
-# CI for every pull request and every push to main (05 sections 3, 4, and 6).
+# CI for every pull request and every push to main.
 # Required checks: ci-result and dco. Required jobs have no path filter.
 name: ci
 
@@ -80,7 +80,7 @@ jobs:
       - name: Unit tests
         if: matrix.python != '3.13'
         run: uv run pytest tests/unit
-      - name: Unit tests with the coverage gate (04 section 23)
+      - name: Unit tests with the coverage gate
         if: matrix.python == '3.13'
         run: |
           uv run pytest tests/unit --cov --cov-branch --cov-fail-under=90
@@ -125,6 +125,7 @@ jobs:
           save-cache: ${{ github.ref == 'refs/heads/main' }}
       - run: uv tool install .
       - run: evalpin --version
+      - run: evalpin init demo && evalpin check --config demo/evalpin.yaml
       - run: bash scripts/readme_commands.sh
 
   dogfood:
@@ -141,6 +142,25 @@ jobs:
       - uses: $/ # the action.yml of this commit
         with:
           config: examples/quickstart/evalpin.yaml
+
+  docs-build:
+    # Builds the docs site. A warning, such as a broken link, is an error. Nothing is published.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: "3.13"
+          enable-cache: true
+          cache-suffix: docs
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+      - run: uv run --locked --only-group docs sphinx-build -W --keep-going -b html docs docs/_build/html
 
   dco:
     if: github.event_name == 'pull_request'
@@ -165,7 +185,7 @@ jobs:
   ci-result:
     # The one required check for the build jobs. A skipped or failed job counts as a failure.
     if: always()
-    needs: [lint, typecheck, test, integration, example-check, dogfood]
+    needs: [lint, typecheck, test, integration, example-check, docs-build, dogfood]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}

@@ -1,4 +1,4 @@
-"""Tests for scoring (#11). Expected values come from 02 sections 9.1 and 9.2, written by hand."""
+"""Tests for scoring (#11). The expected values are written by hand."""
 
 from __future__ import annotations
 
@@ -355,7 +355,7 @@ def test_mean_of_0_and_1_scores_is_the_ratio(scores: list[Fraction]) -> None:
     assert to_units(mean(scores)) == oracle(int(sum(scores)), len(scores))
 
 
-# --- max_drop (02 sections 9.2 to 9.4) ---
+# --- max_drop ---
 
 
 def metric_with(score_e4: int, gate: GateUnits | None, fingerprint: str = "a") -> MetricScore:
@@ -378,6 +378,40 @@ def metric_with(score_e4: int, gate: GateUnits | None, fingerprint: str = "a") -
 )
 def test_max_drop_gate(score: int, base: int, max_drop: int, fails: bool) -> None:
     assert max_drop_gate_fails(score, base, GateUnits(max_drop_e4=max_drop)) is fails
+
+
+@pytest.mark.parametrize(
+    ("cases", "steps", "max_drop", "step"),
+    [
+        # By hand: 1/20 = 0.05, 1/7 = 0.142857..., 1/(20 * 4) = 0.0125, 1/(20 * 3) = 0.016666...
+        (20, 1, 300, 500),
+        (20, 1, 499, 500),
+        (20, 1, 500, None),
+        (7, 1, 1428, 1429),
+        (7, 1, 1429, None),
+        (20, 4, 124, 125),
+        (20, 4, 125, None),  # one point passes: a possible choice for a judge
+        (20, 3, 166, 167),
+        (20, 3, 167, None),
+        (20, 1, 0, None),  # a clear choice: no drop is permitted
+        (20, 1, None, None),
+    ],
+)
+def test_a_failed_max_drop_that_permits_no_step(
+    cases: int, steps: int, max_drop: int | None, step: int | None
+) -> None:
+    gate = GateUnits(min_e4=1, max_drop_e4=max_drop)
+    metric = MetricScore("qa", "g", 5000, cases, "a", gate, (), steps)
+    item = apply_gate(metric, base_e4=9000, base_fingerprint="a")
+    assert item.step_over_max_drop_e4 == step
+
+
+@pytest.mark.parametrize(("base", "fingerprint"), [(5000, "a"), (9000, "b"), (None, None)])
+def test_a_max_drop_that_does_not_fail_has_no_step(base: int | None, fingerprint: str) -> None:
+    item = apply_gate(
+        metric_with(5000, GateUnits(max_drop_e4=100)), base_e4=base, base_fingerprint=fingerprint
+    )
+    assert item.step_over_max_drop_e4 is None
 
 
 def test_max_drop_gate_with_no_key_never_fails() -> None:

@@ -50,10 +50,10 @@ def test_it_prints_the_estimate_with_no_cap_and_no_key(
     assert captured.err == ""
     assert captured.out.splitlines() == [
         "evalpin record  3 calls",
-        "highest possible cost $0.0011844, no spend cap",
+        "highest possible cost $0.0011844 with no retry, no spend cap",
         "provider llm: host 127.0.0.1, key from providers.llm.api_key_env",
         "",
-        "result: exit 0 OK (dry run, 3 calls, at most $0.0011844)",
+        "result: exit 0 OK (dry run, 3 calls, at most $0.0011844 with no retry)",
     ]
     assert fake_openai_server.requests == []
 
@@ -70,9 +70,12 @@ def test_the_exit_code_compares_the_estimate_with_the_cap(
     assert dry_run(config, "--max-cost", cap) == code
     captured = capsys.readouterr()
     name = "OK" if code == 0 else "BUDGET_EXCEEDED"
-    assert captured.out.splitlines()[1] == f"highest possible cost $0.0011844, spend cap ${cap}"
+    assert (
+        captured.out.splitlines()[1]
+        == f"highest possible cost $0.0011844 with no retry, spend cap ${cap}"
+    )
     assert captured.out.splitlines()[-1] == (
-        f"result: exit {code} {name} (dry run, 3 calls, at most $0.0011844)"
+        f"result: exit {code} {name} (dry run, 3 calls, at most $0.0011844 with no retry)"
     )
     assert captured.err.startswith("error: the worst-case estimate is above" if code else "")
     assert fake_openai_server.requests == []
@@ -117,5 +120,5 @@ def test_a_project_with_only_fresh_recordings_costs_nothing(
     assert capsys.readouterr().out.splitlines() == [
         "evalpin record  0 calls, 2 recordings are fresh",
         "",
-        "result: exit 0 OK (dry run, 0 calls, at most $0.00)",
+        "result: exit 0 OK (dry run, 0 calls, at most $0.00 with no retry)",
     ]

@@ -1,4 +1,4 @@
-"""Tests of the hard spend cap in the record pipeline, with the local fake HTTP server (EG-036).
+"""Tests of the hard spend cap in the record pipeline, with the local fake HTTP server (#23).
 
 Every request goes to 127.0.0.1. Keys here are fake.
 """
@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
@@ -164,7 +165,7 @@ def test_live_max_cost_usd_alone_is_enough_to_run(
     lines: list[str] = []
     result = go(config, lines)
     assert result == RecordResult(calls=1, cost_usd=D("0.00015"), recordings_written=1)
-    assert lines[1] == "highest possible cost $0.0003948, spend cap $0.01"
+    assert lines[1] == "highest possible cost $0.0003948 with no retry, spend cap $0.01"
     assert len(fake_openai_server.requests) == 1
 
 
@@ -175,7 +176,7 @@ def test_max_cost_flag_wins_over_the_config(
     lines: list[str] = []
     with pytest.raises(BudgetExceeded):
         go(config, lines, max_cost=D("0.0001"))
-    assert "highest possible cost $0.0003948, spend cap $0.0001" in lines
+    assert "highest possible cost $0.0003948 with no retry, spend cap $0.0001" in lines
     assert fake_openai_server.requests == []
 
 
@@ -190,7 +191,7 @@ def test_estimate_above_the_cap_stops_before_any_request(
     assert exc_info.value.exit_code == 4
     assert exc_info.value.what == "the worst-case estimate is above the spend cap"
     assert exc_info.value.fix == "Raise --max-cost or record fewer suites."
-    assert "highest possible cost $0.01974, spend cap $0.019" in lines
+    assert "highest possible cost $0.01974 with no retry, spend cap $0.019" in lines
     assert lines[-1] == (
         "result: exit 4 BUDGET_EXCEEDED (0 of 50 recordings written, 0 calls, $0.00)"
     )
@@ -205,7 +206,7 @@ def test_estimate_within_the_cap_runs_all_calls(
     fake_openai_server.enqueue(*[_reply(usage=False)] * 50)
     lines: list[str] = []
     result = go(config, lines, max_cost=D("0.02"))
-    assert "highest possible cost $0.01974, spend cap $0.02" in lines
+    assert "highest possible cost $0.01974 with no retry, spend cap $0.02" in lines
     assert result.calls == 50
     assert result.cost_usd == D("0.01974")
     assert len(fake_openai_server.requests) == 50
@@ -356,7 +357,7 @@ def test_a_cap_of_29_digits_runs(tmp_path: Path, fake_openai_server: FakeOpenAIS
     fake_openai_server.enqueue(_reply())
     lines: list[str] = []
     assert go(config, lines).calls == 1
-    assert lines[1] == f"highest possible cost $0.0003948, spend cap ${'9' * 29}.00"
+    assert lines[1] == f"highest possible cost $0.0003948 with no retry, spend cap ${'9' * 29}.00"
 
 
 @pytest.mark.parametrize(
@@ -388,7 +389,7 @@ def test_an_error_in_the_plan_does_not_show_the_key(
     def bad(_material: object) -> str:
         raise KeyMaterialError(f"'text {KEY}' has a lone surrogate")
 
-    monkeypatch.setattr("evalpin.run_record.request_key", bad)
+    monkeypatch.setattr("evalpin.run_check.request_key", bad)
     with pytest.raises(KeyMaterialError) as exc_info:
         go(make_project(tmp_path, "http://127.0.0.1:9/v1"), [])
     assert "'text ***' has a lone surrogate" in str(exc_info.value)
@@ -420,7 +421,10 @@ def test_a_file_that_cannot_be_written_costs_no_call(
     assert fake_openai_server.requests == []
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root can write to a read-only folder")
+@pytest.mark.skipif(
+    sys.platform == "win32" or os.geteuid() == 0,
+    reason="root and Windows can write to a read-only folder",
+)
 def test_a_read_only_folder_costs_no_call(
     tmp_path: Path, fake_openai_server: FakeOpenAIServer
 ) -> None:
@@ -468,7 +472,8 @@ def test_usage_sets_the_cost_and_maps_prompt_tokens_to_input(
 def test_http_500_keeps_the_first_recording_and_the_next_run_records_the_rest(
     tmp_path: Path, fake_openai_server: FakeOpenAIServer
 ) -> None:
-    config = make_project(tmp_path, fake_openai_server.base_url, cases=2)
+    live = "  retries: 0\n"
+    config = make_project(tmp_path, fake_openai_server.base_url, cases=2, live=live)
     fake_openai_server.enqueue(_reply(), ScriptedReply(status=500, json_body={"error": "boom"}))
     lines: list[str] = []
     with pytest.raises(ProviderFailure) as exc_info:
@@ -493,10 +498,11 @@ def test_http_500_keeps_the_first_recording_and_the_next_run_records_the_rest(
 
 
 @pytest.mark.parametrize(("status", "error"), [(401, AuthError), (429, RateLimited)])
-def test_auth_and_rate_limit_errors_cost_nothing_and_are_not_retried(
+def test_auth_and_rate_limit_errors_cost_nothing(
     tmp_path: Path, fake_openai_server: FakeOpenAIServer, status: int, error: type[Exception]
 ) -> None:
-    config = make_project(tmp_path, fake_openai_server.base_url, cases=2)
+    live = "  retries: 0\n"
+    config = make_project(tmp_path, fake_openai_server.base_url, cases=2, live=live)
     fake_openai_server.enqueue(ScriptedReply(status=status, json_body={"error": {"message": "no"}}))
     lines: list[str] = []
     with pytest.raises(ProviderFailure) as exc_info:
@@ -759,7 +765,7 @@ def capture_bodies(monkeypatch: pytest.MonkeyPatch) -> list[bytes]:
 
 
 def test_the_sent_text_is_the_hashed_text(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Two configs with one request key send the same bytes: the normalized form of 02 section 8.1."""
+    """Two configs with one request key send the same bytes: the normalized form."""
     bodies = capture_bodies(monkeypatch)
     raw: dict[str, Any] = {
         "model": "mode\u0301le",

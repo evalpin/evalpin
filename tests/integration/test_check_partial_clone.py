@@ -180,10 +180,13 @@ def test_the_same_failure_in_a_full_clone_keeps_its_message(remote: Path) -> Non
     pack = next((root / ".git/objects/pack").glob("*.pack"))
     loose = remote / ".git/objects"
     for path in (root / ".git/objects/pack").iterdir():
+        path.chmod(0o600)  # Windows does not delete a read-only file
         path.unlink()
     assert not pack.exists()
     shutil.copytree(loose, root / ".git/objects", dirs_exist_ok=True)
-    (root / ".git/objects" / score_file[:2] / score_file[2:]).unlink()
+    blob = root / ".git/objects" / score_file[:2] / score_file[2:]
+    blob.chmod(0o600)
+    blob.unlink()
     with pytest.raises(BaseRefError) as info:
         check(root)
     assert info.value.what == "git cat-file failed with exit code 128"

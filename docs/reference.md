@@ -28,6 +28,7 @@ flags with `--help`.
 |---------|--------------|
 | `evalpin check` | It compares the recordings with your files, calculates the scores, and applies the gate. It uses no network and no API key. |
 | `evalpin record` | It calls the provider for each stale or missing recording. Then it writes the recordings and the score file. |
+| `evalpin init` | It writes a small example project to a folder. It uses no network and no API key. |
 
 <!-- flags: evalpin -->
 | Flag | Default | Meaning |
@@ -46,6 +47,8 @@ Write the full name of a flag. A short form such as `--conf` is an error (exit 2
 | `--suite NAME` | All suites | Check only this suite. Repeat the flag for more suites. An unknown name is exit 2. |
 | `--base-ref REF` | `origin/$GITHUB_BASE_REF`, if this variable is set | The branch, tag, or commit to compare with. See [Gate](#gate). |
 | `--report-md PATH` | No file | Write the [report](#report) to this file. The path is relative to the current folder. |
+| `--report-json PATH` | No file | Write the [JSON report](#json-report) to this file. The path is relative to the current folder. |
+| `--write-scores` | Off | Write the [score file](#score-file) from the recordings. Do not use it in a CI job. |
 | `--help` | None | Print the help and stop. |
 
 The output has these parts, in this order:
@@ -54,14 +57,18 @@ The output has these parts, in this order:
 2. The stale recordings with their changes, the missing recordings, and each difference between the score
    file and the recordings. If a gate failed, part 3 comes before this part.
 3. A table with a row for each metric. The metrics that fail are the first rows. Each of them has a line for
-   each rule that fails, and the first 5 wrong replies.
-4. The replies that changed from the base branch. See [Changed replies](#changed-replies).
+   each rule that fails, and the first 5 wrong replies. For a [judge](#llm-rubric), these are the 5 lowest grades.
+   If `max_drop` fails and is smaller than the change of one case, or of one point of a judge, one more line says
+   so. "The 1/n rule" in [How evalpin works](how-it-works.md) shows how to correct it. A `max_drop` of 0 has no such line.
+4. The replies and the grades that changed from the base branch. See [Changed replies](#changed-replies) and
+   [Changed grades](#changed-grades).
 5. The suites with no scores, because one of their recordings is stale or missing.
 6. The [notices and warnings](#notices-and-warnings), and the changed recordings.
 7. The next step after `next:`, if the check fails.
 8. The result, for example `result: exit 0 OK`. The codes are in [Exit codes](#exit-codes).
 
-A script can use the exit code and the line that starts with `result:`. The other lines are for people, and
+A script can use the exit code, the line that starts with `result:`, and the
+[JSON report](#json-report). The other lines are for people, and
 they can change in each version.
 
 The place of the output sets its form. Each form has the same result and the same last line:
@@ -111,15 +118,130 @@ the wrong and the changed replies, the stale, missing, and changed recordings, a
   path must have no link. An absolute path must have no link after it enters a git checkout, the config
   directory, or the current folder. In a copy with no `.git`, only the config directory and the current
   folder are protected. A link in the path of `--report-md` is exit 2.
+  On Windows, this protection is for links that are in the path before `check` starts. A program that changes the
+  path while `check` opens the file can defeat it.
 - If the environment variable `GITHUB_STEP_SUMMARY` is set, `check` also appends the report to that file.
   GitHub Actions sets the variable. If `check` cannot write this file, it prints a warning.
 - If the two files are the same, `check` appends the report one time.
-- If `check` stops with an error, the report shows the error. A wrong flag gives no report.
+- If the report file is the file of the standard output, for example with `--report-md /dev/stdout >> log`,
+  the report comes after the output, and the text in the file stays. This is also true for `--report-json`
+  and for the job summary.
+- If `check` stops with an error, the report shows the error. An unknown flag, or a flag with no value, gives no
+  report, and an old report stays. An unknown suite name gives a report with the error.
+- A report never replaces a file of the project: the config, a prompt or cases file of a suite, or a file in
+  `.evalpin/`. This is exit 2. If `check` cannot read the config, it does not know these files. Then the report
+  replaces only an empty file or an earlier report. Another file does not change, and `check` prints a warning.
 - The lists of the output have a limit. The report has all wrong replies, all changed replies, each different
   change of the stale recordings, and all changed recordings. A list shows 20 items, and the others are
   below `<number> more`, which you can open.
 - The report has a maximum size of 500 KiB. Above this size, a line such as
   `report truncated: 12 more changed recordings` shows how many items are missing.
+
+### JSON report
+
+`--report-json` writes the result for other programs. The file is one JSON object with only ASCII characters.
+A score is an integer in units of 0.0001, so 8500 is the score 0.8500.
+
+A later version of evalpin can add keys, so a reader must accept a key that it does not know. If the meaning
+of a key changes, `report_version` changes.
+
+Each report has these keys:
+
+<!-- json: all -->
+| Key | Value |
+|-----|-------|
+| `report_version` | The integer 1. |
+| `evalpin_version` | The version of evalpin that wrote the report. |
+| `exit_code` | The [exit code](#exit-codes). |
+| `status` | The name of the exit code, for example `OK`, `GATE_FAILED`, `STALE`, or `USAGE_ERROR`. |
+
+If `check` stops with an error, the report has only these keys and `errors`, a list with the error lines. If
+`check` has a result, the report has these keys too:
+
+<!-- json: result -->
+| Key | Value |
+|-----|-------|
+| `base_ref` | The base ref, or `null` if there is none. |
+| `suites` | A list with an object for each suite that was checked. |
+| `suites_not_checked` | A list with the names of the suites that `--suite` leaves out. If it is not empty, `status` is only about the suites in `suites`. |
+| `stale` | A list with an object for each stale recording. |
+| `missing` | A list with an object for each missing recording. |
+| `differences` | A list of texts: the differences between the score file and the recordings. One or more of them is exit 3. |
+| `changed_recordings` | A list with an object for each recording that is different from the base branch, or `null` if there is no base ref. With `--suite`, the list has only the recordings of these suites. |
+| `changed_grades` | An object with the [changed grades](#changed-grades), or `null` if there is no base ref. |
+| `orphans` | A list with the paths of the [orphan recordings](#orphan-recordings), or `null` if evalpin cannot read a folder. |
+| `warnings`, `notices` | Two lists with the texts of the [notices and warnings](#notices-and-warnings). |
+
+An object of `suites` has the keys `name`, `case_count`, and `metrics`. An object of `metrics` has these keys:
+
+<!-- json: metric -->
+| Key | Value |
+|-----|-------|
+| `id` | The grader id. |
+| `score_e4` | The score, or `null` if the suite has no score. |
+| `base_score_e4` | The score of the base branch, or `null`. |
+| `delta_e4` | The score minus the base score, or `null` if evalpin does not compare them. |
+| `gate` | An object with `min_e4` and `max_drop_e4`, or `null` if there is no gate. A limit that is not set is `null`. |
+| `result` | One word of the next table. |
+| `notes` | A list with the reasons, for example `below min`, `over max_drop`, or `no base score`. They are texts for people. A program must use `result`. |
+
+<!-- json: words -->
+| `result` | Meaning |
+|----------|---------|
+| `pass` | evalpin checked at least one limit, and no limit failed. |
+| `fail` | The score is below `min`, or the drop is more than `max_drop`. |
+| `not_checked` | The gate has only `max_drop`, and there is no base score to compare with. This is not a pass. |
+| `no_gate` | The config has no gate for the metric. |
+| `skipped` | The suite has no score, because one of its recordings is stale or missing. |
+
+An object of `stale` or `missing` has the keys `suite`, `case_id`, `kind`, and `grader_id`. For the reply of a
+case, `kind` is `completion` and `grader_id` is `null`. For the grade of a judge, `kind` is `grading` and
+`grader_id` is the id of the [`llm-rubric`](#llm-rubric) grader. An object of `stale` also has these keys:
+
+<!-- json: stale -->
+| Key | Value |
+|-----|-------|
+| `reason` | One word of the next table. |
+| `message` | The reason as in the output. It is a text for people, and it can change. |
+| `stored_key` | The request key in the recording, or `null` if evalpin cannot read the recording. |
+| `current_key` | The request key of the case now. |
+| `changes` | A list of objects with `path`, `old`, and `new`, one for each changed field. `old` and `new` are the text of a message, or JSON as text. `null` means that the field is not set. `path` is a text for people: if only the order of the keys changed, ` (order of keys)` is at its end. |
+
+<!-- json: reasons -->
+| `reason` | Meaning |
+|----------|---------|
+| `request_changed` | The request is different from the request in the recording. `changes` shows the difference. |
+| `key_version_changed` | A different version of the request key made the recording. |
+| `edited_by_hand` | Somebody changed the recording file. |
+| `no_valid_grade` | The recorded answer of a judge has no valid score. `message` has the cause. |
+| `unreadable` | evalpin cannot read the recording. `message` has the cause. |
+
+A later version of evalpin can add a word, so a reader must accept a `reason` that it does not know.
+
+An object of `changed_recordings` has the keys `path` and `change`. The value of `change` is `added`, `deleted`,
+`modified`, or `type changed`. A path in `changed_recordings` or `orphans` starts at the folder of the config.
+The Markdown report shows a changed recording with its path from the top of the repository.
+
+The object of `changed_grades` has the keys `count` (the number of grades that are different from the base
+branch), `not_compared` (how many of them have nothing to compare), and `changes`. `changes` is a list with an
+object for each grade with different points:
+
+<!-- json: grade -->
+| Key | Value |
+|-----|-------|
+| `suite`, `case_id`, `kind`, `grader_id` | As in `missing`. |
+| `compared_with` | `same_request` or `new_reply`. |
+| `base_points`, `points`, `scale` | The points on the base branch, the points now, and the best score. |
+| `reason` | The first 200 characters of the reason of the judge, or `null`. |
+
+- A text in the report can come from a file of a pull request. Do not run it, and escape it before you show it.
+- The report has the full text of each prompt that changed. Do not publish the report if the prompts are secret.
+- `check` replaces an existing file, and it does not write through a [symbolic link](#report) of a pull
+  request. If it cannot write the file, it exits with 2.
+- `check` makes an old report empty after it reads the config. If something stops the run after that, the file
+  is empty or not complete, and it is not valid JSON.
+- An unknown flag, or a flag with no value, gives no report. There is also no report if its path is the file of
+  the Markdown report or of the job summary.
 
 ### Notices and warnings
 
@@ -134,14 +256,23 @@ the table are about the report, so they are only in the output, after the result
 | ``warning: no base score file at <path> on <ref>; only `min` is checked`` | The base branch does not use evalpin yet, or the project folder has a new name. |
 | ``warning: <suite>/<grader>: no base score; `max_drop` is not checked`` | The suite or the grader is new, or it has a new name. |
 | `warning: <suite>/<grader>: grader changed; the scores are not comparable` | The type or the options of the grader changed. `max_drop` does not apply. |
+| `warning: <suite>/<grader>: grader changed (<parts>); the scores are not comparable` | The same for a [judge](#llm-rubric), with the parts that are different, for example `model` or `rubric or scale`. |
+| `warning: <suite>/<grader>: the grader and <number> replies changed together; no comparison shows if the replies are worse` | Change the judge and the prompt in two pull requests. |
+| `warning: <suite>/<grader>: the grades come from <number> models: <names>` | The model names are those of the provider. The `model` of the judge can be an alias, and the provider can move it. |
+| `warning: <suite>/<grader>: <number> grades come from a different model than on the base: was <name>, now <name>` | The scores are perhaps not comparable. |
 | `warning: <suite>/<grader>: the number of cases changed: base <number>, now <number>` | The change added or removed cases. This alone can change the score. |
 | `notice: cases file changed: <path>` | The file is different from the base branch. Look for removed cases and changed `expected` values. |
 | `notice: recordings changed from the base: <list>` | The number and the names of the modified and deleted recordings, and the number of added ones. The report has a section for them. |
 | `notice: the replies on the base are not known (<number>): <names>` | evalpin cannot read these recordings on the base branch, so it cannot compare the replies. |
 | `notice: the replies on the base are not known: <reason>` | `git` cannot read the recordings of the base branch. |
+| `notice: <suite>/<grader>: the replies on the base are not compared: <reason>` | The pattern of a [`regex`](#graders) grader went above a limit on these replies. This grader has no part in the comparison. The result does not change. |
+| `notice: the grades on the base are not known: <reason>` | `git` cannot read the grades of the base branch. |
+| ``notice: <suite>/<grader>: the judge is a `fake` provider, and not a model`` | The suite uses a live provider, but the grades of this [`llm-rubric`](#llm-rubric) grader are scripted. |
 | `notice: removed: <name>` | The base score file has this suite or grader, and the config does not. |
 | `notice: <number> of <number> suites checked; not checked (<number>): <names>` | You used `--suite`. |
 | ``notice: replies with a `finish_reason` that is not `stop` (<number>): <names>`` | For example, the output limit cut the reply. |
+| `notice: the score file keeps the old scores, because a recording is stale or missing (<number>): <names>` | You used `--write-scores`, and these suites have no new scores. Run `evalpin record`. |
+| `notice: the new scores differ from .evalpin/scores.json. The last step of this run writes the file.` | You used `--write-scores`, and the scores, the graders, or the gates changed. Commit the file after the run. If the run stops with exit 2, the file does not change. |
 | `notice: orphan recordings (<number>): <paths>` | No case uses these recordings. See [Orphan recordings](#orphan-recordings). |
 | `notice: the orphan recordings are not known; a folder cannot be read: <reason>` | For example, you do not have the permission to read a folder in `.evalpin/`. |
 | `warning: cannot write the job summary (GITHUB_STEP_SUMMARY): <reason>` | The result stays the same. |
@@ -156,21 +287,48 @@ compares each reply with the reply on the base branch, and shows the texts that 
 
 | Word | Meaning |
 |------|---------|
-| `now wrong` | A grader gives the new reply a lower score than the old reply. |
+| `now wrong` | A grader that is not a judge gives the new reply a lower score than the old reply. |
+| `lower grade` | A [judge](#llm-rubric) gave the new reply fewer points, and no other grader gives a lower score. |
 | `same result` | The text is different, but no score changed. |
+| `higher grade` | A judge gave the new reply more points, and no other score changed. |
 | `now right` | A grader gives the new reply a higher score, and no grader gives it a lower score. |
 
-The graders and the cases of this run score both replies. The words have no effect on the exit code. The
-output has the replies that are `now wrong` first. It does not show a reply again that is in the list of a
-failed metric.
+The graders and the cases of this run score both replies. For a judge, `check` compares the two recorded grades.
+The words have no effect on the exit code. The output has the replies that are `now wrong` first. It does not
+show a reply again that is in the list of wrong replies of a failed metric.
+
+### Changed grades
+
+**A grade is a claim.** For an `exact` grader, you can see an edited reply in its text. For a
+[judge](#llm-rubric), one digit in a file is sufficient, and `check` cannot find that. So `check` shows the
+grades that are different from the base branch. To check them, run `evalpin record --all` in a trusted place.
+
+`check` compares a grade with one of these grades on the base branch:
+
+- `same request`: the grade for the same request to the judge. `check` finds it also if the grader or the case
+  has a new id. Nothing in the project explains this change. It comes from `record --all`, or somebody edited
+  the file. These grades are first, with the largest increase at the top.
+  If more than one old file has the same request, `check` uses the file with the same name. If there is none, it
+  uses the lowest valid grade of the same case, and then of the full suite. So it does not hide an increase.
+- `new reply`: the grade of the same case, for the old reply. The input can be different too, for example after a
+  change of the prompt.
+
+A grade has nothing to compare in these conditions:
+
+- The case is new, or the suite has a new name. `check` looks only in the folder of the same suite.
+- The judge, the rubric, or the `expected` text is different.
+- The input is different, but the reply is the same.
+- The grade on the base branch is not valid, or `check` cannot read its file.
+
+The totals are always complete, also if the list is not. The part has no effect on the exit code.
 
 ### Orphan recordings
 
 An orphan recording is a file in `.evalpin/recordings/` that no case uses. It stays there when you remove
-or rename a case or a suite. It has no effect on the scores. With `--suite`, `check` looks only in the
-folders of the selected suites.
+or rename a case, a suite, or an [`llm-rubric`](#llm-rubric) grader. It has no effect on the scores. With
+`--suite`, `check` looks only in the folders of the selected suites.
 
-evalpin does not delete these files. Delete them yourself, for example with `git rm`.
+`evalpin check` does not delete these files. To delete them, run [`evalpin record --prune`](#evalpin-record).
 
 ### evalpin record
 
@@ -183,12 +341,18 @@ evalpin does not delete these files. Delete them yourself, for example with `git
 | `--max-calls N` | `live.max_calls`, or 1000 | The call cap of this run. 1 or more. |
 | `--all` | Off | Replace every recording of the selected suites, also the fresh ones. |
 | `--dry-run` | Off | Print the number of calls and their highest possible cost. Make no call and write no file. |
+| `--prune` | Off | Delete the [orphan recordings](#orphan-recordings). |
 | `--help` | None | Print the help and stop. |
 
 - `record` does not call the provider for a fresh recording. To get new replies for the same requests, use
   `--all`. It makes a call for each case, so it can cost more than a usual run.
+- With an [`llm-rubric`](#llm-rubric) grader, `record` first gets all replies. Then it makes a call for each grade
+  that is stale or missing. With `--all`, it makes each grade again.
+- When all replies are there, `record` calculates the highest possible cost of all grades. If the money that is left
+  is not sufficient, it stops before the first grade (exit 4). Then run `evalpin record` without `--all` and with a
+  higher `--max-cost`. The new replies stay, so you do not pay for them again.
 - A run with `--all` replaces the recordings one after the other. A new run with `--all` starts from the first
-  case. So if the call cap is below the number of cases, `record --all` makes no call (exit 4).
+  case. So if the call cap is below the number of cases and grades, `record --all` makes no call (exit 4).
 - A pull request can add a symbolic link. So the folders in the path of `--config` must not be links after the
   path enters a git checkout. If one is, `record` makes no call and writes nothing (exit 2). A link before
   the checkout is permitted.
@@ -200,22 +364,57 @@ evalpin does not delete these files. Delete them yourself, for example with `git
 - `--dry-run` needs no API key and no spend cap. If there is a spend cap and the highest possible cost is above
   it, the exit code is 4. A dry run does not test the key, the [permitted hosts](#providers), the call cap, or
   the permission to write. So a usual run can still stop before its first call.
+- `--prune` is a usual run that also deletes files at its end. It prints the path of each deleted file. A run that
+  stops deletes nothing. With `--suite`, it looks only in the folders of the selected suites. To see the files and
+  delete nothing, add `--dry-run`.
+- `--prune` deletes a file only if it has the name of a case or of a grade, and evalpin can read it as a recording.
+  A file with the name of a grade must be the recording of a call to a judge. Before the
+  delete, `record` reads the config and the cases again. If a case uses the recording then, or if the file changed
+  during the run, it stays. If the config or the cases have an error then, `record` deletes nothing (exit 2).
+- All other files and all folders stay. In the folder of a suite, a warning names the other files with a name in
+  `.json`, and the temporary files. A link or a folder in the place of a recording has no warning. A warning names
+  at most 20 files.
+- `--prune` also deletes the recordings of another config in the same folder, because no case of this config uses
+  them. Use [one folder for each config](#files-of-a-project).
 - `record` does not apply the gate. Run `evalpin check` after it.
 
 The output has these parts:
 
 - The number of calls. With a spend cap or `--dry-run`, there is also the highest possible cost of all calls. Each
   provider that gets a key in a usual run has a line with its host.
-- A line for each call. `DONE` shows the tokens and the cost. `STOP` shows a call that gave no recording. Its
-  cost is what the provider can bill for it.
-- The total, each score, and the next step.
+- If a grade needs a reply that is not known yet, the number of calls is an upper limit, and the cost is an estimate.
+  The estimate uses 4 bytes for each token of the reply. When all replies are there, a line that starts with
+  `grades:` shows the real numbers. The form for a terminal with color does not have this line.
+- A line for each attempt. `DONE` shows the tokens and the cost. `RETRY` shows a failed attempt, and the wait
+  before the next one. `STOP` shows a call that gave no recording. `SKIP` shows the same for a grade, if the
+  run continues. The cost of a failed attempt is what the provider can bill for it.
+- The total, each score, and the next step. With `--prune`, there is a line for each orphan recording: `DELETE`, or
+  `ORPHAN` in a dry run.
 - The last line, for example `result: exit 4 BUDGET_EXCEEDED (3 of 10 recordings written, 3 calls, $0.0004)`.
   The recordings that a stopped run wrote stay. An error goes to stderr. If an error occurs before the
   first part, there is no last line. After `--dry-run` the line is, for example,
-  `result: exit 0 OK (dry run, 10 calls, at most $0.0039)`.
+  `result: exit 0 OK (dry run, 10 calls, at most $0.0039 with no retry)`.
 
 In a terminal with color, one line shows the current call and the cost, and each suite has one row. The
 table with the forms of the output is in [evalpin check](#evalpin-check), and it also applies to `record`.
+
+### evalpin init
+
+`evalpin init DIR` writes a small example project to the folder `DIR`. The default is the current folder. The
+example has 4 cases, their recordings, and a score file. Its provider is `fake`, so `evalpin check` and
+`evalpin record` work in it with no API key and no cost.
+
+<!-- flags: init -->
+| Flag | Default | Meaning |
+|------|---------|---------|
+| `--help` | None | Print the help and stop. |
+
+- The output names each new file, and the next command.
+- `init` never replaces a file. If one of its files is in the folder already, `init` names it and writes nothing
+  (exit 2). All other files in the folder stay.
+- If `init` cannot write one of the files, it deletes the files and folders that it made. So you get all files or none.
+- `init` does not follow a symbolic link in the project, such as a link with the name `prompts`. If `DIR` is in a git
+  checkout, the [rule of `record`](#evalpin-record) for links in the path is also the rule of `init`.
 
 ## Files of a project
 
@@ -225,7 +424,8 @@ table with the forms of the output is in [evalpin check](#evalpin-check), and it
 | A path from the config, such as `prompts/math.yaml` | The prompt template of a suite | You |
 | A path from the config, such as `cases/math.jsonl` | The cases of a suite | You |
 | `.evalpin/recordings/<suite>/<case id>.json` | One recorded model reply | `evalpin record` |
-| `.evalpin/scores.json` | The scores of all suites | `evalpin record` |
+| `.evalpin/recordings/<suite>/<case id>.<grader id>.json` | One recorded answer of a [judge](#llm-rubric) | `evalpin record` |
+| `.evalpin/scores.json` | The scores of all suites | `evalpin record` and `evalpin check --write-scores` |
 
 Commit all these files. The config directory is the directory of `evalpin.yaml`. The folder
 `.evalpin/` is always in the config directory. Use one folder for each config, because two configs in one
@@ -238,6 +438,24 @@ Rules for all files:
 - evalpin writes a temporary file in the same folder and then replaces the old file. So each file is
   always complete.
 - `.evalpin/` and the files in it must not be symbolic links. A link is an error (exit 2).
+  On Windows, this protection is for links that are in the path before evalpin starts. A program that changes the
+  path while evalpin opens the file can defeat it.
+
+These sizes have a limit:
+
+<!-- limits -->
+| Item | Largest size | A larger one |
+|------|--------------|--------------|
+| The [config file](#config-file) | 1 MiB | Exit 2. |
+| A [prompt template](#prompt-template) file | 1 MiB | Exit 2. |
+| A [cases file](#cases-file) | 16 MiB | Exit 2. |
+| The rendered messages of one case | 1 MiB | Exit 2, before the first call. |
+| A recording with an empty reply: the messages and `params` of one case | 7 MiB | `record` exits with 2 before the first call. |
+| The same for a call to a [judge](#llm-rubric), whose messages contain the reply | 7 MiB | `record` exits with 2 before the first call to a judge. |
+| A [recording](#recording) | 16 MiB | The recording is stale (`unreadable`). |
+
+The config file, a prompt template file, and one line of a cases file can have at most 64 nested levels of
+lists and mappings. The file, or the line, is the first level. More levels are an error (exit 2).
 
 ## Config file
 
@@ -295,10 +513,14 @@ providers:
       your-model:
         input_per_mtok: 0.10
         output_per_mtok: 0.50
+      your-judge:
+        input_per_mtok: 1.00
+        output_per_mtok: 4.00
 
 live:
   max_cost_usd: 0.50
   max_calls: 200
+  retries: 3
   timeout_s: 30
 
 suites:
@@ -306,8 +528,7 @@ suites:
     provider: openai
     model: your-model
     params:
-      temperature: 0
-      max_tokens: 300
+      max_completion_tokens: 2000
     prompt: prompts/math.yaml
     cases: cases/math.jsonl
     graders:
@@ -327,6 +548,27 @@ suites:
         gate:
           min: 0.9
           max_drop: 0.05
+      - id: shows-total
+        type: regex
+        options:
+          pattern: 'total: [0-9]+'
+          mode: search
+          flags: [ignorecase]
+        gate:
+          min: 0.9
+          max_drop: 0.05
+      - id: clear
+        type: llm-rubric
+        provider: openai
+        model: your-judge
+        params:
+          max_completion_tokens: 2000
+        options:
+          rubric: The reply shows each step of the calculation.
+          scale: 5
+        gate:
+          min: 0.6
+          max_drop: 0.1
 ```
 
 ### YAML rules
@@ -424,6 +666,7 @@ These limits apply to `record` only.
 |-----|----------|------|
 | `max_cost_usd` | No | The spend cap of one run in USD. More than 0. `--max-cost` replaces it. |
 | `max_calls` | No | The call cap of one run. 1 or more. Default: 1000. `--max-calls` replaces it. |
+| `retries` | No | The number of [retries](#retries) after a failed attempt. 0 to 10. 0 turns them off. Default: 3. |
 | `timeout_s` | No | The maximum time of one call in seconds. More than 0, and not more than 2147483 (24 days). Default: 60. |
 
 A run that calls an `openai-compatible` provider needs all these items. If one is missing, `record`
@@ -431,8 +674,8 @@ makes no call (exit 2). With `--dry-run`, the spend cap, the API key, and a perm
 host are not necessary.
 
 - A spend cap.
-- `max_tokens` or `max_completion_tokens` in `params`, 1 or more. If both are set, the cost
-  calculation uses the larger number.
+- `max_tokens` or `max_completion_tokens` in `params` of the suite and of each judge, 1 or more. If both are set,
+  the cost calculation uses the larger number.
 - A price for the model.
 - An API key, and a host that can get it.
 
@@ -446,8 +689,20 @@ Before the first call, `record` adds the worst-case costs of all calls. If the s
 it makes no call (exit 4). Before each call, it adds the worst case of that call to the cost until
 then. If the result is above the cap, it stops (exit 4).
 
-The spend cap needs a provider that obeys the output limit. If a provider ignores `max_tokens`, one
+The spend cap needs a provider that obeys the output limit. If a provider ignores the limit, one
 call can cost more than the cap.
+
+#### Retries
+
+After HTTP 429 or a 5xx error, `record` waits and makes the call again. HTTP 501 is an exception. The waits are 2, 4,
+8, 16, and then 30 seconds. `record` does not use the header `Retry-After`. After each other error, for example
+HTTP 401, a timeout, or a failed connection, the run stops with exit 5.
+
+- A retry can cost money. An attempt with a 5xx error adds its worst-case cost, because the provider can bill it. An
+  attempt with HTTP 429 adds 0.
+- The highest possible cost at the start does not include retries. But the two caps apply to all attempts together.
+  `record` looks at them before each wait. If a cap does not permit the next attempt, the run stops at once (exit 4).
+- To turn retries off, set `retries: 0`.
 
 ### Suites
 
@@ -475,6 +730,14 @@ it does for the [request key](#canonical-json).
   `service_tier`, `web_search_options`, `prediction`, `audio`, `modalities`.
 - `temperature` and `top_p` are numbers. `max_tokens`, `max_completion_tokens`, and `seed` are
   integers.
+- `max_tokens` and `max_completion_tokens` are two names for the output limit. Your provider decides which one it
+  accepts. OpenAI [says](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create/)
+  that `max_tokens` is deprecated, and that some of its models that think before they answer refuse it. A
+  different provider can know only `max_tokens`. Look in the docs of your provider before the first call: a provider
+  can ignore a name that it does not know, and then the spend cap does not hold.
+- With `max_completion_tokens`, the limit of OpenAI includes the tokens that a model uses to think. If the limit is too
+  low, the reply can be empty, and you pay for the call.
+- Some models that think refuse `temperature` and `top_p` (HTTP 400). Then remove them.
 - An integer is not more than 9007199254740991 (2^53 - 1), and not less than the negative of it.
 - evalpin does not check other parameters. If the provider bills one of them separately, the spend
   cap does not include that cost.
@@ -484,17 +747,18 @@ it does for the [request key](#canonical-json).
 A grader gives each case a score from 0 to 1. The score of a grader in a suite is the mean of these
 scores, rounded to 4 decimal places. A half is rounded up. So one wrong case in 20,000 gives 1.0000.
 
-The key `type` selects the grader: `exact` or `contains`. The two types have the same keys.
+The key `type` selects the grader: `exact`, `contains`, `regex`, or [`llm-rubric`](#llm-rubric). The first three
+types have the same keys, and they do not call a model. Use one of them as the main gate if you can.
 
-<!-- fields: ExactGraderConfig ContainsGraderConfig -->
+<!-- fields: ExactGraderConfig ContainsGraderConfig RegexGraderConfig -->
 | Key | Required | Rule |
 |-----|----------|------|
 | `id` | Yes | The [id](#names) of the grader. |
-| `type` | Yes | `exact` or `contains` |
-| `options` | No | The options of the grader. |
+| `type` | Yes | `exact`, `contains`, or `regex` |
+| `options` | Only for `regex` | The options of the grader. |
 | `gate` | No | The [gate](#gate). With no gate, `check` prints the score and it cannot fail. |
 
-The two graders compare the reply with `expected` of the case. They do not change Unicode forms.
+`exact` and `contains` compare the reply with `expected` of the case. No grader changes Unicode forms.
 
 **`exact`** gives 1 when the reply and `expected` are equal, and 0 when they are not equal. It
 applies the options to both texts, in the order of this table.
@@ -513,6 +777,110 @@ counts in both texts.
 | Option | Default | Effect |
 |--------|---------|--------|
 | `casefold` | `false` | Ignores upper case and lower case. |
+
+**`regex`** gives 1 when the pattern matches the reply, and 0 when it does not. It does not use `expected`.
+
+<!-- fields: RegexOptions -->
+| Option | Default | Effect |
+|--------|---------|--------|
+| `pattern` | None. You must write it. | A regular expression with the [syntax of Python](https://docs.python.org/3/library/re.html). It has 1 to 200 characters. Its syntax depends on your version of Python. In YAML, put it in single quotes. |
+| `mode` | `search` | `search` finds the pattern anywhere in the reply. With `fullmatch`, the pattern must match the complete reply. |
+| `flags` | `[]` | A list of `ignorecase`, `multiline`, and `dotall`. |
+
+Some patterns are very slow, for example `(a+)+$`. So evalpin runs each `regex` grader in a separate process
+with these limits:
+
+- 2 seconds of CPU time for each reply
+- 60 seconds of CPU time for all replies of the grader
+- 180 seconds of clock time
+- 1 GiB of memory. macOS can ignore this limit.
+
+evalpin sets no such limits on Windows. There, the process has only one limit: 60 seconds of clock time.
+
+A pattern that is not valid or goes above a limit is exit 2. It never gives a score. A pattern that is near a
+limit can pass on one computer and fail on a different one, so use a simple pattern.
+
+`check` also compares the replies that changed with the replies on the base branch. If a pattern goes above a
+limit there, `check` prints a notice. The result does not change.
+
+### llm-rubric
+
+**`llm-rubric`** asks a second model, the judge, to grade each reply with your rubric. `record` calls the judge
+and writes its answer to a recording. `check` reads the score from that recording, and it calls no model.
+[Write a rubric](write-a-rubric.md) shows how to make one, with an example.
+
+<!-- fields: LlmRubricGraderConfig -->
+| Key | Required | Rule |
+|-----|----------|------|
+| `id` | Yes | The [id](#names) of the grader. |
+| `type` | Yes | `llm-rubric` |
+| `provider` | Yes | The id of the provider of the judge. The suite gives no default. |
+| `model` | Yes | The model of the judge. The suite gives no default. |
+| `params` | No | The [parameters](#params) of the request to the judge. Default: none. |
+| `options` | Yes | The options of the grader. |
+| `gate` | No | The [gate](#gate). With no gate, `check` prints the score and it cannot fail. |
+
+<!-- fields: LlmRubricOptions -->
+| Option | Required | Rule |
+|--------|----------|------|
+| `rubric` | Yes | The text that tells the judge what a good reply is. It must not be empty. |
+| `scale` | No | The best score. The judge gives an integer from 1 to this number. 2 to 10. Default: 5. |
+
+The score of a case is `(n - 1) / (scale - 1)`. With the scale 5, the possible scores are 0, 0.25, 0.5, 0.75,
+and 1.
+
+The judge gets the rubric, and these texts as JSON data:
+
+- `input`: the last `user` message of the request. The judge does not see the system prompt or the messages before
+  the last one. If the rubric needs a rule from the system prompt, write the rule in the rubric.
+- `expected`: the `expected` text of the case, if the case has one.
+- `reply`: the reply to grade.
+
+> These texts go to the host of the judge. If the suite and the judge have different providers, the second company
+> also gets the data of your cases.
+
+The answer of the judge must be one JSON object with the key `score`. A code fence around the object is permitted.
+Each other answer has no valid score, for example a refusal, or a text that the output limit cut:
+
+- The provider can bill an answer that has no text, for example a refusal, or a text that evalpin cannot store. Then
+  the text of the recording is empty, and the warning has the reason. This is an answer with no valid score too.
+- An answer with no valid score is never the score 0. The grade is stale, and `check` stops with exit 3.
+- `record` writes the answer, continues with the other grades, and stops with exit 5 at the end. It does not write
+  the score file. After 3 such answers of one judge, one after the other, it stops at once.
+- A new run asks the judge again, and you pay again. It makes these grades last. If the answer stays the same,
+  increase the output limit in its `params`, change the rubric, or remove the case.
+- The provider can refuse the request for one grade with HTTP 400, for example because of a filter. This costs
+  nothing and gives no recording. `record` shows a warning, continues with the next grade, and stops with exit 5 at
+  the end. After each other error of the provider, the run stops as [for a reply](#retries).
+- An answer that is equal to the graded reply has no valid score, because a weak judge can repeat the reply. So do
+  not use this grader for a prompt that itself gives an object with a `score`.
+- Some providers can make sure that the answer is JSON. For OpenAI, add `response_format: {type: json_object}` to
+  `params`.
+
+**A text in the data can give an order to the judge.** The author of a case can write any text in `input` and
+`expected`, and can make the model give any reply. evalpin sends these texts as data and tells the
+judge that they are not instructions. This does not stop each text that convinces a model. Read the cases and the
+replies of a pull request, and do not use a judge as the only gate.
+
+A change of the rubric, the scale, or the judge makes all grades of the grader stale. It also changes the
+[fingerprint](#grader-fingerprint) of the grader, so `max_drop` does not apply in that pull request. Change the
+grader and the prompt in two pull requests.
+
+#### Gate of a judge
+
+We did not measure the noise of a judge, so this page recommends no value for `min` or `max_drop`. These facts help
+you to find your own values:
+
+- **The size of a step.** If the grade of one case changes by 1 point, the score changes by `1 / (n * (scale - 1))`,
+  where n is the number of cases. With 20 cases and the scale 5, this is 0.0125. If one case falls from the best
+  grade to the worst, the score falls by 1/n, which is 0.05. So a `max_drop` below 0.0125 fails after 1 point.
+- **Only recorded grades count.** `check` gives the same score each time. `record` does not ask the judge again for
+  a grade that is fresh.
+- **New grades can move the score with no better or worse reply.** You get new grades after a new reply, a
+  different question or `expected` text, a different judge or rubric, and `record --all`.
+- **To see the noise of your judge,** commit the recordings. Delete only the files of the grades, which are
+  `.evalpin/recordings/<suite>/*.<grader id>.json`. Then run `evalpin record` and `evalpin check --base-ref HEAD`.
+  The replies stay, so only the judge can cause a changed grade. Do this two or three times. It costs money.
 
 ### Gate
 
@@ -609,12 +977,12 @@ or more cases.
 | `vars` | Yes | A JSON object with the variables of the prompt template. |
 | `expected` | For `exact` and `contains` | The expected text. With a `contains` grader in the suite, it must not be empty. |
 
-These items are errors (exit 2): an unknown key, the same key two times in an object, a number that is
-not finite, and more than 64 nested levels.
+These items are errors (exit 2): an unknown key (the error shows a similar valid key), the same key two times
+in an object, a number that is not finite, and more than 64 nested levels.
 
 ## Recording
 
-`evalpin record` writes one recording for each case. This is
+`evalpin record` writes one recording for each case, and one for each grade of a [judge](#llm-rubric). This is
 `.evalpin/recordings/math/q-1.json` of the example:
 
 <!-- example: recording -->
@@ -688,21 +1056,25 @@ not finite, and more than 64 nested levels.
 The keys are sorted, and the indent is 2 spaces. The file has no time, so a second recording of the
 same reply gives the same bytes.
 
-`check` finds one of these conditions for each case:
+`check` finds one of these conditions for each recording:
 
 | Condition | Cause |
 |-----------|-------|
 | Fresh | The request key of the file is the key of the request that your files give now. |
-| `MISSING` | There is no file for the case. |
+| `MISSING` | There is no file for the case or the grade. |
 | `STALE`: `request changed` | The key is different. `check` prints the changed fields. |
 | `STALE`: `file edited by hand` | `request_key` is not the key of `key_material` in the file. |
 | `STALE`: `key_version changed` | Another version of the key rules wrote the file. |
-| `STALE`: `unreadable` | The file is not valid, or it has another `format_version`. |
+| `STALE`: `no valid grade` | The recorded answer of a [judge](#llm-rubric) has no valid score. |
+| `STALE`: `unreadable` | The file is not valid, it is [too large](#files-of-a-project), or it has another `format_version`. |
 
-`record` makes a call for each case that is not fresh, and it writes a new file.
+`record` makes a call for each recording that is not fresh, and it writes a new file.
 
 > A recording has no signature. `check` cannot see that a person changed `response`. It finds such a
 > change only when a score changes. Read each change in `.evalpin/` before you merge.
+>
+> A grade is only a claim. For `exact`, the changed text of a reply shows the change. In the answer of a judge, one
+> different digit is sufficient. To check the grades, run `evalpin record --all` in a place that you trust.
 
 ## Score file
 
@@ -760,14 +1132,20 @@ All numbers in this file are integers. The keys are sorted, and the indent is 2 
 
 - `check` calculates the scores again and compares them with the file. A difference in a suite, a
   metric, or a field of a metric is exit 3. A score file that is missing is also exit 3.
+- `check --write-scores` writes the calculated scores to the file, and it does not compare them with the
+  old ones. Use it after a change of a grader or a gate. It makes no call and needs no API key. The gate
+  applies as usual, and a gate that fails does not stop the write. A run with exit 2 does not change the
+  file.
+- Do not use `--write-scores` in a CI job. The job then does not find a score file that is wrong.
 - `check` does not compare a suite that has a stale or missing recording, because it has no scores.
-- `record` writes the file only when one of the compared fields changes. If not, the bytes stay the
+  `--write-scores` keeps the old scores of this suite.
+- evalpin writes the file only when one of the compared fields changes. If not, the bytes stay the
   same, with the old `evalpin_version`.
-- `record --suite` keeps the entries of the other suites. An entry goes when its suite is not in the
+- With `--suite`, the entries of the other suites stay. An entry goes when its suite is not in the
   config.
-- A file that is not valid, or that has another `format_version`, is exit 2 in `check`. `record` for
-  all suites replaces a file that is not valid. It never replaces a file with another
-  `format_version`.
+- A file that is not valid, or that has another `format_version`, is exit 2 in `check`. `record` and
+  `check --write-scores` replace a file that is not valid if they have scores for all suites. They never
+  replace a file with another `format_version`.
 
 ## Exit codes
 
@@ -776,9 +1154,9 @@ All numbers in this file are integers. The keys are sorted, and the indent is 2 
 | 0 | `OK` | `check`, `record` | `check` found no problem, or `record` finished. `record` does not apply the gate. |
 | 1 | `GATE_FAILED` | `check` | A score is below `min`, or it dropped by more than `max_drop`. |
 | 2 | `USAGE_ERROR` | `check`, `record` | You can correct the problem. See the list below. |
-| 3 | `STALE` | `check` | A recording is stale or missing, or the score file does not match the recordings. Run `evalpin record` and commit the result. |
-| 4 | `BUDGET_EXCEEDED` | `record` | The worst-case cost is above the spend cap, or the run reached the spend cap or the call cap. With `--all`: the call cap is below the number of cases. |
-| 5 | `PROVIDER_ERROR` | `record` | A call failed, or evalpin cannot store the reply. evalpin does not retry a call. |
+| 3 | `STALE` | `check` | A recording is stale or missing, or the score file does not match the recordings. Do the step after `next:` in the output, and commit the result. |
+| 4 | `BUDGET_EXCEEDED` | `record` | The worst-case cost is above the spend cap, or the run reached the spend cap or the call cap. With `--all`: the call cap is below the number of cases and grades. |
+| 5 | `PROVIDER_ERROR` | `record` | A call failed, also after its [retries](#retries), or evalpin cannot store the reply. A reply cannot be stored if it has a lone surrogate (one half of a character). A low output limit can cause this. |
 | 70 | `INTERNAL_ERROR` | `check`, `record` | evalpin has a bug. The message shows where to report it. |
 | 130 | None | `check`, `record` | You stopped the run with Ctrl-C. |
 
@@ -795,7 +1173,9 @@ Causes of exit 2:
 - The score file of the project or of the base branch is not valid, or has another `format_version`.
 - A symbolic link in the path of `--config` leaves the git checkout. See [Config file](#config-file).
 - A path under `.evalpin/` is a symbolic link.
-- `check` cannot write the file of `--report-md`, or its path has a [symbolic link](#report).
+- `check` cannot write the file of `--report-md` or `--report-json`, or its path has a [symbolic link](#report).
+- The file of `--report-md` or `--report-json` is a file of the project: the config, a prompt or cases file of
+  a suite, or a file in `.evalpin/`. The file does not change.
 - A live run does not have all [necessary items](#live).
 - A request or a reply contains the API key.
 - `check` or `record` cannot write to the standard output, for example because the disk is full.
@@ -807,6 +1187,10 @@ After a stop with `--all`, the recordings that the run did not reach are the old
 
 - Run `evalpin record` to continue with the stale and missing cases. It keeps the old recordings that are fresh.
 - Run `evalpin record --all` to start again. It makes each call again, also for the recordings that are new.
+
+If the system stops the process in the middle of a write, a temporary file can stay, for example
+`.evalpin/recordings/math/.q-1.json.0123456789abcdef.tmp`. evalpin does not read it, and each recording is still
+complete. Delete this file, so that you do not commit it.
 
 The provider can give no reply text for a case at each run, for example because of a refusal. Then `record`
 stops at this case each time (exit 5), and the provider can bill each call. Move the case to the end of the
@@ -824,22 +1208,26 @@ The file [`tests/vectors/request_key_v1.json`](../tests/vectors/request_key_v1.j
 key material with the canonical JSON and the key. The expected values come from the rules below, not
 from evalpin code. The file also has examples that evalpin refuses.
 
+The script [`scripts/make_key_vectors.py`](../scripts/make_key_vectors.py) makes this file again from the rules. It
+uses only the standard library of Python and no evalpin code, so you can read it as a second implementation.
+
 ### Key material
 
 | Field | Type | Content |
 |-------|------|---------|
 | `key_version` | Integer | 1 |
-| `kind` | Text | `completion` |
+| `kind` | Text | `completion`, or `grading` for a call to a [judge](#llm-rubric). |
 | `provider_type` | Text | The `type` of the provider. |
 | `base_url` | Text or `null` | The normalized `base_url`. `null` for `fake`. |
-| `model` | Text | `model` of the suite. |
-| `params` | Object | `params` of the suite. An empty object if there are none. |
+| `model` | Text | `model` of the suite or of the judge. |
+| `params` | Object | `params` of the suite or of the judge. An empty object if there are none. |
 | `object_params` | Object | Only if a param contains an object: the [order of its keys](#order-of-keys-in-params). |
 | `messages` | List | The rendered messages. Each item has `role` and `content`. |
+| `grader` | Object | Only for `grading`: `type`, and `template_version`, the version of the text around the rubric. |
 | `fake` | Object | Only for `fake`: `default_reply` and `rules`. Each rule has `match` and `reply`. |
 
 The normalized `base_url` has the scheme and the host in lower case. It has no default port (80 for
-`http`, 443 for `https`) and no `/` at the end.
+`http`, 443 for `https`) and no `/` at the end. An IPv6 address keeps its brackets, as in `http://[::1]:8080/v1`.
 
 These values are not in the key material, so a change of them makes no recording stale:
 
@@ -847,7 +1235,8 @@ These values are not in the key material, so a change of them makes no recording
 - The provider id, the suite name, and the case id. The last two are in the path of the recording, so a
   new name gives a missing recording.
 - `expected`, the graders, and the gates. A change of one of them can change the score file. Then run
-  `evalpin record`. It makes no call.
+  `evalpin check --write-scores`. It makes no call. But a call to a [judge](#llm-rubric) contains the rubric and `expected` in its
+  messages, so a change of one of these makes the grade stale.
 - The version of evalpin and the time.
 
 ### Order of keys in `params`
@@ -918,5 +1307,6 @@ of the canonical JSON of this object:
 }
 ```
 
-`options` has all options of the grader, also the ones that the config does not set. The gate is not
+`options` has all options of the grader, also the ones that the config does not set. For
+[`llm-rubric`](#llm-rubric), it also has the provider, the model, and the `params` of the judge. The gate is not
 in the fingerprint.

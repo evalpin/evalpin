@@ -10,7 +10,7 @@ import json
 import math
 import re
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
@@ -30,6 +30,7 @@ from pydantic import (
 )
 from pydantic_core import ErrorDetails, PydanticCustomError
 
+from evalpin import regex_process
 from evalpin.errors import CliUsageError, ConfigError, ConfigIssue
 from evalpin.paths import leaves_checkout
 from evalpin.urls import base_url_problem, is_loopback_host, scheme_and_host
@@ -40,12 +41,14 @@ SUITE_NAME_PATTERN: Final = r"^[a-z][a-z0-9-]{0,39}$"
 GRADER_ID_PATTERN: Final = r"^[a-z][a-z0-9-]{0,39}$"
 DEFAULT_FAKE_REPLY: Final = "fake reply"
 DEFAULT_MAX_CALLS: Final = 1000
+DEFAULT_RETRIES: Final = 3
 DEFAULT_TIMEOUT_S: Final = 60
 # A socket counts its timeout in milliseconds in 32 bits. A larger value is an OverflowError.
 MAX_TIMEOUT_S: Final = 2_147_483
 
 _PROVIDER_TAGS: Final = frozenset({"fake", "openai-compatible"})
-_GRADER_TAGS: Final = frozenset({"exact", "contains"})
+_GRADER_TAGS: Final = frozenset({"exact", "contains", "regex", "llm-rubric"})
+MAX_PATTERN_LENGTH: Final = 200
 _NEED_EXPECTED: Final = frozenset({"exact", "contains"})
 
 
@@ -111,6 +114,7 @@ class LiveConfig(_Model):
 
     max_cost_usd: Money | None = Field(default=None, gt=0, allow_inf_nan=False)
     max_calls: int = Field(default=DEFAULT_MAX_CALLS, ge=1)
+    retries: int = Field(default=DEFAULT_RETRIES, ge=0, le=10)
     timeout_s: float = Field(default=DEFAULT_TIMEOUT_S, gt=0, le=MAX_TIMEOUT_S, allow_inf_nan=False)
 
 
@@ -173,7 +177,51 @@ class ContainsGraderConfig(_Model):
     gate: Gate | None = None
 
 
-GraderConfig = Annotated[ExactGraderConfig | ContainsGraderConfig, Field(discriminator="type")]
+class RegexOptions(_Model):
+    """Options of the ``regex`` grader."""
+
+    pattern: str
+    mode: Literal["search", "fullmatch"] = "search"
+    flags: list[Literal["ignorecase", "multiline", "dotall"]] = []
+
+
+class RegexGraderConfig(_Model):
+    """The ``regex`` grader."""
+
+    id: str = Field(pattern=GRADER_ID_PATTERN)
+    type: Literal["regex"]
+    options: RegexOptions
+    gate: Gate | None = None
+
+
+class LlmRubricOptions(_Model):
+    """Options of the ``llm-rubric`` grader."""
+
+    rubric: str = Field(pattern=r"\S")
+    scale: int = Field(default=5, ge=2, le=10)
+
+
+class LlmRubricGraderConfig(_Model):
+    """The ``llm-rubric`` grader. A second model, the judge, grades each reply.
+
+    The judge has no default. With the model of the suite as default, a new model of the suite would
+    also be a new judge.
+    """
+
+    id: str = Field(pattern=GRADER_ID_PATTERN)
+    type: Literal["llm-rubric"]
+    provider: str
+    model: str = Field(pattern=r"\S")
+    params: dict[str, JsonValue] = {}
+    options: LlmRubricOptions
+    gate: Gate | None = None
+
+
+type DeterministicGraderConfig = ExactGraderConfig | ContainsGraderConfig | RegexGraderConfig
+GraderConfig = Annotated[
+    ExactGraderConfig | ContainsGraderConfig | RegexGraderConfig | LlmRubricGraderConfig,
+    Field(discriminator="type"),
+]
 
 
 class SuiteConfig(_Model):
@@ -186,6 +234,11 @@ class SuiteConfig(_Model):
     prompt: str
     cases: str
     graders: list[GraderConfig]
+
+    @property
+    def judges(self) -> tuple[LlmRubricGraderConfig, ...]:
+        """Return the graders that need a model call for each case."""
+        return tuple(g for g in self.graders if isinstance(g, LlmRubricGraderConfig))
 
 
 class Config(_Model):
@@ -218,10 +271,25 @@ class LoadedConfig:
             return False
 
 
-def read_text(path: Path, display: str) -> str:
-    """Read a UTF-8 file (a BOM is accepted). Raise ``ConfigError`` if it cannot be read."""
+MIB: Final = 1024 * 1024
+MAX_CONFIG_BYTES: Final = MIB
+MAX_PROMPT_BYTES: Final = MIB
+MAX_CASES_BYTES: Final = 16 * MIB
+MAX_DEPTH: Final = 64  # nested levels of a YAML file, and of one line of a cases file
+
+
+def read_text(path: Path, display: str, limit: int) -> str:
+    """Read a UTF-8 file (a BOM is accepted). Raise ``ConfigError`` if it cannot be read.
+
+    ``limit`` is the largest permitted size in bytes. No more than this and one byte is read.
+    """
     try:
-        return path.read_bytes().decode("utf-8-sig")
+        with path.open("rb") as file:
+            data = file.read(limit + 1)
+        if len(data) > limit:
+            message = f"the file is larger than {limit // MIB} MiB. Use a smaller file."
+            raise ConfigError([ConfigIssue(display, "", message)])
+        return data.decode("utf-8-sig")
     except IsADirectoryError as exc:
         message = "the path is a directory, not a file. Check the path of the config file."
         raise ConfigError([ConfigIssue(display, "", message)]) from exc
@@ -338,7 +406,13 @@ def _decimal_form(text: str) -> str:
 
 
 class _StrictLoader(yaml.SafeLoader):
-    """``SafeLoader`` with strict rules: no duplicate key, anchor, alias, merge key, or tag."""
+    """``SafeLoader`` with strict rules: no duplicate key, anchor, alias, merge key, or tag.
+
+    It also has a limit for nested levels. Without it, the limit is that of the Python stack, which
+    is not the same in each run.
+    """
+
+    _depth = 0
 
     def compose_node(self, parent: yaml.Node | None, index: object) -> yaml.Node | None:
         event: Any = self.peek_event()  # type: ignore[no-untyped-call]
@@ -350,7 +424,16 @@ class _StrictLoader(yaml.SafeLoader):
             raise _strict(
                 event.start_mark, f'the tag "{_tag_text(tag)}" is not allowed. Remove the tag.'
             )
-        return super().compose_node(parent, index)  # type: ignore[arg-type]
+        if isinstance(event, yaml.CollectionStartEvent) and self._depth == MAX_DEPTH:
+            raise _strict(
+                event.start_mark,
+                f"the file is nested too deeply. Use at most {MAX_DEPTH} nested levels.",
+            )
+        self._depth += 1
+        try:
+            return super().compose_node(parent, index)  # type: ignore[arg-type]
+        finally:
+            self._depth -= 1
 
     def construct_object(self, node: yaml.Node, deep: bool = False) -> object:
         plain = isinstance(node, yaml.ScalarNode) and node.style is None
@@ -420,9 +503,6 @@ def load_yaml(text: str, display: str) -> object:
         else:
             detail = str(exc).splitlines()[0] if str(exc) else "unknown error"
         message = f"the file is not valid YAML: {detail}. Correct the YAML syntax."
-        raise ConfigError([_issue(display, "", message)]) from exc
-    except RecursionError as exc:
-        message = "the file is nested too deeply. Use fewer nested levels."
         raise ConfigError([_issue(display, "", message)]) from exc
     except (ValueError, OverflowError) as exc:
         first = str(exc).splitlines()[0] if str(exc) else "unknown error"
@@ -601,6 +681,21 @@ def _check_path(loaded: LoadedConfig, display: str, path: str, relative: str) ->
     return _issue(display, path, message)
 
 
+def _check_model(
+    config: Config, display: str, path: str, caller: SuiteConfig | LlmRubricGraderConfig
+) -> list[ConfigIssue]:
+    """Check the provider and the params of a model call: of a suite, or of a judge."""
+    issues: list[ConfigIssue] = []
+    if caller.provider not in config.providers:
+        message = f'unknown provider {_quote(caller.provider)}. Use a key of "providers".'
+        issues.append(_issue(display, f"{path}.provider", message))
+    for key, value in caller.params.items():
+        problem = _param_problem(key, value)
+        if problem is not None:
+            issues.append(_issue(display, f"{path}.params.{key}", problem))
+    return issues
+
+
 def _check_suite(
     loaded: LoadedConfig, display: str, i: int, suite: SuiteConfig, seen_names: set[str]
 ) -> _SuiteCheck:
@@ -612,13 +707,7 @@ def _check_suite(
     seen_names.add(suite.name)
     if _RESERVED_NAME.match(suite.name):
         issues.append(_issue(display, f"suites[{i}].name", _reserved_problem(suite.name)))
-    if suite.provider not in config.providers:
-        message = f'unknown provider {_quote(suite.provider)}. Use a key of "providers".'
-        issues.append(_issue(display, f"suites[{i}].provider", message))
-    for key, value in suite.params.items():
-        problem = _param_problem(key, value)
-        if problem is not None:
-            issues.append(_issue(display, f"suites[{i}].params.{key}", problem))
+    issues.extend(_check_model(config, display, f"suites[{i}]", suite))
     seen_ids: set[str] = set()
     for j, grader in enumerate(suite.graders):
         base = f"suites[{i}].graders[{j}]"
@@ -628,6 +717,8 @@ def _check_suite(
         seen_ids.add(grader.id)
         if _RESERVED_NAME.match(grader.id):
             issues.append(_issue(display, f"{base}.id", _reserved_problem(grader.id)))
+        if isinstance(grader, LlmRubricGraderConfig):
+            issues.extend(_check_model(config, display, base, grader))
         if grader.gate is not None:
             issues.extend(
                 _issue(display, f"{base}.gate.{field}", _GATE_DECIMALS)
@@ -647,12 +738,49 @@ def _check_suite(
     return _SuiteCheck(issues, files_ok)
 
 
+def _pattern_problem(pattern: str) -> str | None:
+    """Return the problem of a pattern that is clear before the compile."""
+    if not pattern:
+        return "the pattern is empty, so it is in every reply. Write the pattern to find."
+    if len(pattern) > MAX_PATTERN_LENGTH:
+        return f"the pattern has more than {MAX_PATTERN_LENGTH} characters. Use a shorter pattern."
+    return None
+
+
+def _check_patterns(display: str, config: Config, checks: Sequence[_SuiteCheck]) -> None:
+    """Add an issue for each ``regex`` pattern that is not valid. One process compiles all."""
+    found: list[tuple[list[ConfigIssue], str, str, str]] = []
+    for i, (suite, check) in enumerate(zip(config.suites, checks, strict=True)):
+        for j, grader in enumerate(suite.graders):
+            if not isinstance(grader, RegexGraderConfig):
+                continue
+            path, who = f"suites[{i}].graders[{j}].options.pattern", f"grader {_quote(grader.id)}"
+            problem = _pattern_problem(grader.options.pattern)
+            if problem is None:
+                found.append((check.issues, path, who, grader.options.pattern))
+            else:
+                check.issues.append(_issue(display, path, f"{who}: {problem}"))
+    if not found:
+        return
+    try:
+        errors = regex_process.pattern_errors([pattern for *_, pattern in found])
+    except regex_process.RegexStoppedError as exc:
+        issues, path, who, _ = found[min(exc.done, len(found) - 1)]
+        issues.append(_issue(display, path, f"{who}: {exc.problem}. Use a simpler pattern."))
+        return
+    for (issues, path, who, _), error in zip(found, errors, strict=True):
+        if error is not None:
+            problem = f"the pattern is not valid: {one_line(error)}. Correct the pattern."
+            issues.append(_issue(display, path, f"{who}: {problem}"))
+
+
 def _schema_issue(display: str, err: ErrorDetails) -> ConfigIssue:
     """Build the issue of one schema error. A bad grader type is an error of its ``type`` field."""
     path, problem = format_loc(err["loc"]), _problem(Config, err)
     if err["loc"][-2:-1] == ("graders",):
         if err["type"] == "union_tag_invalid":
-            path, problem = f"{path}.type", "Input should be 'exact' or 'contains'"
+            path = f"{path}.type"
+            problem = "Input should be 'exact', 'contains', 'regex' or 'llm-rubric'"
         elif err["type"] == "union_tag_not_found":
             path, problem = f"{path}.type", "Field required"
     return _issue(display, path, problem)
@@ -660,14 +788,14 @@ def _schema_issue(display: str, err: ErrorDetails) -> ConfigIssue:
 
 def _load_checked(path: Path) -> tuple[LoadedConfig, list[ConfigIssue], list[_SuiteCheck]]:
     """Parse the config and run every rule. YAML and schema errors raise at once."""
-    display = one_line(str(path))
+    display = one_line(path.as_posix())  # with "/" on Windows too, as in all messages
     if leaves_checkout(path):
         # Before the read: an error for a wrong file can show a part of it.
         message = (
             "the path has a symbolic link that leaves the git checkout. Use a file in the checkout."
         )
         raise ConfigError([_issue(display, "", message)])
-    data = load_yaml(read_text(path, display), display)
+    data = load_yaml(read_text(path, display, MAX_CONFIG_BYTES), display)
     if not isinstance(data, dict):
         message = 'the config must be a YAML mapping with the key "version".'
         raise ConfigError([_issue(display, "", message)])
@@ -686,6 +814,7 @@ def _load_checked(path: Path) -> tuple[LoadedConfig, list[ConfigIssue], list[_Su
     checks = [
         _check_suite(loaded, display, i, suite, seen_names) for i, suite in enumerate(config.suites)
     ]
+    _check_patterns(display, config, checks)
     issues = _check_providers(config, display)
     if not config.suites:
         issues.append(_issue(display, "suites", "the list is empty. Add at least one suite."))
@@ -727,7 +856,7 @@ class PromptTemplate(_Model):
 
 def load_prompt(path: Path, display: str) -> PromptTemplate:
     """Load a prompt template file. Raise ``ConfigError`` with all the issues found."""
-    data = load_yaml(read_text(path, display), display)
+    data = load_yaml(read_text(path, display, MAX_PROMPT_BYTES), display)
     try:
         return PromptTemplate.model_validate(data)
     except ValidationError as exc:
@@ -782,26 +911,24 @@ def _has_lone_surrogate(value: object) -> bool:
     return False
 
 
-MAX_CASE_DEPTH: Final = 64
-
 # A JSON string (also one with no end), or one bracket. Each character is read one time.
 _STRING_OR_BRACKET: Final = re.compile(r'"(?:[^"\\]++|\\.)*+"?|[\[\]{}]', re.DOTALL)
 
 
 def _is_too_deep(line: str) -> bool:
-    """Return True if the line has more than ``MAX_CASE_DEPTH`` nested objects and arrays.
+    """Return True if the line has more than ``MAX_DEPTH`` nested objects and arrays.
 
     The limit of the JSON parser differs between Python versions. This check runs before the
     parser, so the same file gives the same result in each version.
     """
-    if line.count("[") + line.count("{") <= MAX_CASE_DEPTH:
+    if line.count("[") + line.count("{") <= MAX_DEPTH:
         return False
     depth = 0
     for match in _STRING_OR_BRACKET.finditer(line):
         token = match.group()
         if token in ("[", "{"):
             depth += 1
-            if depth > MAX_CASE_DEPTH:
+            if depth > MAX_DEPTH:
                 return True
         elif token in ("]", "}"):
             depth -= 1
@@ -812,7 +939,7 @@ def _parse_case_line(line: str, n: int) -> tuple[Case | None, list[ConfigIssue]]
     """Parse one non-blank line of a cases file. Return the case, or the issues of the line."""
     where = f"line {n}"
     if _is_too_deep(line):
-        message = f"the line is nested too deeply. Use at most {MAX_CASE_DEPTH} nested levels."
+        message = f"the line is nested too deeply. Use at most {MAX_DEPTH} nested levels."
         return None, [ConfigIssue(file="", path=where, problem=message)]
     try:
         obj = json.loads(
@@ -871,7 +998,7 @@ def load_cases(
     ``refuse_empty_expected`` is for a suite with a ``contains`` grader: an empty text is in
     every output, so the case could never fail.
     """
-    text = read_text(path, display)
+    text = read_text(path, display, MAX_CASES_BYTES)
     issues: list[ConfigIssue] = []
     cases: list[Case] = []
     first_id_lines: dict[str, int] = {}
@@ -948,13 +1075,21 @@ def _select_suites(config: Config, wanted: Sequence[str]) -> frozenset[str]:
     return frozenset(wanted or names)
 
 
-def load_project(path: Path, *, suites: Sequence[str] = ()) -> Project:
+def load_project(
+    path: Path,
+    *,
+    suites: Sequence[str] = (),
+    on_config: Callable[[LoadedConfig], None] | None = None,
+) -> Project:
     """Load the config, then the prompt and the cases of each suite. Collect all issues.
 
     The rules of the config file apply to every suite. ``suites`` selects the suites whose
-    files are read. Empty means all. The result is always in config order.
+    files are read. Empty means all. The result is always in config order. ``on_config`` gets the
+    config as soon as its paths are known, before evalpin reads another file.
     """
     loaded, issues, checks = _load_checked(path)
+    if on_config is not None:
+        on_config(loaded)
     selected = _select_suites(loaded.config, suites)
     files: list[SuiteFiles] = []
     for suite, check in zip(loaded.config.suites, checks, strict=True):

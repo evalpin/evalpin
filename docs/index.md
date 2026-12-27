@@ -1,0 +1,24 @@
+# evalpin
+
+evalpin is a gate for LLM evals in pull requests. `evalpin check` needs no API key and no network.
+
+Start with the [quickstart](../README.md#quickstart) in the README. Then read these pages:
+
+```{toctree}
+:maxdepth: 2
+
+first-suite
+how-it-works
+write-a-rubric
+reference
+ci-recipe
+```
+
+```{toctree}
+:caption: For contributors
+:maxdepth: 1
+:glob:
+
+adr/index
+adr/ADR-*
+```

@@ -71,10 +71,12 @@ Bad:
 - Since 2026-12-17, evalpin also normalizes `model` and `params` before it sends them. Before that date, it did
   this only for the messages.
 - The integer rule means that `1` and `1.0` give the same key. evalpin sends `1` for both.
-- CI tests the fixed examples on Linux only. So the equal hash on other systems is a goal of the design, not a
-  test result ([#46](https://github.com/evalpin/evalpin/issues/46)).
-- The first text also had a file for the reply of a model that grades. This file comes with the model grader
-  ([#60](https://github.com/evalpin/evalpin/issues/60)).
+- Added on 2026-12-27: CI tests the fixed examples on Linux, macOS ([#46](https://github.com/evalpin/evalpin/issues/46)),
+  and Windows ([#73](https://github.com/evalpin/evalpin/issues/73)). The hashes are equal.
+- The first text also had a file for the reply of a model that grades. Added on 2026-12-27: this file came with the
+  grader `llm-rubric` ([#60](https://github.com/evalpin/evalpin/issues/60)). Its name is
+  `<case id>.<grader id>.json`, and its key material has the `kind` `grading`. The keys of the other recordings did
+  not change, so `key_version` is still 1.
 
 ## Sources
 
