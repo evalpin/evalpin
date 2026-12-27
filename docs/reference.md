@@ -534,8 +534,7 @@ suites:
     provider: openai
     model: your-model
     params:
-      temperature: 0
-      max_tokens: 300
+      max_completion_tokens: 2000
     prompt: prompts/math.yaml
     cases: cases/math.jsonl
     graders:
@@ -569,7 +568,7 @@ suites:
         provider: openai
         model: your-judge
         params:
-          max_tokens: 200
+          max_completion_tokens: 2000
         options:
           rubric: The reply shows each step of the calculation.
           scale: 5
@@ -696,7 +695,7 @@ Before the first call, `record` adds the worst-case costs of all calls. If the s
 it makes no call (exit 4). Before each call, it adds the worst case of that call to the cost until
 then. If the result is above the cap, it stops (exit 4).
 
-The spend cap needs a provider that obeys the output limit. If a provider ignores `max_tokens`, one
+The spend cap needs a provider that obeys the output limit. If a provider ignores the limit, one
 call can cost more than the cap.
 
 #### Retries
@@ -737,6 +736,14 @@ it does for the [request key](#canonical-json).
   `service_tier`, `web_search_options`, `prediction`, `audio`, `modalities`.
 - `temperature` and `top_p` are numbers. `max_tokens`, `max_completion_tokens`, and `seed` are
   integers.
+- `max_tokens` and `max_completion_tokens` are two names for the output limit. Your provider decides which one it
+  accepts. OpenAI [says](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create/)
+  that `max_tokens` is deprecated, and that some of its models that think before they answer refuse it. A
+  different provider can know only `max_tokens`. Look in the docs of your provider before the first call: a provider
+  can ignore a name that it does not know, and then the spend cap does not hold.
+- With `max_completion_tokens`, the limit of OpenAI includes the tokens that a model uses to think. If the limit is too
+  low, the reply can be empty, and you pay for the call.
+- Some models that think refuse `temperature` and `top_p` (HTTP 400). Then remove them.
 - An integer is not more than 9007199254740991 (2^53 - 1), and not less than the negative of it.
 - evalpin does not check other parameters. If the provider bills one of them separately, the spend
   cap does not include that cost.
@@ -847,7 +854,7 @@ Each other answer has no valid score, for example a refusal, or a text that the 
 - `record` writes the answer, continues with the other grades, and stops with exit 5 at the end. It does not write
   the score file. After 3 such answers of one judge, one after the other, it stops at once.
 - A new run asks the judge again, and you pay again. It makes these grades last. If the answer stays the same,
-  increase `max_tokens`, change the rubric, or remove the case.
+  increase the output limit in its `params`, change the rubric, or remove the case.
 - The provider can refuse the request for one grade with HTTP 400, for example because of a filter. This costs
   nothing and gives no recording. `record` shows a warning, continues with the next grade, and stops with exit 5 at
   the end. After each other error of the provider, the run stops as [for a reply](#retries).
@@ -1155,7 +1162,7 @@ All numbers in this file are integers. The keys are sorted, and the indent is 2 
 | 2 | `USAGE_ERROR` | `check`, `record` | You can correct the problem. See the list below. |
 | 3 | `STALE` | `check` | A recording is stale or missing, or the score file does not match the recordings. Do the step after `next:` in the output, and commit the result. |
 | 4 | `BUDGET_EXCEEDED` | `record` | The worst-case cost is above the spend cap, or the run reached the spend cap or the call cap. With `--all`: the call cap is below the number of cases and grades. |
-| 5 | `PROVIDER_ERROR` | `record` | A call failed, also after its [retries](#retries), or evalpin cannot store the reply. A reply cannot be stored if it has a lone surrogate (one half of a character). A low `max_tokens` can cause this. |
+| 5 | `PROVIDER_ERROR` | `record` | A call failed, also after its [retries](#retries), or evalpin cannot store the reply. A reply cannot be stored if it has a lone surrogate (one half of a character). A low output limit can cause this. |
 | 70 | `INTERNAL_ERROR` | `check`, `record` | evalpin has a bug. The message shows where to report it. Add the output of `--verbose` to your report. |
 | 130 | None | `check`, `record` | You stopped the run with Ctrl-C. |
 
@@ -1207,6 +1214,9 @@ The file [`tests/vectors/request_key_v1.json`](../tests/vectors/request_key_v1.j
 key material with the canonical JSON and the key. The expected values come from the rules below, not
 from evalpin code. The file also has examples that evalpin refuses.
 
+The script [`scripts/make_key_vectors.py`](../scripts/make_key_vectors.py) makes this file again from the rules. It
+uses only the standard library of Python and no evalpin code, so you can read it as a second implementation.
+
 ### Key material
 
 | Field | Type | Content |
@@ -1223,7 +1233,7 @@ from evalpin code. The file also has examples that evalpin refuses.
 | `fake` | Object | Only for `fake`: `default_reply` and `rules`. Each rule has `match` and `reply`. |
 
 The normalized `base_url` has the scheme and the host in lower case. It has no default port (80 for
-`http`, 443 for `https`) and no `/` at the end.
+`http`, 443 for `https`) and no `/` at the end. An IPv6 address keeps its brackets, as in `http://[::1]:8080/v1`.
 
 These values are not in the key material, so a change of them makes no recording stale:
 
