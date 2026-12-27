@@ -795,6 +795,7 @@ limit there, `check` prints a notice. The result does not change.
 
 **`llm-rubric`** asks a second model, the judge, to grade each reply with your rubric. `record` calls the judge
 and writes its answer to a recording. `check` reads the score from that recording, and it calls no model.
+[Write a rubric](write-a-rubric.md) shows how to make one, with an example.
 
 <!-- fields: LlmRubricGraderConfig -->
 | Key | Required | Rule |
