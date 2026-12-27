@@ -29,28 +29,11 @@ env:
   FORCE_COLOR: "1"
 
 jobs:
-  # This job has the fixed examples of the request key (tests/unit/test_key_vectors.py).
-  macos-test:
+  # One job for all tests. With two jobs, one of them often got no runner. The unit tests have the fixed
+  # examples of the request key (tests/unit/test_key_vectors.py).
+  macos:
     runs-on: macos-latest
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: ${{ env.UV_VERSION }}
-          python-version: "3.13"
-          enable-cache: true
-          save-cache: ${{ github.ref == 'refs/heads/main' }}
-      - run: uv sync --locked
-      - run: uv run pytest tests/unit
-
-  macos-integration:
-    runs-on: macos-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -65,4 +48,6 @@ jobs:
           enable-cache: true
           save-cache: ${{ github.ref == 'refs/heads/main' }}
       - run: uv sync --locked
+      - run: uv run pytest tests/unit
       - run: uv run pytest tests/integration
+        if: ${{ !cancelled() }} # also if a unit test failed. The job is red if one of the steps is red.
