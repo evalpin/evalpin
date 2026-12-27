@@ -50,12 +50,35 @@ def test_python_dash_m_unknown_command_exits_2_without_traceback() -> None:
     assert "Traceback" not in result.stderr
 
 
-def test_python_dash_m_help_into_a_closed_pipe_exits_0() -> None:
+@pytest.mark.parametrize(
+    ("args", "file", "old", "new", "code"),
+    [
+        (["--help"], "evalpin.yaml", "", "", 0),
+        (["check"], "evalpin.yaml", "", "", 0),
+        (["check"], "evalpin.yaml", "min: 0.7", "min: 0.8", 1),
+        (["check"], "cases/qa.jsonl", "France", "Spain", 3),
+    ],
+    ids=["help", "ok", "gate-failed", "stale"],
+)
+def test_python_dash_m_into_a_closed_pipe_keeps_the_exit_code(
+    args: list[str], file: str, old: str, new: str, code: int, tmp_path: Path
+) -> None:
+    project = tmp_path / "project"
+    shutil.copytree(Path(__file__).parents[2] / "examples/quickstart", project)
+    text = (project / file).read_text(encoding="utf-8")
+    assert old in text
+    (project / file).write_text(text.replace(old, new) if old else text, encoding="utf-8")
+    env = {name: value for name, value in os.environ.items() if name != "GITHUB_BASE_REF"}
+    command = [sys.executable, "-m", "evalpin"]
+    if code == 1:  # the score file has the new `min` too, or `check` gives exit 3
+        subprocess.run([*command, "record"], cwd=project, env=env, check=False, timeout=60)  # noqa: S603
     read_end, write_end = os.pipe()
     os.close(read_end)  # the reader is gone before the child writes
     try:
-        result = subprocess.run(
-            [sys.executable, "-m", "evalpin", "--help"],
+        result = subprocess.run(  # noqa: S603 - fixed command, arguments come from the tests
+            [*command, *args],
+            cwd=project,
+            env=env,
             stdout=write_end,
             stderr=subprocess.PIPE,
             text=True,
@@ -64,8 +87,9 @@ def test_python_dash_m_help_into_a_closed_pipe_exits_0() -> None:
         )
     finally:
         os.close(write_end)
-    assert result.returncode == 0, result.stderr
+    assert result.returncode == code, result.stderr
     assert "Traceback" not in result.stderr
+    assert "error: " not in result.stderr
 
 
 @pytest.mark.parametrize("args", [["--version"], ["--help"], ["check"], ["record"]])
