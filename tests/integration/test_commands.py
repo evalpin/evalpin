@@ -11,6 +11,8 @@ from pathlib import Path
 
 import pytest
 
+from evalpin import cli, paths
+
 CONFIG = """\
 version: 1
 providers:
@@ -198,3 +200,32 @@ def test_template_include_exits_2(project: Path) -> None:
     result = evalpin(project, "check")
     assert result.returncode == 2
     assert "prompt.yaml: messages[0].content: " in result.stderr
+
+
+# --- Windows, on a file system that gives the number 0 for each file ---
+
+
+def test_recordings_work_with_no_file_numbers(
+    project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A recording that evalpin refuses to read costs a new call in each run."""
+    real = os.fstat
+    monkeypatch.setattr(os, "fstat", lambda fd: os.stat_result([real(fd)[0], 0, *real(fd)[2:10]]))
+    monkeypatch.setattr(paths, "_NO_FOLLOW", 0)
+    monkeypatch.chdir(project)
+    monkeypatch.delenv("GITHUB_BASE_REF", raising=False)
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    for command, first_line in (
+        ("record", "evalpin record  2 calls"),
+        ("record", "evalpin record  0 calls"),
+        ("check", "evalpin check"),
+    ):
+        code = cli.main([command])
+        out, err = capsys.readouterr()
+        assert (code, err) == (0, ""), command
+        assert out.startswith(first_line)
+    recording = project / ".evalpin/recordings/qa/q-001.json"
+    recording.rename(project / "moved.json")
+    recording.symlink_to(project / "moved.json")
+    assert cli.main(["check"]) == 2
+    assert "q-001.json: is a symbolic link" in capsys.readouterr().err
