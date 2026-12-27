@@ -22,16 +22,7 @@ from evalpin.check_result import (
     StaleRecording,
     SuiteResult,
 )
-from evalpin.check_text import (
-    case_names,
-    move_counts,
-    next_step,
-    path_list,
-    plain_lines,
-    quoted,
-    result_text,
-    stale_groups,
-)
+from evalpin.check_text import path_list, plain_lines
 from evalpin.config import (
     Case,
     Project,
@@ -68,11 +59,12 @@ from evalpin.scoring import (
     GatedMetric,
     MetricScore,
     NotCompared,
+    UnscoredMetric,
     apply_gate,
     gate_units,
     score_metric,
 )
-from evalpin.stale import Change, change_lines, find_changes
+from evalpin.stale import Change, find_changes
 
 RECORD_HINT = "Run `evalpin record`, then commit the files in .evalpin/."
 
@@ -170,17 +162,18 @@ def evaluate(project: Project) -> Evaluation:
         EvaluatedCase(prepared, classify(prepared.path, prepared.request_key))
         for prepared in prepare(project)
     )
+    outputs: dict[str, dict[str, str]] = {files.suite.name: {} for files in project.suites}
+    for item in evaluated:
+        if isinstance(item.status, Fresh):
+            texts = outputs[item.prepared.suite.name]
+            texts[item.prepared.case.id] = item.status.recording.response.text
     metrics: list[MetricScore] = []
     for files in project.suites:
         name = files.suite.name
-        outputs: dict[str, str] = {}
-        for item in evaluated:
-            if item.prepared.suite.name == name and isinstance(item.status, Fresh):
-                outputs[item.prepared.case.id] = item.status.recording.response.text
-        if len(outputs) != len(files.cases):
+        if len(outputs[name]) != len(files.cases):
             continue
         metrics.extend(
-            score_metric(name, build_grader(grader), files.cases, outputs, gate=grader.gate)
+            score_metric(name, build_grader(grader), files.cases, outputs[name], gate=grader.gate)
             for grader in files.suite.graders
         )
     return Evaluation(cases=evaluated, metrics=tuple(metrics))
@@ -344,7 +337,7 @@ def _suite_results(
             len(files.cases),
             tuple(
                 scored.get((files.suite.name, grader.id))
-                or report.UnscoredMetric(files.suite.name, grader.id, gate_units(grader.gate))
+                or UnscoredMetric(files.suite.name, grader.id, gate_units(grader.gate))
                 for grader in files.suite.graders
             ),
             replies[files.suite.name],
@@ -368,7 +361,7 @@ def _compared_suites(
     return names
 
 
-def _removed_suite_dirs(project: Project) -> list[Path]:
+def removed_suite_dirs(project: Project) -> list[Path]:
     """Return the recording folders of suites that are not in the config, sorted.
 
     Call ``find_orphans`` for the suites of the config first. It refuses a symbolic link in the
@@ -396,30 +389,38 @@ def _warning(text: str) -> Note:
     return Note(NoteKind.WARNING, text)
 
 
+def orphan_recordings(project: Project, *, all_suites: bool) -> list[Path]:
+    """Return the recordings that no case of the config uses.
+
+    Without ``all_suites``, only the folders of the suites in ``project`` count. ``OSError``: a
+    folder cannot be listed.
+    """
+    folder = paths.recordings_root(project.loaded.root)
+    orphans = [
+        path
+        for files in project.suites
+        for path in find_orphans(folder / files.suite.name, {case.id for case in files.cases})
+    ]
+    if all_suites:
+        for removed in removed_suite_dirs(project):
+            orphans.extend(find_orphans(removed, ()))
+    return orphans
+
+
 def _orphan_notes(project: Project, *, all_suites: bool) -> list[Note]:
     """Return a notice with the recordings that no case of the config uses.
 
     Orphans do not change the exit code. So a folder that cannot be listed gives a notice too,
     and not an error. With ``--suite``, only the folders of the selected suites are listed.
     """
-    root = project.loaded.root
     try:
-        orphans = [
-            path
-            for files in project.suites
-            for path in find_orphans(
-                paths.recordings_root(root) / files.suite.name, {case.id for case in files.cases}
-            )
-        ]
-        if all_suites:
-            for folder in _removed_suite_dirs(project):
-                orphans.extend(find_orphans(folder, ()))
+        orphans = orphan_recordings(project, all_suites=all_suites)
     except OSError as exc:
         reason = exc.strerror or type(exc).__name__
         return [_notice(f"the orphan recordings are not known; a folder cannot be read: {reason}")]
     if not orphans:
         return []
-    names = [path.relative_to(root).as_posix() for path in orphans]
+    names = [path.relative_to(project.loaded.root).as_posix() for path in orphans]
     return [_notice(f"orphan recordings {path_list(names)}")]
 
 
@@ -579,43 +580,6 @@ def collect(project: Project, suites: Sequence[str], ref: str | None) -> CheckRe
     )
 
 
-def _report(result: CheckResult) -> report.Report:
-    """Return what the report shows. It has each different change and each changed reply."""
-    sizes = {suite.name: suite.case_count for suite in result.suites}
-    return report.Report(
-        result=result_text(result),
-        next_step=next_step(result),
-        metrics=result.metrics,
-        wrong=[
-            report.WrongItem(
-                item.label,
-                None if item.reply.expected is None else quoted(item.reply.expected),
-                quoted(item.reply.text),
-                str(Move.WORSE) if item.now_wrong else "",
-            )
-            for item in result.wrong_replies
-        ],
-        replies=[
-            report.ReplyItem(item.label, str(item.move), quoted(item.before), quoted(item.after))
-            for item in result.reply_changes
-        ],
-        reply_counts=move_counts(result),
-        stale=[
-            report.StaleItem(
-                case_names(group.labels, sizes, limit=len(group.labels)),
-                len(group.labels),
-                group.reason,
-                change_lines(group.changes),
-            )
-            for group in stale_groups(result.stale, max_blocks=None)
-        ],
-        missing=result.missing,
-        differences=result.differences,
-        changed=result.changed,
-        notes=[note.line for note in result.sorted_notes],
-    )
-
-
 def _check(
     config: Path,
     suites: Sequence[str],
@@ -633,7 +597,7 @@ def _check(
         return result.findings
     # After the console lines, so that a problem with the report does not hide the result.
     try:
-        data = report.render(_report(result))
+        data = report.render(result)
         warnings = report.deliver(data, report_md, summary, project.loaded.root)
     except UsageError:  # the report file cannot be written
         raise

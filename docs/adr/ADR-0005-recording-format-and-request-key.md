@@ -71,8 +71,8 @@ Bad:
 - Since 2026-12-17, evalpin also normalizes `model` and `params` before it sends them. Before that date, it did
   this only for the messages.
 - The integer rule means that `1` and `1.0` give the same key. evalpin sends `1` for both.
-- CI tests the fixed examples on Linux only. So the equal hash on other systems is a goal of the design, not a
-  test result ([#46](https://github.com/evalpin/evalpin/issues/46)).
+- Added on 2026-12-27: CI tests the fixed examples on Linux and macOS, and the hashes are equal
+  ([#46](https://github.com/evalpin/evalpin/issues/46)). On Windows, the equal hash is a goal of the design, not a test result.
 - The first text also had a file for the reply of a model that grades. This file comes with the model grader
   ([#60](https://github.com/evalpin/evalpin/issues/60)).
 
