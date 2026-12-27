@@ -69,6 +69,22 @@ jobs:
           echo "FACT files: $(ls | tr '\n' ' ')"
           "$evalpin" check > /dev/null; echo "FACT summary: $(head -1 "$GITHUB_STEP_SUMMARY")"
       - run: uv run pytest tests/integration/test_report_links.py
+      - name: Close the pipe before and after the correction
+        shell: bash
+        run: |
+          t=tests/integration/test_module_entry.py
+          sed -i 's/^_WINDOWS = .*/_WINDOWS = False/' src/evalpin/cli.py
+          uv run pytest -q $t -k closed_pipe 2>&1 | grep "passed\|failed\|returncode=" | sed 's/^/FACT before: /' || true
+          sed -i 's/^_WINDOWS = .*/_WINDOWS = os.name == "nt"/' src/evalpin/cli.py
+          uv run pytest -q $t 2>&1 | grep "passed\|failed\|returncode=" | sed 's/^/FACT after: /' || true
+          unset GITHUB_BASE_REF
+          cp -r examples/quickstart "$RUNNER_TEMP/pipe" && cd "$RUNNER_TEMP/pipe"
+          evalpin="$GITHUB_WORKSPACE/.venv/Scripts/evalpin.exe"
+          set +e
+          "$evalpin" check | head -1 > /dev/null; echo "FACT gate passes, head -1: exit ${PIPESTATUS[0]}"
+          sed -i 's/min: 0.7/min: 0.8/' evalpin.yaml; "$evalpin" record > /dev/null
+          "$evalpin" check | head -1 > /dev/null; echo "FACT gate fails, head -1: exit ${PIPESTATUS[0]}"
+          "$evalpin" check | true; echo "FACT gate fails, true: exit ${PIPESTATUS[0]}"
 
   windows-integration:
     runs-on: windows-latest
