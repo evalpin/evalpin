@@ -6,7 +6,8 @@ and lists each socket call. It also lists the loaded modules, the environment va
 the process reads, and its child processes. The audit events come from the C code of Python, so the
 guard also finds a socket that does not use the module ``socket``.
 
-Limits: the guard does not see a socket of a compiled extension, or the sockets of ``git``.
+Limits: the guard does not see a socket of a compiled extension, or the sockets of ``git``. For these,
+the CI job ``example-check`` runs ``check`` in a network namespace that has no route.
 """
 
 from __future__ import annotations
