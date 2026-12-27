@@ -14,6 +14,7 @@ from evalpin.config import Case, ProviderConfig
 from evalpin.keys import build_grading_material
 from evalpin.messages import JsonValue, Message, json_text
 from evalpin.render import normalize
+from evalpin.strict_json import DuplicateKeyError, no_duplicates
 
 # A change of the text needs a new version, and a change of what ``grade`` accepts too: if not, the
 # same recording gets a score with no new call. A new version makes all grades of all users stale.
@@ -114,8 +115,8 @@ class LlmRubricGrader:
         if normalize(answer).strip() == normalize(reply).strip():
             raise InvalidGradeError("the answer is a copy of the reply")
         try:
-            found = json.loads(_no_fence(answer), object_pairs_hook=_no_duplicates)
-        except _DuplicateKeyError:
+            found = json.loads(_no_fence(answer), object_pairs_hook=no_duplicates)
+        except DuplicateKeyError:
             raise InvalidGradeError("a key is there two times") from None
         except (ValueError, RecursionError):
             problem = "the answer is not one JSON object with no other text"
@@ -149,16 +150,3 @@ def _no_fence(answer: str) -> str:
     if line_end and first.rstrip().lower() in ("```", "```json") and rest.endswith("```"):
         return rest.removesuffix("```")
     return text
-
-
-class _DuplicateKeyError(Exception):
-    """An object has the same key two times."""
-
-
-def _no_duplicates(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    result: dict[str, object] = {}
-    for key, value in pairs:
-        if key in result:
-            raise _DuplicateKeyError
-        result[key] = value
-    return result
