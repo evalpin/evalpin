@@ -20,7 +20,7 @@ from pydantic import BaseModel
 
 from evalpin import cli, config, json_report, recordings, render, scorefile
 from evalpin.errors import INTERRUPTED_EXIT_CODE, BaseRefError, ConfigError, ExitCode
-from evalpin.graders import GRADERS, build_grader
+from evalpin.graders import GRADERS, LlmRubricGrader, build_grader
 from evalpin.keys import build_key_material, canonical_bytes, grader_fingerprint, request_key
 from evalpin.render import make_environment, render_suite
 from evalpin.run_check import run_check
@@ -51,6 +51,7 @@ def models(module: Any) -> dict[str, type[BaseModel]]:
     }
 
 
+GRADER_TYPES: Final = {*GRADERS, LlmRubricGrader.type_name}
 MODELS: Final = models(config) | models(recordings) | models(scorefile)
 
 
@@ -114,7 +115,7 @@ def test_the_full_config_sets_every_key(tmp_path: Path) -> None:
         openai.prices["your-model"],
         suite,
     ]
-    assert {grader.type for grader in suite.graders} == set(GRADERS)
+    assert {grader.type for grader in suite.graders} == GRADER_TYPES
     for grader in suite.graders:
         parts += [grader, grader.options, grader.gate]
     for part in parts:
@@ -145,7 +146,7 @@ def test_the_key_examples(tmp_path: Path) -> None:
     vector = next(item for item in vectors if item["name"] == "fake-init")
     assert EXAMPLES["canonical"] == vector["canonical_json"] + "\n"
     assert recording["request_key"] == vector["request_key"]
-    assert set(table_after("### Key material")) == set(material) | {"object_params"}
+    assert set(table_after("### Key material")) == set(material) | {"object_params", "grader"}
 
 
 def test_the_object_params_example(tmp_path: Path) -> None:
@@ -192,8 +193,8 @@ def test_each_table_has_every_field(name: str) -> None:
 
 
 def test_every_grader_is_on_the_page() -> None:
-    section = TEXT.split("\n### Graders\n", 1)[1].split("\n### ", 1)[0]
-    assert set(re.findall(r"^\*\*`(\w+)`\*\*", section, re.M)) == set(GRADERS)
+    section = TEXT.split("\n### Graders\n", 1)[1].split("\n### Gate\n", 1)[0]
+    assert set(re.findall(r"^\*\*`([\w-]+)`\*\*", section, re.M)) == GRADER_TYPES
 
 
 def test_the_parameters_that_are_not_supported() -> None:
@@ -265,6 +266,7 @@ def test_the_page_has_the_size_limits() -> None:
         config.MAX_CASES_BYTES,
         render.MAX_MESSAGES_BYTES,
         recordings.MAX_REQUEST_BYTES,
+        recordings.MAX_REQUEST_BYTES,  # a call to a judge
         recordings.MAX_BYTES,
     )
     shown = [row[1] for row in marked_table("limits")]
@@ -376,6 +378,15 @@ def test_each_notice_is_on_the_page_and_each_row_is_real(
     monkeypatch.setattr("evalpin.run_check.find_orphans", broken)
     monkeypatch.setattr("evalpin.report.render", broken)
     check(summary="summary.md")
+
+    other = tmp_path / "other"
+    other.mkdir()
+    path = write_project(other, "config full")
+    text = path.read_text(encoding="utf-8")
+    judge = "provider: openai\n        model: your-judge"
+    assert text.count(judge) == 1
+    path.write_text(text.replace(judge, judge.replace("openai", "demo")), encoding="utf-8")
+    check(base=None)  # a live suite with a scripted judge
 
     printed = {line for line in lines if line.startswith(("notice: ", "warning: "))}
     patterns = [
