@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import os
+import stat
 import sys
 from dataclasses import replace
 from fractions import Fraction
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from hypothesis import assume, example, given
@@ -35,6 +37,7 @@ from evalpin.report import (
     code_span,
     deliver,
     deliver_error,
+    keeps_text,
     render,
     render_error,
 )
@@ -42,7 +45,7 @@ from evalpin.scoring import GatedMetric, GateUnits, MetricScore, NotCompared, Un
 from evalpin.stale import Change
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Callable, Mapping, Sequence
     from pathlib import Path
 
     from markdown_it.token import Token
@@ -498,6 +501,92 @@ def test_deliver_writes_the_file_and_appends_to_the_summary(tmp_path: Path) -> N
     summary.write_bytes(b"other step")  # no line end
     assert deliver(b"# r\n", None, str(summary)) == []
     assert summary.read_bytes() == b"other step\n# r\n"
+
+
+@pytest.fixture
+def no_file_numbers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Give each file and pipe the number 0, as Windows does for a pipe, a console, and NUL."""
+
+    def without(function: Callable[..., os.stat_result]) -> Callable[..., os.stat_result]:
+        def call(*args: object, **kwargs: object) -> os.stat_result:
+            info = function(*args, **kwargs)
+            if stat.S_ISDIR(info.st_mode):
+                return info
+            fields = list(info)
+            fields[1:3] = [0, 0]  # st_ino and st_dev
+            return os.stat_result(fields)
+
+        return call
+
+    monkeypatch.setattr(os, "stat", without(os.stat))
+    monkeypatch.setattr(os, "fstat", without(os.fstat))
+
+
+def test_the_file_of_the_output_is_found_if_its_name_has_other_numbers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On macOS ``os.stat("/dev/stdout")`` does not give the numbers of the open file."""
+    log = tmp_path / "log.txt"
+    log.write_bytes(b"earlier\n")
+    real = os.stat
+
+    def stat_by_name(path: str | Path, *args: Any, **kwargs: Any) -> os.stat_result:
+        info = real(path, *args, **kwargs)
+        if path not in {log, str(log)}:
+            return info
+        fields = list(info)
+        fields[1] += 1  # st_ino
+        return os.stat_result(fields)
+
+    output = os.open(log, os.O_WRONLY | os.O_APPEND)
+    try:
+        monkeypatch.setattr(os, "stat", stat_by_name)
+        assert keeps_text(log, "", output)
+        assert keeps_text(log, str(log), None)
+        assert not keeps_text(log, "", None)
+        assert deliver(b"# r\n", log, str(log)) == []
+    finally:
+        os.close(output)
+    assert log.read_bytes() == b"earlier\n\n# r\n"
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no FIFO on this platform")
+def test_a_look_at_a_pipe_does_not_open_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The reader of the pipe would see an end when evalpin closes it."""
+    pipe = tmp_path / "pipe"
+    os.mkfifo(pipe)
+    opened: list[object] = []
+    monkeypatch.setattr(os, "open", lambda path, *_args, **_kw: opened.append(path))
+    assert not keeps_text(pipe, "", None)
+    assert opened == []
+
+
+@pytest.mark.usefixtures("no_file_numbers")
+def test_a_file_with_the_number_0_is_not_the_file_of_the_output(tmp_path: Path) -> None:
+    out, summary = tmp_path / "out.md", tmp_path / "summary.md"
+    out.write_bytes(b"old report")
+    summary.write_bytes(b"")
+    reader, writer = os.pipe()
+    try:
+        assert not keeps_text(out, "", writer)
+        assert not keeps_text(out, str(summary), writer)
+        assert deliver(b"# r\n", out, str(summary), output=writer) == []
+    finally:
+        os.close(writer)
+        with os.fdopen(reader, "rb") as pipe:
+            in_pipe = pipe.read()
+    assert in_pipe == b""
+    assert out.read_bytes() == summary.read_bytes() == b"# r\n"
+
+
+@pytest.mark.usefixtures("no_file_numbers")
+def test_the_name_finds_the_summary_file_with_the_number_0(tmp_path: Path) -> None:
+    summary, link = tmp_path / "summary.md", tmp_path / "link.md"
+    summary.write_bytes(b"earlier command\n")
+    link.symlink_to(summary)
+    assert keeps_text(link, str(summary), None)
+    assert deliver(b"# r\n", link, str(summary)) == []
+    assert summary.read_bytes() == b"earlier command\n\n# r\n"
 
 
 @pytest.mark.parametrize("exists", [True, False])

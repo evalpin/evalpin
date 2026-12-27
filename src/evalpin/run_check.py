@@ -680,16 +680,17 @@ def run_check(
     """
     env = os.environ if environ is None else environ
     summary = env.get(report.SUMMARY_VARIABLE, "")
-    files = ReportFiles(config, report_md, report_json, summary)
-    try:
-        files.refuse_own_files()
-        ref = baseref.resolve_base_ref(base_ref, env)
-        return _check(files, suites, ref, emit, form)
-    except Exception as exc:
-        for warning in files.write_error(exc):
-            with contextlib.suppress(Exception):  # the first error can come from emit
-                emit(warning)
-        raise
+    with report.standard_output() as output:
+        files = ReportFiles(config, report_md, report_json, summary, output)
+        try:
+            files.refuse_own_files()
+            ref = baseref.resolve_base_ref(base_ref, env)
+            return _check(files, suites, ref, emit, form)
+        except Exception as exc:
+            for warning in files.write_error(exc):
+                with contextlib.suppress(Exception):  # the first error can come from emit
+                    emit(warning)
+            raise
 
 
 def collect(project: Project, suites: Sequence[str], ref: str | None) -> CheckResult:
@@ -750,14 +751,14 @@ def _check(
     try:
         if files.markdown is not None or files.summary:
             data = report.render(result)
-            warnings += report.deliver(data, files.markdown, files.summary, root)
+            warnings += report.deliver(data, files.markdown, files.summary, root, files.output)
     except UsageError:  # the report file cannot be written
         raise
     except Exception as exc:
         warnings.append(report.bug_warning(exc))
     try:
         if files.json is not None:
-            report.write_file(json_report.render(result), files.json, root)
+            report.write_file(json_report.render(result), files.json, root, output=files.output)
     except UsageError:
         raise
     except Exception as exc:

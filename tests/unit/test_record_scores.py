@@ -208,6 +208,14 @@ def test_exit_5_writes_no_score_file(tmp_path: Path, monkeypatch: pytest.MonkeyP
         go(make_project(tmp_path, "qa"), lines)
     assert info.value.exit_code == 5
     assert info.value.what == "qa/q-1: the provider response cannot be stored"
+    assert info.value.why == (
+        "the provider response has a lone surrogate in text; it cannot be stored as UTF-8"
+    )
+    # The same request can give the same reply, and the user pays for each one.
+    assert info.value.fix == (
+        "Raise max_tokens or change the prompt. A new run calls the provider for this case again, "
+        "and you pay for the call again."
+    )
     assert lines[2:] == [
         "STOP   qa/q-1  no recording  $0.00",
         "total  0 of 4 recordings  no usage  $0.00",
