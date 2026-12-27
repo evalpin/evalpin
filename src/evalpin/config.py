@@ -39,6 +39,8 @@ CONFIG_VERSION: Final = 1
 PROVIDER_ID_PATTERN: Final = r"^[a-z][a-z0-9_-]{0,39}$"
 SUITE_NAME_PATTERN: Final = r"^[a-z][a-z0-9-]{0,39}$"
 GRADER_ID_PATTERN: Final = r"^[a-z][a-z0-9-]{0,39}$"
+CASE_ID_PATTERN: Final = r"^[a-z0-9][a-z0-9_-]{0,79}$"
+NOT_EMPTY_PATTERN: Final = r"\S"
 DEFAULT_FAKE_REPLY: Final = "fake reply"
 DEFAULT_MAX_CALLS: Final = 1000
 DEFAULT_RETRIES: Final = 3
@@ -53,7 +55,8 @@ _NEED_EXPECTED: Final = frozenset({"exact", "contains"})
 
 
 class _Model(BaseModel):
-    model_config = ConfigDict(strict=True, extra="forbid", frozen=True)
+    # An error must not show the input: a user can paste a key into a file.
+    model_config = ConfigDict(strict=True, extra="forbid", frozen=True, hide_input_in_errors=True)
 
 
 class FakeRule(_Model):
@@ -197,7 +200,7 @@ class RegexGraderConfig(_Model):
 class LlmRubricOptions(_Model):
     """Options of the ``llm-rubric`` grader."""
 
-    rubric: str = Field(pattern=r"\S")
+    rubric: str = Field(pattern=NOT_EMPTY_PATTERN)
     scale: int = Field(default=5, ge=2, le=10)
 
 
@@ -211,7 +214,7 @@ class LlmRubricGraderConfig(_Model):
     id: str = Field(pattern=GRADER_ID_PATTERN)
     type: Literal["llm-rubric"]
     provider: str
-    model: str = Field(pattern=r"\S")
+    model: str = Field(pattern=NOT_EMPTY_PATTERN)
     params: dict[str, JsonValue] = {}
     options: LlmRubricOptions
     gate: Gate | None = None
@@ -278,10 +281,18 @@ MAX_CASES_BYTES: Final = 16 * MIB
 MAX_DEPTH: Final = 64  # nested levels of a YAML file, and of one line of a cases file
 
 
-def read_text(path: Path, display: str, limit: int) -> str:
+_MISSING_CONFIG: Final = (
+    "Check the path of the config file, or make an example project with `evalpin init`."
+)
+
+
+def read_text(
+    path: Path, display: str, limit: int, missing: str = "Check the path in the config file."
+) -> str:
     """Read a UTF-8 file (a BOM is accepted). Raise ``ConfigError`` if it cannot be read.
 
     ``limit`` is the largest permitted size in bytes. No more than this and one byte is read.
+    ``missing`` says what to do if there is no file.
     """
     try:
         with path.open("rb") as file:
@@ -294,7 +305,7 @@ def read_text(path: Path, display: str, limit: int) -> str:
         message = "the path is a directory, not a file. Check the path of the config file."
         raise ConfigError([ConfigIssue(display, "", message)]) from exc
     except (FileNotFoundError, NotADirectoryError) as exc:
-        message = "the file does not exist. Check the path of the config file."
+        message = f"the file does not exist. {missing}"
         raise ConfigError([ConfigIssue(display, "", message)]) from exc
     except OSError as exc:
         message = f"the file cannot be read ({exc.strerror}). Check the permissions of the file."
@@ -489,13 +500,16 @@ def _key_text(node: yaml.Node) -> str:
 
 
 def load_yaml(text: str, display: str) -> object:
-    """Parse YAML text with the strict rules. Raise ``ConfigError`` for a bad file."""
+    """Parse YAML text with the strict rules. Raise ``ConfigError`` for a bad file.
+
+    The errors of PyYAML show a part of the line, and a key can be in it. So they are not the cause.
+    """
     try:
         return yaml.load(text, Loader=_StrictLoader)  # noqa: S506  # SafeLoader subclass
     except _StrictError as exc:
         mark = exc.problem_mark
         where = f"line {mark.line + 1}, column {mark.column + 1}: " if mark is not None else ""
-        raise ConfigError([_issue(display, "", f"{where}{exc.problem}")]) from exc
+        raise ConfigError([_issue(display, "", f"{where}{exc.problem}")]) from None
     except yaml.YAMLError as exc:
         if isinstance(exc, yaml.MarkedYAMLError) and exc.problem_mark is not None:
             mark = exc.problem_mark
@@ -503,11 +517,11 @@ def load_yaml(text: str, display: str) -> object:
         else:
             detail = str(exc).splitlines()[0] if str(exc) else "unknown error"
         message = f"the file is not valid YAML: {detail}. Correct the YAML syntax."
-        raise ConfigError([_issue(display, "", message)]) from exc
+        raise ConfigError([_issue(display, "", message)]) from None
     except (ValueError, OverflowError) as exc:
         first = str(exc).splitlines()[0] if str(exc) else "unknown error"
         message = f"the file is not valid YAML: {first}. Correct the YAML syntax."
-        raise ConfigError([_issue(display, "", message)]) from exc
+        raise ConfigError([_issue(display, "", message)]) from None
 
 
 def format_loc(loc: tuple[int | str, ...]) -> str:
@@ -550,8 +564,23 @@ def _keys_at(kind: Any, loc: Sequence[int | str]) -> list[str]:
     return list(kind.model_fields)
 
 
+_NAME_RULE: Final = "Use only a to z, 0 to 9, {} (no capital letters), {} characters at most. {}"
+_PATTERN_RULES: Final = {
+    PROVIDER_ID_PATTERN: _NAME_RULE.format('"_", and "-"', 40, "Start with a letter."),
+    SUITE_NAME_PATTERN: _NAME_RULE.format('and "-"', 40, "Start with a letter."),
+    GRADER_ID_PATTERN: _NAME_RULE.format('and "-"', 40, "Start with a letter."),
+    CASE_ID_PATTERN: _NAME_RULE.format('"_", and "-"', 80, "Start with a letter or a digit."),
+    NOT_EMPTY_PATTERN: "the text is empty. Write a text.",
+}
+
+
 def _problem(model: type[BaseModel], err: ErrorDetails) -> str:
-    """Return the text of a schema error. An unknown key gets the nearest valid key as a hint."""
+    """Return the text of a schema error.
+
+    An unknown key gets the nearest valid key as a hint. A pattern gets its rule in words.
+    """
+    if err["type"] == "string_pattern_mismatch":
+        return _PATTERN_RULES.get(err["ctx"]["pattern"], err["msg"])
     if err["type"] != "extra_forbidden":
         return err["msg"]
     *parent, key = err["loc"]
@@ -795,7 +824,7 @@ def _load_checked(path: Path) -> tuple[LoadedConfig, list[ConfigIssue], list[_Su
             "the path has a symbolic link that leaves the git checkout. Use a file in the checkout."
         )
         raise ConfigError([_issue(display, "", message)])
-    data = load_yaml(read_text(path, display, MAX_CONFIG_BYTES), display)
+    data = load_yaml(read_text(path, display, MAX_CONFIG_BYTES, _MISSING_CONFIG), display)
     if not isinstance(data, dict):
         message = 'the config must be a YAML mapping with the key "version".'
         raise ConfigError([_issue(display, "", message)])
@@ -828,9 +857,6 @@ def load_config(path: Path) -> LoadedConfig:
     if issues:
         raise ConfigError(issues)
     return loaded
-
-
-CASE_ID_PATTERN: Final = r"^[a-z0-9][a-z0-9_-]{0,79}$"
 
 
 class Case(_Model):

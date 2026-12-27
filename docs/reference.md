@@ -34,9 +34,14 @@ flags with `--help`.
 | Flag | Default | Meaning |
 |------|---------|---------|
 | `--version` | None | Print the version and stop. |
+| `-v, --verbose` | Off | Print the Python traceback of an error after its message. Write the flag before the command, for example `evalpin --verbose check`. |
 | `--help` | None | Print the help and stop. Each command has this flag too. |
 
 Write the full name of a flag. A short form such as `--conf` is an error (exit 2).
+
+The traceback goes to stderr. Each of its lines starts with a bar (`|`). evalpin replaces each API key that it
+loaded with `***`. For an error in a file, the traceback shows the name of the field and not its value. But it
+can have file paths and text of your cases, so read it before you publish it.
 
 ### evalpin check
 
@@ -69,7 +74,9 @@ The output has these parts, in this order:
 
 A script can use the exit code, the line that starts with `result:`, and the
 [JSON report](#json-report). The other lines are for people, and
-they can change in each version.
+they can change in each version. `check` writes the reports and the score file after the line `result:`. If it
+cannot write one of them, the exit code is 2, also if the line has a different code. So if the two disagree,
+use the exit code.
 
 The place of the output sets its form. Each form has the same result and the same last line:
 
@@ -393,7 +400,8 @@ The output has these parts:
 - The last line, for example `result: exit 4 BUDGET_EXCEEDED (3 of 10 recordings written, 3 calls, $0.0004)`.
   The recordings that a stopped run wrote stay. An error goes to stderr. If an error occurs before the
   first part, there is no last line. After `--dry-run` the line is, for example,
-  `result: exit 0 OK (dry run, 10 calls, at most $0.0039 with no retry)`.
+  `result: exit 0 OK (dry run, 10 calls, at most $0.0039 with no retry)`. If there is nothing to record, it is, for
+  example, `result: exit 0 OK (10 recordings are fresh, 0 calls, $0.00)`.
 
 In a terminal with color, one line shows the current call and the cost, and each suite has one row. The
 table with the forms of the output is in [evalpin check](#evalpin-check), and it also applies to `record`.
@@ -700,6 +708,8 @@ HTTP 401, a timeout, or a failed connection, the run stops with exit 5.
 
 - A retry can cost money. An attempt with a 5xx error adds its worst-case cost, because the provider can bill it. An
   attempt with HTTP 429 adds 0.
+- A timeout or a failed connection also adds the worst-case cost of the call. `record` cannot know if the provider got
+  the request.
 - The highest possible cost at the start does not include retries. But the two caps apply to all attempts together.
   `record` looks at them before each wait. If a cap does not permit the next attempt, the run stops at once (exit 4).
 - To turn retries off, set `retries: 0`.
@@ -1157,7 +1167,7 @@ All numbers in this file are integers. The keys are sorted, and the indent is 2 
 | 3 | `STALE` | `check` | A recording is stale or missing, or the score file does not match the recordings. Do the step after `next:` in the output, and commit the result. |
 | 4 | `BUDGET_EXCEEDED` | `record` | The worst-case cost is above the spend cap, or the run reached the spend cap or the call cap. With `--all`: the call cap is below the number of cases and grades. |
 | 5 | `PROVIDER_ERROR` | `record` | A call failed, also after its [retries](#retries), or evalpin cannot store the reply. A reply cannot be stored if it has a lone surrogate (one half of a character). A low output limit can cause this. |
-| 70 | `INTERNAL_ERROR` | `check`, `record` | evalpin has a bug. The message shows where to report it. |
+| 70 | `INTERNAL_ERROR` | `check`, `record` | evalpin has a bug. The message shows where to report it. Add the output of `--verbose` to your report. |
 | 130 | None | `check`, `record` | You stopped the run with Ctrl-C. |
 
 If more than one condition occurs, evalpin uses the first code in this order: 2, 70, 5, 4, 3, 1, 0.

@@ -302,15 +302,21 @@ def test_unknown_key_near_a_valid_key_has_a_hint(tmp_path: Path) -> None:
     )
 
 
+BAD_ID_LINE = (
+    'error: cases/c.jsonl: line 1: id: Use only a to z, 0 to 9, "_", and "-" '
+    "(no capital letters), 80 characters at most. Start with a letter or a digit."
+)
+
+
 @pytest.mark.parametrize("bad_id", ["Q-001", "-q", "_q", "", "q 1", "a" * 81])
 def test_bad_id(tmp_path: Path, bad_id: str) -> None:
     line = one_line(tmp_path, f'{{"id": "{bad_id}", "vars": {{}}}}\n')
-    assert line.startswith("error: cases/c.jsonl: line 1: id: String should match pattern ")
+    assert line == BAD_ID_LINE
 
 
 def test_id_with_dot(tmp_path: Path) -> None:
     line = one_line(tmp_path, '{"id": "q.001", "vars": {}}\n')
-    assert line.startswith("error: cases/c.jsonl: line 1: id: String should match pattern ")
+    assert line == BAD_ID_LINE
 
 
 def test_id_not_a_string(tmp_path: Path) -> None:
@@ -414,7 +420,7 @@ def test_missing_cases_file(tmp_path: Path) -> None:
     with pytest.raises(ConfigError) as exc_info:
         load_cases(tmp_path / "none.jsonl", "cases/none.jsonl", require_expected=False)
     assert exc_info.value.lines() == [
-        "error: cases/none.jsonl: the file does not exist. Check the path of the config file."
+        "error: cases/none.jsonl: the file does not exist. Check the path in the config file."
     ]
 
 

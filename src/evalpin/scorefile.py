@@ -64,7 +64,7 @@ _GraderId = Annotated[str, StringConstraints(pattern=GRADER_ID_PATTERN)]
 
 
 class _Model(BaseModel):
-    model_config = ConfigDict(strict=True, extra="forbid", frozen=True)
+    model_config = ConfigDict(strict=True, extra="forbid", frozen=True, hide_input_in_errors=True)
 
 
 class GateEntry(_Model):
@@ -238,7 +238,10 @@ def _metric_differences(label: str, committed: MetricEntry, calculated: MetricEn
     lines: list[str] = []
     for field in ("case_count", "gate", "grader_fingerprint", "score_e4"):
         old, new = getattr(committed, field), getattr(calculated, field)
-        if old != new:
+        if old != new and field == "grader_fingerprint":
+            # Two hashes say nothing to a reader.
+            lines.append(f"{label}: the file has the scores of a different grader config")
+        elif old != new:
             name = field
             if field == "gate":
                 old, new = _gate_text(committed.gate), _gate_text(calculated.gate)
