@@ -124,7 +124,7 @@ def test_python_dash_m_stdout_on_a_full_disk_exits_2(args: list[str], tmp_path: 
 
 
 def _script() -> Path:
-    script = Path(sys.executable).parent / "evalpin"
+    script = Path(sys.executable).parent / ("evalpin.exe" if sys.platform == "win32" else "evalpin")
     if not script.exists():
         pytest.skip("the evalpin console script is not installed next to the interpreter")
     return script
@@ -138,7 +138,7 @@ def test_console_script_prints_the_version_bytes() -> None:
         timeout=60,
     )
     assert result.returncode == 0, result.stderr
-    assert result.stdout == f"evalpin {version('evalpin')}\n".encode()
+    assert result.stdout == f"evalpin {version('evalpin')}{os.linesep}".encode()
 
 
 def test_console_script_unknown_command_exits_2() -> None:

@@ -5,7 +5,7 @@ import errno
 import os
 import secrets
 import stat
-from collections.abc import Collection, Iterable
+from collections.abc import Callable, Collection, Iterable
 from pathlib import Path
 from typing import Final
 
@@ -60,6 +60,52 @@ def refuse_symlinks(path: Path) -> None:
             raise _link_error(part)
 
 
+def _open_and_compare(
+    path: Path, flags: int, refuse_links: Callable[[], None], *, needs_number: bool
+) -> int:
+    """Open a file on Windows, which has no ``O_NOFOLLOW``. Refuse it if the path has a link.
+
+    This is for links that are in the path before evalpin starts. A program that changes the path
+    during this function can defeat it. The second look and the comparison find one change, but
+    not each order of changes: ``lstat`` follows links in the folders of the path. A refused file
+    keeps its text, because the open call does not remove it, but an empty new file can stay.
+    """
+    refuse_links()
+    try:
+        fd = os.open(path, flags, 0o666)
+    except OSError:
+        refuse_links()  # only for a better message
+        raise
+    try:
+        refuse_links()
+        _refuse_other_file(fd, path, needs_number=needs_number)
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def _refuse_other_file(fd: int, path: Path, *, needs_number: bool) -> None:
+    """Raise ``ChangedPathError`` if the open file is not the file at the path.
+
+    Some file systems give the number 0 for each file, so two different files look equal. With
+    ``needs_number``, that is an error too.
+    """
+    opened, at_path = os.fstat(fd), None
+    with contextlib.suppress(OSError):  # there is no file at the path now
+        at_path = path.lstat()
+    if at_path is not None and stat.S_ISCHR(opened.st_mode) and stat.S_ISCHR(at_path.st_mode):
+        return  # a device such as NUL, which has the file number 0
+    if not opened.st_ino:
+        if not needs_number:
+            return
+        raise ChangedPathError(
+            errno.ENOTSUP, "The file system gives no file number, so evalpin cannot compare"
+        )
+    if at_path is None or not os.path.samestat(opened, at_path):
+        raise ChangedPathError(errno.EBUSY, "The path changed while evalpin opened the file")
+
+
 def read_bytes_nofollow(path: Path, limit: int | None = None) -> bytes:
     """Read a regular file under ``.evalpin/`` and never follow a symbolic link.
 
@@ -67,18 +113,24 @@ def read_bytes_nofollow(path: Path, limit: int | None = None) -> bytes:
 
     A symbolic link raises ``ConfigError`` (exit 2). Any other file that is not a regular
     file (a folder, a FIFO, a device) raises ``OSError``, so the caller treats it as an
-    unreadable file. ``O_NONBLOCK`` stops a FIFO from blocking the open call.
+    unreadable file. ``O_NONBLOCK`` stops a FIFO from blocking the open call. The protection is
+    weaker on Windows: see ``_open_and_compare``.
     """
     refuse_symlinks(path)
     flags = (
         os.O_RDONLY
-        | getattr(os, "O_NOFOLLOW", 0)
+        | _NO_FOLLOW
         | getattr(os, "O_NONBLOCK", 0)
         | getattr(os, "O_CLOEXEC", 0)
         | getattr(os, "O_BINARY", 0)  # Windows
     )
     try:
-        fd = os.open(path, flags)
+        if _NO_FOLLOW:
+            fd = os.open(path, flags)
+        else:
+            # A refused recording costs a new call in each run. So the number 0 is permitted here,
+            # and only the two looks for links protect the read.
+            fd = _open_and_compare(path, flags, lambda: refuse_symlinks(path), needs_number=False)
     except OSError as exc:
         if exc.errno == errno.ELOOP:
             raise _link_error(path) from exc
@@ -99,6 +151,21 @@ def read_bytes_nofollow(path: Path, limit: int | None = None) -> bytes:
 _MAX_LINKS: Final = 40
 
 
+def _short_form(target: str) -> str:
+    r"""Return an absolute path of Windows with no ``\\?\`` before it."""
+    if target.startswith("\\\\?\\UNC\\"):
+        return "\\\\" + target[8:]
+    if target.startswith("\\\\?\\") and target[5:6] == ":":
+        return target[4:]
+    return target
+
+
+def _link_target(link: Path) -> Path:
+    """Return the target of a link. Windows gives the long form of an absolute target."""
+    target = link.readlink()
+    return Path(_short_form(str(target))) if os.name == "nt" else target
+
+
 def with_links(root: Path, relative: str) -> list[str]:
     """Return each symbolic link on the way to the file, then the real file. Relative to ``root``.
 
@@ -114,7 +181,7 @@ def with_links(root: Path, relative: str) -> list[str]:
         step = current.parent if part == ".." else current / part
         if _is_link(step):
             found.append(step)
-            parts.extend(reversed(step.readlink().parts))
+            parts.extend(reversed(_link_target(step).parts))
         else:
             current = step
     return [
@@ -170,8 +237,8 @@ def refuse_link_to_config(config: Path, action: str) -> None:
     link = link_in_checkout(config.parent)
     if link is not None:
         raise UsageError(
-            f"cannot {action} with the config {config}",
-            why=f"{link} is a symbolic link, and a pull request can add such a link",
+            f"cannot {action} with the config {config.as_posix()}",
+            why=f"{link.as_posix()} is a symbolic link, and a pull request can add such a link",
             fix="Use a path with no link.",
         )
 
@@ -186,6 +253,10 @@ class OutputLinkError(RefusedOutputError):
     """The path of an output file has a symbolic link that a pull request can add."""
 
     fix = "Delete the link, or use a path with no link."
+
+
+class ChangedPathError(RefusedOutputError):
+    """The open file is perhaps not the file at the path. Windows only, for output and input."""
 
 
 _FOLDER_FLAGS: Final = (
@@ -249,7 +320,7 @@ def _enter_pull_request(path: Path, folders: Iterable[Path]) -> tuple[Path, list
             # A link such as /proc/self/fd/1 is an open file, and its text is not always a path.
             if links > _MAX_LINKS or (not parts and current.is_relative_to(_PROC)):
                 return None
-            target = step.readlink()
+            target = _link_target(step)
             if target.is_absolute():
                 current = Path(target.anchor)
             parts.extend(reversed(target.parts[1:] if target.is_absolute() else target.parts))
@@ -286,7 +357,7 @@ def link_in_checkout(folder: Path) -> Path | None:
     except OSError:  # the read of the config gives the error
         return None
     raise UsageError(
-        f"cannot follow the path {folder}",
+        f"cannot follow the path {folder.as_posix()}",
         why=f"It leaves a git checkout more than {_MAX_LINKS} times, for example because of a "
         "loop of symbolic links",
         fix="Use a path with no link.",
@@ -320,7 +391,7 @@ def leaves_checkout(path: Path) -> bool:
 
 def _output_link_error(link: Path) -> OutputLinkError:
     return OutputLinkError(
-        errno.ELOOP, f"{link} is a symbolic link, and a pull request can add such a link"
+        errno.ELOOP, f"{link.as_posix()} is a symbolic link, and a pull request can add such a link"
     )
 
 
@@ -346,45 +417,6 @@ def _refuse_output_link(folder: Path, parts: Iterable[str]) -> None:
             raise _output_link_error(folder)
 
 
-def _refuse_other_file(fd: int, path: Path) -> None:
-    """Raise ``RefusedOutputError`` if the open file is not the file at the path."""
-    opened, at_path = os.fstat(fd), None
-    with contextlib.suppress(OSError):  # there is no file at the path now
-        at_path = path.lstat()
-    if at_path is not None and stat.S_ISCHR(opened.st_mode) and stat.S_ISCHR(at_path.st_mode):
-        return  # a device such as NUL, which has the file number 0
-    if not opened.st_ino:  # then two different files look equal
-        raise RefusedOutputError(
-            errno.ENOTSUP, "The file system gives no file number, so evalpin cannot compare"
-        )
-    if at_path is None or not os.path.samestat(opened, at_path):
-        raise RefusedOutputError(errno.EBUSY, "The path changed while evalpin opened the file")
-
-
-def _open_and_compare(folder: Path, parts: list[str]) -> int:
-    """Open the output file on Windows. Refuse it if a part of the path is a link.
-
-    This is for links that are in the path before evalpin starts. A program that changes the path
-    during this function can defeat it. The second look and the comparison find one change, but
-    not each order of changes: ``lstat`` follows links in the folders of the path. A refused file
-    keeps its text, because the open call does not remove it, but an empty new file can stay.
-    """
-    path = folder.joinpath(*parts)
-    _refuse_output_link(folder, parts)
-    try:
-        fd = os.open(path, _OUTPUT_FLAGS, 0o666)
-    except OSError:
-        _refuse_output_link(folder, parts)  # only for a better message
-        raise
-    try:
-        _refuse_output_link(folder, parts)
-        _refuse_other_file(fd, path)
-    except BaseException:
-        os.close(fd)
-        raise
-    return fd
-
-
 def open_output(path: Path, project: Path) -> int:
     """Open the output file of a flag or a variable to append, and return the descriptor.
 
@@ -404,7 +436,12 @@ def open_output(path: Path, project: Path) -> int:
             return os.open(path, _OUTPUT_FLAGS, 0o666)
         folder, parts = entered
     if not _HAS_DIR_FD:
-        return _open_and_compare(folder, parts)
+        return _open_and_compare(
+            folder.joinpath(*parts),
+            _OUTPUT_FLAGS,
+            lambda: _refuse_output_link(folder, parts),
+            needs_number=True,
+        )
     fd = os.open(folder, _FOLDER_FLAGS)
     try:
         for part in parts[:-1]:

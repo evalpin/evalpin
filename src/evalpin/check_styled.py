@@ -132,9 +132,13 @@ def _stale_headline(result: CheckResult) -> tuple[str, str]:
     if not stale and not missing:
         return "The score file does not agree with the recordings.", "Record again."
     if not stale:
-        return f"{count(missing, 'case has', 'cases have')} no recording.", "Record again."
-    cases = sum(suite.case_count for suite in result.suites)
-    title = f"{stale} of {count(cases, 'recording')} {'is' if stale == 1 else 'are'} stale"
+        if any(suite.judges for suite in result.suites):
+            title = f"{count(missing, 'recording is', 'recordings are')} missing."
+        else:
+            title = f"{count(missing, 'case has', 'cases have')} no recording."
+        return title, "Record again."
+    total = sum(suite.recording_count for suite in result.suites)
+    title = f"{stale} of {count(total, 'recording')} {'is' if stale == 1 else 'are'} stale"
     title += f", and {missing} {'is' if missing == 1 else 'are'} missing." if missing else "."
     edited = sum(item.reason == EDITED_BY_HAND for item in result.stale)
     if edited:

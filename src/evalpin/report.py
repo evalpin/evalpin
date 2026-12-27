@@ -318,13 +318,13 @@ def _is_output(info: os.stat_result, output: int | None) -> bool:
 
 
 def _is_summary(info: os.stat_result, path: Path, summary: str) -> bool:
-    """Return whether ``path``, a file with ``info``, is the job summary."""
+    """Return whether ``path``, an open file with ``info``, is the job summary."""
     if not summary:
         return False
     try:
-        if info.st_ino:
-            return os.path.samestat(info, Path(summary).stat())
-        return os.path.realpath(path) == os.path.realpath(summary)
+        if os.path.realpath(path) == os.path.realpath(summary):
+            return True
+        return info.st_ino != 0 and os.path.samestat(info, Path(summary).stat())
     except (OSError, ValueError):  # there is no such file
         return False
 
@@ -380,19 +380,29 @@ def write_file(
         if isinstance(exc, paths.RefusedOutputError):
             fix = exc.fix
         raise errors.UsageError(
-            f"cannot write the report {one_line(str(path))}",
+            f"cannot write the report {one_line(path.as_posix())}",
             why=one_line(exc.strerror or type(exc).__name__),
             fix=fix,
         ) from None
 
 
 def keeps_text(path: Path, summary: str, output: int | None) -> bool:
-    """Return whether a report at ``path`` replaces no text of the file."""
+    """Return whether a report at ``path`` replaces no text of the file.
+
+    This opens the file, because on macOS ``stat`` of ``/dev/stdout`` does not give the numbers of
+    the open file. It does not open a pipe: the reader would see an end.
+    """
     try:
-        info = path.stat()
-        return _is_output(info, output) or _is_summary(info, path, summary)
-    except (OSError, ValueError):  # there is no such file
+        if not path.is_file():
+            return False
+        fd = os.open(path, os.O_WRONLY)
+    except (OSError, ValueError):
         return False
+    try:
+        info = os.fstat(fd)
+        return _is_output(info, output) or _is_summary(info, path, summary)
+    finally:
+        os.close(fd)
 
 
 def deliver(

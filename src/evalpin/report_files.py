@@ -101,7 +101,7 @@ def _refused(flag: str, what: str) -> CliUsageError:
 
 def _kept(path: Path) -> str:
     return (
-        f"warning: {one_line(str(path))} has no report: it is not an earlier report of evalpin, "
+        f"warning: {one_line(path.as_posix())} has no report: it is not an earlier report of evalpin, "
         "and evalpin did not read the config, so it can be a file of the project"
     )
 

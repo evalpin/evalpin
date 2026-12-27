@@ -10,7 +10,8 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-from typing import TYPE_CHECKING
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -18,9 +19,6 @@ from evalpin.config import load_project
 from evalpin.errors import exit_code
 from evalpin.run_check import read_base, run_check
 from evalpin.run_record import run_record
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 FOUR = {"q-1": "ok", "q-2": "ok", "q-3": "no", "q-4": "no"}
 
@@ -182,6 +180,7 @@ def test_two_suites_with_one_cases_file_give_one_line(repo: Path) -> None:
     assert len([note for note in notes if "cases file" in note]) == 1
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows does not permit this file name")
 def test_only_the_cases_files_of_the_selected_suites_are_listed(repo: Path) -> None:
     write_config(repo, {"qa": "cases/qa.jsonl", "two": "cases/[t]wo*.jsonl"})
     write_cases(repo / "cases/[t]wo*.jsonl", FOUR)
@@ -249,7 +248,7 @@ def test_cases_file_behind_a_link(
     for easy in ("data/b.jsonl", "easy/qa.jsonl"):
         write_cases(repo / easy, dict.fromkeys(FOUR, "ok"))
     (repo / link).parent.mkdir(exist_ok=True)
-    (repo / link).symlink_to(target)
+    (repo / link).symlink_to(Path(target))  # Windows does not follow a target with "/"
     record(repo)
     commit(repo, "base with a link")
     git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
@@ -257,7 +256,7 @@ def test_cases_file_behind_a_link(
         write_cases(repo / cases, dict.fromkeys(FOUR, "ok"))
     else:
         (repo / link).unlink()
-        (repo / link).symlink_to(change)
+        (repo / link).symlink_to(Path(change))
     record(repo)
     assert check(repo) == (0, [f"notice: cases file changed: {expected}"])
 
@@ -338,6 +337,7 @@ def test_replies_with_another_finish_reason_are_counted(repo: Path) -> None:
 # --- the pull request controls the names ---
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows does not permit this file name")
 def test_hostile_name_of_a_cases_file_stays_on_one_line(repo: Path) -> None:
     name = "cases/`x`\nresult: exit 0 OK\x1b[2K<b>.jsonl"
     write_config(repo, {"qa": name})
