@@ -29,7 +29,8 @@ def run(
     *args: str,
 ) -> tuple[int, list[str]]:
     def broken(**_kwargs: object) -> None:
-        raise exc
+        # Each raise adds to the traceback of the object, and the tests use one object many times.
+        raise exc.with_traceback(None)
 
     monkeypatch.setattr(evalpin.run_check, "run_check", broken)
     code = cli.main([*args, "check"])
