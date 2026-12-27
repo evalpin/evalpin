@@ -238,7 +238,12 @@ def _metric_differences(label: str, committed: MetricEntry, calculated: MetricEn
     lines: list[str] = []
     for field in ("case_count", "gate", "grader_fingerprint", "score_e4"):
         old, new = getattr(committed, field), getattr(calculated, field)
-        if old != new:
+        if old != new and field == "grader_fingerprint":
+            # Two hashes say nothing to a reader.
+            lines.append(
+                f"{label}: the config of the grader changed after these scores were written"
+            )
+        elif old != new:
             name = field
             if field == "gate":
                 old, new = _gate_text(committed.gate), _gate_text(calculated.gate)

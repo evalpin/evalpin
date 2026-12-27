@@ -73,6 +73,7 @@ from evalpin.recordings import (
     write_recording,
 )
 from evalpin.run_check import (
+    GRADE_FIX,
     PreparedCase,
     PreparedGrade,
     evaluate,
@@ -888,7 +889,7 @@ def _no_valid_grades(
         cause=cause,
         why=f"grades {path_list(invalid)}; the last problem: {cause.problem}",
         fix=(
-            "Raise max_tokens of the grader, change the rubric, or remove the case. "
+            f"{GRADE_FIX} "
             f"Then run record again{' without --all' if plan.replace_all else ''}. "
             "It asks for these grades again, and you pay for each answer."
         ),

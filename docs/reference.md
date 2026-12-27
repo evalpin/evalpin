@@ -67,7 +67,8 @@ The output has these parts, in this order:
 
 A script can use the exit code, the line that starts with `result:`, and the
 [JSON report](#json-report). The other lines are for people, and
-they can change in each version.
+they can change in each version. `check` writes the reports after the line `result:`. If it cannot write a
+report, the exit code is 2, also if the line has a different code. So if the two disagree, use the exit code.
 
 The place of the output sets its form. Each form has the same result and the same last line:
 

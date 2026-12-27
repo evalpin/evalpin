@@ -39,9 +39,13 @@ MAX_REASON: Final = 120
 # blocks than this, of one suite and with the same changed fields, become one block.
 MAX_BLOCKS: Final = 3
 
+_THEN_RECORD: Final = "Then run `evalpin record`, and commit the files in .evalpin/."
 GATE_HINT: Final = (
-    "Correct the prompt, the model settings, or a wrong `expected` text. "
-    "Then run `evalpin record`, and commit the files in .evalpin/."
+    f"Correct the prompt, the model settings, or a wrong `expected` text. {_THEN_RECORD}"
+)
+JUDGE_GATE_HINT: Final = (
+    "Correct the prompt, the model settings, the rubric, or a wrong `expected` text. "
+    f"{_THEN_RECORD}"
 )
 
 GRADE_HINT: Final = "`check` cannot find an edited grade. To check them, run `evalpin record --all` in a trusted place."
@@ -122,7 +126,14 @@ def plain_lines(result: CheckResult) -> list[str]:
 
 def next_step(result: CheckResult) -> str | None:
     """Return what the author of the change must do, or ``None`` if the check passed."""
-    return result.fix or (GATE_HINT if result.findings.gate_failed else None)
+    if result.fix is not None or not result.findings.gate_failed:
+        return result.fix
+    judged = any(
+        item.result == "FAIL" and item.metric.grader_id in suite.grades
+        for suite in result.suites
+        for item in suite.scored
+    )
+    return JUDGE_GATE_HINT if judged else GATE_HINT
 
 
 def result_text(result: CheckResult) -> str:
