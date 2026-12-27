@@ -852,7 +852,8 @@ def _new_scores(
         new
     ):
         return None, notes
-    notes.append(_notice("the new scores go to .evalpin/scores.json. Commit this file."))
+    text = "the new scores differ from .evalpin/scores.json"
+    notes.append(_notice(f"{text}. The last step of this run writes the file."))
     return new, notes
 
 

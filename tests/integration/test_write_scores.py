@@ -25,7 +25,10 @@ suites:
 GRADER = "{id: g, type: exact, gate: {min: 0.5}}"
 WRONG = "{id: g, type: exact, gate: {min: 0.4}}"
 HINT = "next: Run `evalpin check --write-scores`, then commit .evalpin/scores.json."
-WRITTEN = "notice: the new scores go to .evalpin/scores.json. Commit this file."
+WRITTEN = (
+    "notice: the new scores differ from .evalpin/scores.json. "
+    "The last step of this run writes the file."
+)
 KEPT = "notice: the score file keeps the old scores, because a recording is stale or missing (1): b"
 
 
