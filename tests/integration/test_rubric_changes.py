@@ -377,7 +377,7 @@ EXACT = """      - id: same
 def test_with_a_new_judge_a_new_reply_is_not_compared(
     repo: Callable[..., Repo], before: str, after: str, points: int, move: str
 ) -> None:
-    config = CONFIG.rstrip("\n") + "\n" + EXACT
+    config = CONFIG + EXACT
     project = repo({"q-1": Case(5, before)}, expected="yes", config=config)
     project.config = config.replace("model: judge-1", "model: judge-2")
     project.cases["q-1"] = Case(points, after)
@@ -390,13 +390,30 @@ def test_with_a_new_judge_a_new_reply_is_not_compared(
         assert "same result" not in text
 
 
-def test_one_new_judge_of_two_is_sufficient(repo: Callable[..., Repo]) -> None:
-    """The first judge gives equal points. The second one is new, so its old grade is not known."""
-    project = repo({"q-1": Case(3)})
-    judge = CONFIG[CONFIG.index("      - id: tone") :]
-    project.config = CONFIG.rstrip("\n") + "\n" + judge.replace("id: tone", "id: style")
-    project.cases["q-1"] = Case(3, "Hi.")
-    assert [x.move.value for x in project.result().reply_changes] == ["not compared"]
+@pytest.mark.parametrize(
+    ("points", "move"), [(3, "not compared"), (5, "not compared"), (1, "worse grade")]
+)
+@pytest.mark.parametrize("on_base", [False, True])
+def test_one_changed_judge_of_two_is_sufficient(
+    repo: Callable[..., Repo], points: int, move: str, on_base: bool
+) -> None:
+    """The first judge is the same. The second one is new on this branch, or it has new params."""
+    judge = CONFIG[CONFIG.index("      - id: tone") :].replace("id: tone", "id: style")
+    project = repo({"q-1": Case(3)}, config=CONFIG + judge if on_base else CONFIG)
+    project.config = CONFIG + judge.replace("temperature: 0", "temperature: 1")
+    project.cases["q-1"] = Case(points, "Hi.")
+    assert [x.move.value for x in project.result().reply_changes] == [move]
+
+
+def test_with_a_missing_grade_on_the_base_a_new_reply_is_not_compared(
+    repo: Callable[..., Repo],
+) -> None:
+    project = repo({"q-1": Case(5), "q-2": Case(3)})
+    (project.root / ".evalpin/recordings/qa/q-1.tone.json").unlink()
+    project.commit()
+    project.cases = {"q-1": Case(2, "Hi."), "q-2": Case(3, "Hi.")}
+    moves = {x.label: x.move.value for x in project.result().reply_changes}
+    assert moves == {"qa/q-1": "not compared", "qa/q-2": "same result"}
 
 
 def test_a_new_question_and_a_new_reply_are_compared(repo: Callable[..., Repo]) -> None:
