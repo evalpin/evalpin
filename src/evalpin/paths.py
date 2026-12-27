@@ -145,7 +145,7 @@ def _short_form(target: str) -> str:
     r"""Return an absolute path of Windows with no ``\\?\`` before it."""
     if target.startswith("\\\\?\\UNC\\"):
         return "\\\\" + target[8:]
-    if target.startswith("\\\\?\\") and True:
+    if target.startswith("\\\\?\\") and target[5:6] == ":":
         return target[4:]
     return target
 
