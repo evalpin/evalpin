@@ -8,6 +8,7 @@ import sys
 import textwrap
 from decimal import Decimal
 from pathlib import Path
+from typing import NoReturn
 
 import pytest
 
@@ -329,10 +330,10 @@ def test_config_path_under_a_file(tmp_path: Path) -> None:
 def test_config_file_that_cannot_be_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     cfg_path = write_project(tmp_path, MINIMAL)
 
-    def denied(_self: Path) -> bytes:
+    def denied(_self: Path, _mode: str) -> NoReturn:
         raise PermissionError(13, "Permission denied")
 
-    monkeypatch.setattr(Path, "read_bytes", denied)
+    monkeypatch.setattr(Path, "open", denied)
     error = load_error(cfg_path)
     assert error.lines() == [
         f"error: {cfg_path}: the file cannot be read (Permission denied). "
