@@ -3,6 +3,8 @@
 The grader [`llm-rubric`](reference.md#llm-rubric) asks a second model, the judge, to grade each reply. The rubric is
 the text that tells the judge what a good reply is. This page shows how to write one and how to test it.
 
+> Version 0.1.0 of evalpin does not have this grader. The page describes the `main` branch.
+
 Use [`exact` or `contains`](reference.md#graders) if one of them can find a wrong reply. They cost nothing, and they are
 always the same. Use a judge for a property that no fixed text shows, for example "the reply answers the question".
 
