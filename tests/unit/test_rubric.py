@@ -227,6 +227,32 @@ def test_pass_at_is_in_the_fingerprint_and_not_in_the_request() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"pass_at": 4},
+        {},
+        {"scale": 10, "pass_at": 10},
+        {"scale": 2, "pass_at": 2, "rubric": "e\u0301\r\nUse {scale} and {rubric}.\n"},
+        {"provider": FakeProviderConfig(type="fake"), "pass_at": 3},
+    ],
+)
+def test_a_recording_and_the_fingerprint_give_the_old_limit(changes: dict[str, Any]) -> None:
+    judge = grader(**changes)
+    material = json.loads(canonical_bytes(judge.key_material(judge.messages(CASE, REQUEST, REPLY))))
+    options = rubric.recorded_options(material)
+    found = rubric.find_limit(fingerprint(judge), "tone", options)
+    assert found == rubric.Limit(changes.get("pass_at"), changes.get("scale", 5))
+    assert rubric.find_limit(fingerprint(judge), "other", options) is None
+
+
+def test_a_recording_of_a_different_template_gives_no_options() -> None:
+    material = grader().key_material([Message("system", "Give a grade from 1 to 5.")])
+    assert rubric.recorded_options(material) is None
+    assert rubric.recorded_options(grader().key_material([])) is None
+    assert rubric.find_limit(fingerprint(grader()), "tone", None) is None
+
+
 NOT_ONE_OBJECT = "the answer is not one JSON object with no other text"
 NO_SCORE = '"score" is not an integer from 1 to 5'
 

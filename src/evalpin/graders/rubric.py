@@ -45,6 +45,30 @@ class Grade:
     reason: str | None
 
 
+@dataclass(frozen=True, slots=True)
+class Limit:
+    """The lowest grade that passes, if there is one, and the best grade."""
+
+    pass_at: int | None
+    scale: int
+
+    def change_from(self, old: "Limit") -> str:
+        """Return ``was 4, now 2``, or no text if nothing changed.
+
+        With a new scale, the same number is a different limit: ``was 4 of 5, now 4 of 10``.
+        """
+        if self == old or (self.pass_at is None and old.pass_at is None):
+            return ""
+        with_scale = self.scale != old.scale
+        return f"was {old.text(with_scale=with_scale)}, now {self.text(with_scale=with_scale)}"
+
+    def text(self, *, with_scale: bool = False) -> str:
+        """Return the value for a message."""
+        if self.pass_at is None:
+            return "not set"
+        return f"{self.pass_at} of {self.scale}" if with_scale else str(self.pass_at)
+
+
 class InvalidGradeError(Exception):
     """The judge gave no valid score. This is never the score 0. ``problem`` is one line."""
 
@@ -113,19 +137,6 @@ class LlmRubricGrader:
         limit: dict[str, JsonValue] = {} if self.pass_at is None else {"pass_at": self.pass_at}
         return {**judge, "rubric": self._rubric, "scale": self.scale, **limit}
 
-    def old_pass_at(self, fingerprint: str) -> str | None:
-        """Return the old ``pass_at`` as a text, or ``None`` if more than ``pass_at`` changed.
-
-        ``fingerprint`` is the one of the base. It is a hash, so this tries each possible value.
-        """
-        data = self.fingerprint_data()
-        data.pop("pass_at", None)
-        for old in (None, *range(2, self.scale + 1)):
-            options = data if old is None else {**data, "pass_at": old}
-            if grader_fingerprint(self.type_name, self.grader_id, options) == fingerprint:
-                return limit_text(old)
-        return None
-
     def grade(self, answer: str, reply: str) -> Grade:
         """Read the answer of the judge. Raise ``InvalidGradeError`` if it has no valid score.
 
@@ -158,9 +169,42 @@ class LlmRubricGrader:
         return Grade(points, score, reason if isinstance(reason, str) else None)
 
 
-def limit_text(pass_at: int | None) -> str:
-    """Return the value of ``pass_at`` for a message."""
-    return "not set" if pass_at is None else str(pass_at)
+def find_limit(
+    fingerprint: str, grader_id: str, options: Mapping[str, JsonValue] | None
+) -> Limit | None:
+    """Return the limit of the grader with this fingerprint, or ``None`` if it is not known.
+
+    ``options`` are those of the fingerprint. The fingerprint is a hash, so this tries each
+    possible ``pass_at``. An equal hash is the proof that all the options are right.
+    """
+    scale = None if options is None else options.get("scale")
+    if options is None or not isinstance(scale, int):
+        return None
+    data = {name: value for name, value in options.items() if name != "pass_at"}
+    for pass_at in (None, *range(2, scale + 1)):
+        tried = data if pass_at is None else {**data, "pass_at": pass_at}
+        if grader_fingerprint(LlmRubricGrader.type_name, grader_id, tried) == fingerprint:
+            return Limit(pass_at, scale)
+    return None
+
+
+def recorded_options(material: Mapping[str, JsonValue]) -> dict[str, JsonValue] | None:
+    """Return the options of the judge that made a recording, with no ``pass_at``.
+
+    The rubric and the scale are in the first message. ``None``: it is not from this template.
+    """
+    messages = material.get("messages")
+    first = messages[0] if isinstance(messages, list) and messages else None
+    system = first.get("content") if isinstance(first, dict) else None
+    head, _, tail = TEMPLATE.partition("{rubric}")
+    if not isinstance(system, str) or not system.startswith(head):
+        return None
+    judge = {name: v for name, v in material.items() if name not in ("messages", "key_version")}
+    for scale in range(2, 11):
+        end = tail.replace("{scale}", str(scale))
+        if system.endswith(end):
+            return {**judge, "rubric": system[len(head) : -len(end)], "scale": scale}
+    return None
 
 
 def _data_text(data: dict[str, JsonValue]) -> str:

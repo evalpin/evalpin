@@ -88,7 +88,8 @@ def test_the_same_request_with_different_points(
                 GradeChange("qa/q-1.tone", same, 3, grade(2)),
             ),
             files=3,
-        )
+        ),
+        old_judges={"qa/tone": now[0].prepared.material},
     )
 
 

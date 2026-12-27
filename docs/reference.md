@@ -277,7 +277,7 @@ the table are about the report, so they are only in the output, after the result
 | ``warning: no base score file at <path> on <ref>; `max_drop` is not checked`` | The base branch does not use evalpin yet, or the project folder has a new name. |
 | ``warning: <suite>/<grader>: no base score; `max_drop` is not checked`` | The suite or the grader is new, or it has a new name. |
 | `warning: <suite>/<grader>: grader changed; the scores are not comparable` | The type or the options of the grader changed. `max_drop` does not apply. |
-| `warning: <suite>/<grader>: grader changed (<parts>); the scores are not comparable` | The same for a [judge](#llm-rubric), with the parts that are different, for example `model` or `rubric or scale`. |
+| `warning: <suite>/<grader>: grader changed (<parts>); the scores are not comparable` | The same for a [judge](#llm-rubric), with the parts that are different, for example `model` or `rubric or scale`, and a new [`pass_at`](#llm-rubric) with its old value. |
 | `warning: <suite>/<grader>: the grader and <number> replies changed together; no comparison shows if the replies are worse` | Change the judge and the prompt in two pull requests. |
 | `warning: <suite>/<grader>: the grades come from <number> models: <names>` | The model names are those of the provider. The `model` of the judge can be an alias, and the provider can move it. |
 | `warning: <suite>/<grader>: <number> grades come from a different model than on the base: was <name>, now <name>` | The scores are perhaps not comparable. |
@@ -939,8 +939,12 @@ grader and the prompt in two pull requests.
 
 The judge does not see `pass_at`. So a change of `pass_at` makes no recording stale, and it costs nothing: run
 `evalpin record` to write the new scores. But it changes the fingerprint, so `max_drop` does not apply in that pull
-request. The warning about the changed grader shows the old and the new value. If a different part of the grader
-changed too, the warning does not name `pass_at`.
+request. The warning about the changed grader shows the old and the new value, also if a different part of the grader
+changed too: `grader changed (params; pass_at: was 4, now 2)`. With a new scale, it shows both limits as
+`was 4 of 5, now 4 of 10`. evalpin finds the old value with the recordings of the grades on the base branch. If no
+recording fits, the warning says that the old value is not known. But if the pull request removes `pass_at` and changes a
+different part, and no recording fits, no text shows the removal. This can make the gate weaker too: the grade 3 of 5
+gives 0 with `pass_at: 4`, and 0.5 without it.
 
 Update evalpin in CI before you use `pass_at`. A version that does not know it stops with exit 2.
 

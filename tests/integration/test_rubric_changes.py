@@ -756,14 +756,72 @@ def test_a_new_pass_at_makes_nothing_stale_and_the_warning_has_both_values(
     ]
 
 
-def test_if_more_than_pass_at_changed_the_warning_does_not_name_it(
+@pytest.mark.parametrize(
+    ("change", "part"),
+    [
+        (("temperature: 0", "temperature: 0.1"), "params"),
+        (("model: judge-1", "model: judge-2"), "model"),
+        (("polite.", "short."), "rubric or scale"),
+        (("api.example.com", "other.example.com"), "base_url"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("old", "new", "text"),
+    [
+        (4, 2, "; pass_at: was 4, now 2"),
+        (4, None, "; pass_at: was 4, now not set"),
+        (None, 3, "; pass_at: was not set, now 3"),
+        (4, 4, ""),
+        (None, None, ""),
+    ],
+)
+def test_a_different_change_of_the_judge_does_not_hide_a_new_pass_at(
     repo: Callable[..., Repo],
+    change: tuple[str, str],
+    part: str,
+    old: int | None,
+    new: int | None,
+    text: str,
 ) -> None:
-    """No fingerprint is equal then."""
-    project = repo({"q-1": Case(5)}, config=pass_at(4))
-    project.config = pass_at(2).replace("judge-1", "judge-2")
+    project = repo({"q-1": Case(2), "q-2": Case(2)}, config=pass_at(old))
+    project.config = pass_at(new).replace(*change)
     assert grader_warnings(project) == [
-        "warning: qa/tone: grader changed (model); the scores are not comparable"
+        f"warning: qa/tone: grader changed ({part}{text}); the scores are not comparable"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "text"),
+    [
+        (4, 2, "; pass_at: was 4 of 5, now 2 of 10"),
+        (4, 4, "; pass_at: was 4 of 5, now 4 of 10"),  # the same number is a weaker limit
+        (4, None, "; pass_at: was 4 of 5, now not set"),
+        (None, None, ""),
+    ],
+)
+def test_with_a_new_scale_the_warning_has_both_limits(
+    repo: Callable[..., Repo], old: int | None, new: int | None, text: str
+) -> None:
+    project = repo({"q-1": Case(3)}, config=pass_at(old))
+    project.config = pass_at(new).replace("scale: 5", "scale: 10")
+    assert grader_warnings(project) == [
+        f"warning: qa/tone: grader changed (rubric or scale{text}); the scores are not comparable"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("new", "parts"),
+    [(2, " (pass_at: now 2, the old value is not known)"), (None, "")],
+)
+def test_with_no_grade_on_the_base_the_old_pass_at_is_not_known(
+    repo: Callable[..., Repo], new: int | None, parts: str
+) -> None:
+    project = repo({"q-1": Case(3)}, config=pass_at(4))
+    (project.root / ".evalpin/recordings/qa/q-1.tone.json").unlink()
+    project.commit()
+    project.config = pass_at(new).replace("judge-1", "judge-2")
+    assert grader_warnings(project) == [
+        f"warning: qa/tone: grader changed{parts}; the scores are not comparable"
     ]
 
 
@@ -787,7 +845,7 @@ def test_pass_at_decides_the_score_and_the_low_grades(repo: Callable[..., Repo])
 
 
 def test_with_only_max_a_grade_that_passes_is_the_bad_one(repo: Callable[..., Repo]) -> None:
-    cases = {"q-1": Case(5), "q-2": Case(4), "q-3": Case(3)}
+    cases = {"q-1": Case(5), "q-2": Case(4), "q-3": Case(2)}
     lines = repo(cases, config=pass_at(4, "{max: 0.5}")).lines()
     at = next(i for i, line in enumerate(lines) if "2 of 3 grades are at pass_at or above:" in line)
     assert [line.split()[0] for line in lines[at + 1 : at + 3]] == ["q-1", "q-2"]
