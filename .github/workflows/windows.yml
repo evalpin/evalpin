@@ -31,6 +31,11 @@ env:
 jobs:
   # This job has the fixed examples of the request key (tests/unit/test_key_vectors.py).
   windows-test:
+    name: windows-test (${{ matrix.python-version }})
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.13", "3.14"]
     runs-on: windows-latest
     timeout-minutes: 15
     permissions:
@@ -42,7 +47,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: ${{ env.UV_VERSION }}
-          python-version: "3.13"
+          python-version: ${{ matrix.python-version }}
           enable-cache: true
           save-cache: ${{ github.ref == 'refs/heads/main' }}
       - run: uv sync --locked

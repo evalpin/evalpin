@@ -52,7 +52,8 @@ Bad:
 - On 2026-12-13 we did not know if Python 3.15 was available on the runners of GitHub. CI now runs the
   tests on 3.15, with a Python that uv installs or finds.
 - Added on 2026-12-27: CI also runs the tests on macOS, with Python 3.13 ([#46](https://github.com/evalpin/evalpin/issues/46)).
-  The tests on Windows ([#73](https://github.com/evalpin/evalpin/issues/73)) are planned.
+- Added on 2026-12-27: CI also runs the tests on Windows Server 2025 ([#73](https://github.com/evalpin/evalpin/issues/73)).
+  The unit tests use Python 3.13 and 3.14, and the integration tests use Python 3.13.
 
 ## Sources
 
