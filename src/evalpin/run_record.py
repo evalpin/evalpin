@@ -26,14 +26,13 @@ from evalpin.config import (
 from evalpin.errors import (
     BudgetExceeded,
     CliUsageError,
-    KeyMaterialError,
     LiveRulesError,
     ProviderFailure,
     UsageError,
     ensure_no_secret,
     register_secret,
 )
-from evalpin.keys import _prepare_str, build_key_material, request_key, sent_params
+from evalpin.keys import _prepare_str, sent_params
 from evalpin.ledger import (
     Ledger,
     StopReason,
@@ -43,7 +42,7 @@ from evalpin.ledger import (
     worst_case_cost,
 )
 from evalpin.messages import JsonValue, ProviderRequest, ProviderResponse, Usage
-from evalpin.paths import link_in_checkout, recording_path, score_file_path
+from evalpin.paths import link_in_checkout, score_file_path
 from evalpin.record_events import (
     CallDone,
     CallFailed,
@@ -65,8 +64,7 @@ from evalpin.recordings import (
     recording_bytes,
     write_recording,
 )
-from evalpin.render import make_environment, render_suite
-from evalpin.run_check import evaluate
+from evalpin.run_check import evaluate, prepare
 from evalpin.scoring import MetricScore
 
 if TYPE_CHECKING:
@@ -300,47 +298,31 @@ def _plan(
         (config_data.providers[files.suite.provider] for files in project.suites), environ
     )
     planned: list[_PlannedCall] = []
-    for files in project.suites:
-        suite = files.suite
-        provider_config = config_data.providers[suite.provider]
-        rendered = render_suite(make_environment(), files)
-        for case, messages in zip(files.cases, rendered, strict=True):
-            where = f"{suite.name}/{case.id}"
-            try:
-                material = build_key_material(suite, provider_config, messages)
-                key = request_key(material)
-            except KeyMaterialError as exc:
-                raise KeyMaterialError(
-                    f"{where}: the request cannot be used as key material",
-                    why=exc.why or exc.what,
-                ) from None
-            path = recording_path(project.loaded.root, suite.name, case.id)
-            # Also with --all: this read refuses a symbolic link before the first call.
-            status = classify(path, key)
-            if isinstance(status, Fresh) and not replace_all:
-                continue
-            # Send the values that the key hashes (the messages are normalized already). So two
-            # configs with the same key send the same text.
-            request = ProviderRequest(
-                model=_prepare_str(suite.model),
-                messages=messages,
-                params=sent_params(suite.params),
-                timeout_s=config_data.live.timeout_s,
+    for case in prepare(project):  # as in check, so both have the same request key
+        # Also with --all: this read refuses a symbolic link before the first call.
+        status = classify(case.path, case.request_key)
+        if isinstance(status, Fresh) and not replace_all:
+            continue
+        planned.append(
+            _PlannedCall(
+                suite=case.suite.name,
+                case_id=case.case.id,
+                provider_id=case.suite.provider,
+                provider_config=case.provider,
+                model=case.suite.model,
+                # Send the values that the key hashes (the messages are normalized already). So
+                # two configs with the same key send the same text.
+                request=ProviderRequest(
+                    model=_prepare_str(case.suite.model),
+                    messages=case.messages,
+                    params=sent_params(case.suite.params),
+                    timeout_s=config_data.live.timeout_s,
+                ),
+                material=case.material,
+                path=case.path,
+                display=case.path.relative_to(project.loaded.root).as_posix(),
             )
-            display = path.relative_to(project.loaded.root).as_posix()
-            planned.append(
-                _PlannedCall(
-                    suite.name,
-                    case.id,
-                    suite.provider,
-                    provider_config,
-                    suite.model,
-                    request,
-                    material,
-                    path,
-                    display,
-                )
-            )
+        )
     return _Plan(project=project, calls=planned, replace_all=replace_all)
 
 

@@ -129,6 +129,25 @@ jobs:
       - run: evalpin check --config examples/quickstart/evalpin.yaml
       - run: bash scripts/readme_commands.sh
 
+  docs-build:
+    # Builds the docs site. A warning, such as a broken link, is an error. Nothing is published.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: "3.13"
+          enable-cache: true
+          cache-suffix: docs
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+      - run: uv run --locked --only-group docs sphinx-build -W --keep-going -b html docs docs/_build/html
+
   dco:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
@@ -152,7 +171,7 @@ jobs:
   ci-result:
     # The one required check for the build jobs. A skipped or failed job counts as a failure.
     if: always()
-    needs: [lint, typecheck, test, integration, example-check]
+    needs: [lint, typecheck, test, integration, example-check, docs-build]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
