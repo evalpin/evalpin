@@ -321,7 +321,8 @@ def test_base_ref_with_no_score_file_has_a_warning(tmp_path: Path, minimum: str,
     assert exit_code(findings) == code
     assert "       max_drop 0.0500 is not checked: no base score" in lines
     assert [line for line in lines if line.startswith("warning: ")] == [
-        "warning: no base score file at .evalpin/scores.json on origin/main; `max_drop` is not checked"
+        "warning: no base score file at .evalpin/scores.json on origin/main; "
+        "`max_drop` and a weaker gate are not checked"
     ]
 
 
@@ -422,7 +423,7 @@ def test_missing_file_in_a_subfolder_names_the_full_path(tmp_path: Path) -> None
     _, lines = check(write_project(repo / SUB, {"qa": suite()}))
     assert (
         f"warning: no base score file at {SUB}/.evalpin/scores.json on origin/main; "
-        "`max_drop` is not checked"
+        "`max_drop` and a weaker gate are not checked"
     ) in lines
 
 

@@ -125,8 +125,8 @@ def test_a_slow_reply_on_the_base_is_a_notice_and_the_gate_decides(
     record_again(project, reply, "(a+)+$")  # fast for the new replies, slow for the old ones
     result = evalpin(project, "check", "--base-ref", "main")
     assert (result.returncode, result.stderr) == (code, "")
-    assert "3 replies changed from main" in result.stdout
-    lines = [line for line in result.stdout.splitlines() if "not compared" in line]
+    assert "3 replies changed from main: 3 not compared" in result.stdout
+    lines = [line for line in result.stdout.splitlines() if line.startswith("notice: qa/g:")]
     assert lines == [
         "notice: qa/g: the replies on the base are not compared: the pattern needs more than 2 s of "
         'CPU time at case "q-0"'

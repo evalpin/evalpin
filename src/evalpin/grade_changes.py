@@ -38,7 +38,8 @@ class Comparison:
     """The result for all suites.
 
     ``new_replies`` maps ``<suite>/<case>`` to the change of the score of each grader whose reply is
-    new, in steps. It is above 0 if the new reply is better. ``changed_parts`` maps ``<suite>/<grader>`` to what is different in the grader,
+    new, in steps. It is above 0 if the new reply is better. A grade with nothing to compare is not
+    in it. ``changed_parts`` maps ``<suite>/<grader>`` to what is different in the grader,
     and ``old_judges`` has the key material of one of its grades on the base.
     """
 
@@ -106,14 +107,13 @@ def compare(
         model = _model(item)
         if model is not None and match.model is not None and model != match.model:
             models.setdefault(metric, []).append((match.model, model))
-        if match.points == after.points:
-            continue
         change = GradeChange(
             prepared.label, match.cause, match.points, after, _lower_is_better(prepared)
         )
-        changes.append(change)
         if match.cause is GradeCause.NEW_REPLY:
             new_replies.setdefault(prepared.case.label, {})[grader] = change.gain
+        if change.delta:
+            changes.append(change)
     warnings += [
         f"{metric}: {count(len(pairs), 'grade comes', 'grades come')} from a different model than "
         f"on the base: was {quoted(pairs[0][0])}, now {quoted(pairs[0][1])}"

@@ -50,6 +50,7 @@ class Move(StrEnum):
 
     WORSE = "now wrong"
     WORSE_GRADE = "worse grade"  # only of a judge, so "wrong" is not true
+    NOT_COMPARED = "not compared"  # the new score can be worse, and nothing shows it
     OTHER = "same result"
     BETTER_GRADE = "better grade"
     BETTER = "now right"

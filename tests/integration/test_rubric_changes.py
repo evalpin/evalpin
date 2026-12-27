@@ -358,7 +358,45 @@ def test_a_new_expected_text_and_a_new_reply_are_not_comparable(
     project.cases["q-1"] = Case(5, "Hi.")
     lines = project.lines()
     assert part(lines)[1] == "1 grade has nothing to compare"
-    assert "1 reply changed from origin/main: 1 same result" in lines
+    assert "1 reply changed from origin/main: 1 not compared" in lines
+
+
+EXACT = """      - id: same
+        type: contains
+"""
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "points", "move"),
+    [
+        ("Hello.", "Hi.", 2, "not compared"),  # it can be worse, and nothing shows it
+        ("Hello.", "yes", 5, "not compared"),  # better for `contains`, but not known for the judge
+        ("yes", "Hi.", 5, "now wrong"),  # one worse score is sufficient
+    ],
+)
+def test_with_a_new_judge_a_new_reply_is_not_compared(
+    repo: Callable[..., Repo], before: str, after: str, points: int, move: str
+) -> None:
+    config = CONFIG.rstrip("\n") + "\n" + EXACT
+    project = repo({"q-1": Case(5, before)}, expected="yes", config=config)
+    project.config = config.replace("model: judge-1", "model: judge-2")
+    project.cases["q-1"] = Case(points, after)
+    result = project.result()
+    assert [change.move.value for change in result.reply_changes] == [move]
+    texts = [plain_lines(result), log_lines(result), terminal_lines(result, 100)]
+    pages = ["\n".join(lines) for lines in texts] + [report.render(result).decode("utf-8")]
+    for text in pages:
+        assert f"1 {move}" in text
+        assert "same result" not in text
+
+
+def test_one_new_judge_of_two_is_sufficient(repo: Callable[..., Repo]) -> None:
+    """The first judge gives equal points. The second one is new, so its old grade is not known."""
+    project = repo({"q-1": Case(3)})
+    judge = CONFIG[CONFIG.index("      - id: tone") :]
+    project.config = CONFIG.rstrip("\n") + "\n" + judge.replace("id: tone", "id: style")
+    project.cases["q-1"] = Case(3, "Hi.")
+    assert [x.move.value for x in project.result().reply_changes] == ["not compared"]
 
 
 def test_a_new_question_and_a_new_reply_are_compared(repo: Callable[..., Repo]) -> None:
