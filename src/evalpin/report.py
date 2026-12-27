@@ -41,6 +41,7 @@ from evalpin.stale import change_lines, crop
 
 SUMMARY_VARIABLE: Final = "GITHUB_STEP_SUMMARY"
 # GitHub refuses a job summary of more than 1 MiB for one step.
+TITLE: Final = "## evalpin check: "  # each report starts with it
 MAX_BYTES: Final = 500 * 1024
 # The sections of a report that is too long share this. The rest is for the titles and the fixed
 # text. No section can use all of it: many stale recordings must not hide the changed recordings.
@@ -220,7 +221,7 @@ def _render(result: CheckResult, lists: Mapping[str, Sequence[str]], limit: int 
         "| Result | Metric | Score | Base | Change | Needs | min | max_drop |\n"
         "|---|---|---|---|---|---|---|---|\n"
     )
-    parts = [f"## evalpin check: {result_text(result)}"]
+    parts = [f"{TITLE}{result_text(result)}"]
     if (step := next_step(result)) is not None:
         parts.append(f"**Next:** {step}")
     parts.append(header + section("metrics", None))
@@ -277,7 +278,7 @@ def error_facts(exc: Exception) -> tuple[errors.ExitCode, list[str]]:
 def render_error(exc: Exception) -> bytes:
     """Return the report of a run that stopped with an error: the code and the error lines."""
     code, lines = error_facts(exc)
-    title = f"## evalpin check: exit {int(code)} {code.name}"
+    title = f"{TITLE}exit {int(code)} {code.name}"
     data = _to_bytes(f"{title}\n\n{code_block(lines)}\n")
     if len(data) <= MAX_BYTES:
         return data

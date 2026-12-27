@@ -10,7 +10,6 @@ import os
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import NoReturn
 
 from evalpin import baseref, json_report, paths, report, scorefile
 from evalpin.check_result import (
@@ -35,7 +34,6 @@ from evalpin.config import (
 )
 from evalpin.errors import (
     BaseRefError,
-    CliUsageError,
     ConfigError,
     ConfigIssue,
     Findings,
@@ -57,6 +55,7 @@ from evalpin.recordings import (
     parse_recording,
 )
 from evalpin.render import make_environment, render_suite
+from evalpin.report_files import ReportFiles
 from evalpin.scoring import (
     GatedMetric,
     MetricScore,
@@ -531,64 +530,16 @@ def run_check(
     """
     env = os.environ if environ is None else environ
     summary = env.get(report.SUMMARY_VARIABLE, "")
-    # A path of the project gets no report, not even the one with this error.
-    wrong = ""
-    if report_md is not None and _is_project_file(report_md, config):
-        wrong, report_md = "--report-md", None
-    if report_json is not None and _is_project_file(report_json, config):
-        wrong, report_json = "--report-json", None
-    if report_json is not None:
-        _prepare_json(report_json, (report_md, summary), config.parent)
+    files = ReportFiles(config, report_md, report_json, summary)
     try:
-        if wrong:
-            _refuse_project_file(wrong)
+        files.refuse_own_files()
         ref = baseref.resolve_base_ref(base_ref, env)
-        return _check(config, suites, ref, report_md, report_json, summary, emit, form)
+        return _check(files, suites, ref, emit, form)
     except Exception as exc:
-        warnings = report.deliver_error(exc, report_md, summary, config.parent)
-        if report_json is not None:
-            warnings += json_report.deliver_error(exc, report_json, config.parent)
-        for warning in warnings:
+        for warning in files.write_error(exc):
             with contextlib.suppress(Exception):  # the first error can come from emit
                 emit(warning)
         raise
-
-
-def _is_project_file(path: Path, config: Path) -> bool:
-    """Return whether a report at ``path`` would replace the config or a file in ``.evalpin/``."""
-    real = Path(os.path.realpath(path))
-    if real == Path(os.path.realpath(config)):  # also if there is no config yet
-        return True
-    data = config.parent / paths.DATA_DIR
-    for part, own in ((real, config), *((folder, data) for folder in real.parents)):
-        with contextlib.suppress(OSError, ValueError):  # one of them does not exist
-            if part.samefile(own):  # also true for a hard link, and for a name in upper case
-                return True
-    return False
-
-
-def _refuse_project_file(flag: str) -> NoReturn:
-    raise CliUsageError(
-        f"the file of {flag} is the config or a file in {paths.DATA_DIR}/",
-        fix="Use a different path for the report.",
-    )
-
-
-def _prepare_json(path: Path, others: Iterable[Path | str | None], project: Path) -> None:
-    """Refuse the path of another report, and make an old report empty.
-
-    A run that is killed writes no report. An empty file is not JSON, so nobody can read the result
-    of an earlier run as the result of this run.
-    """
-    if any(other and os.path.realpath(other) == os.path.realpath(path) for other in others):
-        raise CliUsageError(
-            "the file of --report-json is also the file of the Markdown report",
-            fix="Use a different path for each report.",
-        )
-    # If this write fails, the write at the end fails too, and it reports the error.
-    with contextlib.suppress(OSError, UsageError):
-        if path.is_file():  # not a pipe: its reader would see an end here
-            report.write_file(b"", path, project)
 
 
 def collect(project: Project, suites: Sequence[str], ref: str | None) -> CheckResult:
@@ -630,16 +581,13 @@ def collect(project: Project, suites: Sequence[str], ref: str | None) -> CheckRe
 
 
 def _check(
-    config: Path,
+    files: ReportFiles,
     suites: Sequence[str],
     ref: str | None,
-    report_md: Path | None,
-    report_json: Path | None,
-    summary: str,
     emit: Callable[[str], None],
     form: Callable[[CheckResult], Iterable[str]],
 ) -> Findings:
-    project = load_project(config, suites=suites)
+    project = load_project(files.config, suites=suites, on_config=files.accept)
     result = collect(project, suites, ref)
     for line in form(result):
         emit(line)
@@ -647,15 +595,16 @@ def _check(
     warnings: list[str] = []
     root = project.loaded.root
     try:
-        if report_md is not None or summary:
-            warnings += report.deliver(report.render(result), report_md, summary, root)
+        if files.markdown is not None or files.summary:
+            data = report.render(result)
+            warnings += report.deliver(data, files.markdown, files.summary, root)
     except UsageError:  # the report file cannot be written
         raise
     except Exception as exc:
         warnings.append(report.bug_warning(exc))
     try:
-        if report_json is not None:
-            report.write_file(json_report.render(result), report_json, root)
+        if files.json is not None:
+            report.write_file(json_report.render(result), files.json, root)
     except UsageError:
         raise
     except Exception as exc:

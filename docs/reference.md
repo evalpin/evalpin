@@ -116,7 +116,11 @@ the wrong and the changed replies, the stale, missing, and changed recordings, a
 - If the environment variable `GITHUB_STEP_SUMMARY` is set, `check` also appends the report to that file.
   GitHub Actions sets the variable. If `check` cannot write this file, it prints a warning.
 - If the two files are the same, `check` appends the report one time.
-- If `check` stops with an error, the report shows the error. A wrong flag gives no report.
+- If `check` stops with an error, the report shows the error. A wrong flag gives no report, and an old report
+  stays.
+- A report never replaces a file of the project: the config, a prompt or cases file of a suite, or a file in
+  `.evalpin/`. This is exit 2. If `check` cannot read the config, it does not know these files. Then the report
+  replaces only an empty file or an earlier report. Another file does not change, and `check` prints a warning.
 - The lists of the output have a limit. The report has all wrong replies, all changed replies, each different
   change of the stale recordings, and all changed recordings. A list shows 20 items, and the others are
   below `<number> more`, which you can open.
@@ -192,10 +196,11 @@ An object of `changed_recordings` has the keys `path` and `change`. The value of
 `modified`, or `type changed`.
 
 - A text in the report can come from a file of a pull request. Do not run it, and escape it before you show it.
+- The report has the full text of each prompt that changed. Do not publish the report if the prompts are secret.
 - `check` replaces an existing file, and it does not write through a [symbolic link](#report) of a pull
   request. If it cannot write the file, it exits with 2.
-- `check` makes an old report empty when it starts. If something stops the run before the end, the file is
-  empty or not complete, and it is not valid JSON.
+- `check` makes an old report empty after it reads the config. If something stops the run after that, the file
+  is empty or not complete, and it is not valid JSON.
 - A wrong flag gives no report. The path of the Markdown report or of the job summary is a wrong flag here.
 
 ### Notices and warnings
@@ -888,7 +893,8 @@ Causes of exit 2:
 - A symbolic link in the path of `--config` leaves the git checkout. See [Config file](#config-file).
 - A path under `.evalpin/` is a symbolic link.
 - `check` cannot write the file of `--report-md` or `--report-json`, or its path has a [symbolic link](#report).
-- The file of `--report-md` or `--report-json` is the config or a file in `.evalpin/`. The file does not change.
+- The file of `--report-md` or `--report-json` is a file of the project: the config, a prompt or cases file of
+  a suite, or a file in `.evalpin/`. The file does not change.
 - A live run does not have all [necessary items](#live).
 - A request or a reply contains the API key.
 - `check` or `record` cannot write to the standard output, for example because the disk is full.

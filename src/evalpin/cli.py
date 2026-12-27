@@ -158,7 +158,10 @@ def check(
     ] = None,
     report_json: Annotated[
         Path | None,
-        typer.Option("--report-json", metavar="PATH", help="Write the JSON report."),
+        # On macOS, the write end of a pipe at /dev/stdout is not readable.
+        typer.Option(
+            "--report-json", metavar="PATH", help="Write the JSON report.", readable=False
+        ),
     ] = None,
 ) -> int:
     """Replay recordings, verify them, and apply the gate. This is the CI command."""

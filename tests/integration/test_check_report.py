@@ -32,6 +32,14 @@ suites:
     graders:
       - {id: exact-answer, type: exact, gate: {min: 0.5, max_drop: 0.1}}
 """
+OTHER_SUITE = """\
+  - name: other
+    provider: demo
+    model: fake-1
+    prompt: other/prompt.yaml
+    cases: other/cases.jsonl
+    graders: [{id: exact-answer, type: exact}]
+"""
 CASES = '{"id": "q-1", "vars": {}, "expected": "ok"}\n{"id": "q-2", "vars": {}, "expected": "ok"}\n'
 HOSTILE_NAMES = [
     "`<code><img src=x onerror=alert(1)>`.json",
@@ -426,9 +434,16 @@ def test_one_file_for_both_reports_is_exit_2_and_stays(
         ".evalpin/scores.json",
         ".evalpin/recordings/qa/q-1.json",
         ".evalpin/new.json",
+        "prompt.yaml",
+        "cases.jsonl",
+        ".evalpin/../cases.jsonl",
+        "cases-link",
+        "cases-hard-link",
+        "other/prompt.yaml",
+        "other/cases.jsonl",
     ],
 )
-def test_a_report_never_replaces_the_config_or_a_file_of_evalpin(
+def test_a_report_never_replaces_a_file_of_the_project(
     repo: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -440,17 +455,92 @@ def test_a_report_never_replaces_the_config_or_a_file_of_evalpin(
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
     (repo / "hard-link").hardlink_to(repo / "evalpin.yaml")
     (repo / "link").symlink_to("evalpin.yaml")
+    (repo / "cases-hard-link").hardlink_to(repo / "cases.jsonl")
+    (repo / "cases-link").symlink_to("cases.jsonl")
+    # A suite that this run does not select. Its files do not have to exist.
+    with (repo / "evalpin.yaml").open("a", encoding="utf-8") as file:
+        file.write(OTHER_SUITE)
+    (repo / "other").mkdir()
+    (repo / "other/cases.jsonl").write_text(CASES, encoding="utf-8")
     before = {p: p.read_bytes() for p in repo.rglob("*") if p.is_file()}
     path = str(repo / "evalpin.yaml") if path == "ABSOLUTE" else path
     other = "--report-json" if flag == "--report-md" else "--report-md"
-    assert cli.main(["check", flag, path, other, str(tmp_path / "other")]) == 2
-    error = (
-        f"the file of {flag} is the config or a file in .evalpin/. "
-        "Use a different path for the report."
-    )
-    assert capsys.readouterr().err == f"error: {error}\n"
+    report_file = str(tmp_path / "other")
+    assert cli.main(["check", "--suite", "qa", flag, path, other, report_file]) == 2
+    error = capsys.readouterr().err
+    assert error.startswith(f"error: the file of {flag} is ")
+    assert error.endswith(". Use a different path for the report.\n")
     assert {p: p.read_bytes() for p in repo.rglob("*") if p.is_file()} == before
-    assert "is the config or a file in" in (tmp_path / "other").read_text("utf-8")
+    assert f"the file of {flag} is " in (tmp_path / "other").read_text("utf-8")
+
+
+def test_both_reports_on_files_of_the_project_change_nothing(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(repo)
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    before = {p: p.read_bytes() for p in repo.rglob("*") if p.is_file()}
+    for files in [("prompt.yaml", "cases.jsonl"), ("evalpin.yaml", "cases.jsonl")]:
+        assert cli.main(["check", "--report-md", files[0], "--report-json", files[1]]) == 2
+        assert cli.main(["check", "--report-md", files[1], "--report-json", files[0]]) == 2
+    assert {p: p.read_bytes() for p in repo.rglob("*") if p.is_file()} == before
+
+
+@pytest.mark.parametrize("flag", ["--report-md", "--report-json"])
+@pytest.mark.parametrize(
+    ("old", "stays"),
+    [
+        (None, False),
+        ("", False),
+        ("## evalpin check: exit 0 OK\n", False),
+        ('{"evalpin_version": "0.1.0", "report_version": 1}', False),
+        (CASES, True),
+        ("messages: []\n", True),
+        ('{"report_version": 1}', True),
+        ("[" * 100_000, True),
+        ("1" * 5000, True),
+    ],
+)
+def test_with_a_broken_config_the_error_replaces_only_an_earlier_report(
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    flag: str,
+    old: str | None,
+    stays: bool,
+) -> None:
+    monkeypatch.chdir(repo)
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    (repo / "evalpin.yaml").write_text("version: [", encoding="utf-8")
+    file = repo / "file"
+    if old is not None:
+        file.write_text(old, encoding="utf-8")
+    assert cli.main(["check", flag, "file"]) == 2
+    out = capsys.readouterr().out
+    if stays:
+        assert file.read_text(encoding="utf-8") == old
+        assert out.startswith("warning: file has no report: it is not an earlier report")
+        assert out.count("\n") == 1
+    else:
+        assert "exit 2 USAGE_ERROR" in file.read_text(
+            "utf-8"
+        ) or '"exit_code": 2' in file.read_text("utf-8")
+        assert out == ""
+
+
+def test_with_a_broken_config_the_job_summary_still_gets_the_error(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    summary = repo.parent / "summary"
+    summary.write_text("earlier command\n", encoding="utf-8")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    monkeypatch.chdir(repo)
+    (repo / "evalpin.yaml").write_text("version: [", encoding="utf-8")
+    assert cli.main(["check", "--report-md", str(summary)]) == 2
+    text = summary.read_text(encoding="utf-8")
+    assert text.startswith("earlier command\n")
+    assert text.count("exit 2 USAGE_ERROR") == 1
+    assert capsys.readouterr().out == ""  # no warning, because this file is not replaced
 
 
 @pytest.mark.parametrize("flag", ["--report-md", "--report-json"])
