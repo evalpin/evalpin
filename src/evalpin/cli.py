@@ -32,7 +32,7 @@ if TYPE_CHECKING:
 _PROG_NAME = "evalpin"
 _INTERRUPTED_TEXT = "interrupted"
 _CONFIG = Path("evalpin.yaml")
-_COMMANDS = ("check", "record")
+_COMMANDS = ("check", "record", "init")
 
 app = typer.Typer(
     name=_PROG_NAME,
@@ -258,6 +258,20 @@ def record(
                 _write_stderr(line)
             output.result(code)
     return code
+
+
+@app.command()
+def init(
+    folder: Annotated[
+        Path,
+        typer.Argument(metavar="DIR", help="The folder for the example.", show_default=False),
+    ] = Path(),
+) -> int:
+    """Write a small example project. It needs no API key and no network, and it replaces no file."""
+    from evalpin.run_init import run_init
+
+    run_init(folder, _write_stdout)
+    return int(errors.ExitCode.OK)
 
 
 # ---------------------------------------------------------------- top-level handler
