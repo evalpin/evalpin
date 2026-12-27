@@ -52,8 +52,8 @@ PASS   unknown/says-so  1.0000  1.0000  1.0000  -
 ```
 
 - `--suite` is only a filter. Without it, `record` also makes no call for a case with a current recording.
-- In the pull request that adds the suite, `check` prints a warning: the base branch has no score yet, so only `min`
-  applies.
+- If the new grader has a `max_drop`, `check` prints a warning in this pull request: the base branch has no score yet,
+  so only `min` applies. This example has only `min`, so there is no warning.
 - The two suites use one prompt, so a change of `prompts/qa.yaml` makes the recordings of both stale.
 - After you remove a suite, delete its recordings with `evalpin record --prune`.
 
@@ -63,11 +63,12 @@ The two tools have different work:
 
 | Question | Tool |
 |----------|------|
-| Is the reply of the model good enough? | `evalpin check`, in its own step of the CI job |
+| Is the reply of the model good enough? | `evalpin check`, in its own CI job |
 | Does my code read each reply correctly? | `pytest`, with the recorded replies |
 
-Keep `evalpin check` in its own step. Then its [exit code](reference.md#exit-codes) says what is wrong, and a stale
-recording does not look like an error in your code.
+Keep `evalpin check` in its own job, as in the [CI recipe](ci-recipe.md). Your tests are code of the pull request. In
+the same job, they can change the files that `check` reads. Its own job also gives a clear result: a stale recording
+does not look like an error in your code.
 
 A recording is a JSON file with a [stable format](reference.md#recording). So your tests can use real replies with no
 network. This is `test_replies.py` for the project of `evalpin init`:
@@ -226,7 +227,8 @@ STALE  shop/return: request changed (- in the recording, + now)
 Here the correct answer changed too, so change `expected` in `make_cases.py`. Then run the script and `evalpin record`.
 
 `check` reads only `cases.jsonl`. It cannot know that somebody changed the documents or the search and did not run the
-script. To find this in CI, run the script before `evalpin check`, and let `git` compare the result with the commit:
+script. To find this in CI, run the script in a second job, and let `git` compare the result with the commit. Do not run
+it in the job of `evalpin check`, because the script is code of the pull request too:
 
 <!-- commands: forgotten -->
 ```bash

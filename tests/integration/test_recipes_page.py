@@ -61,16 +61,55 @@ def run(folder: Path, name: str) -> str:
     return "".join(start(folder, line, int(code)) for line, code in commands)
 
 
+def commit(folder: Path) -> None:
+    start(folder, "git add .", 0)
+    start(folder, "git -c user.name=t -c user.email=t@example.invalid commit -q -m text", 0)
+
+
 def test_each_block_has_a_marker() -> None:
     assert TEXT.count("\n```") == 2 * len(BLOCKS)
 
 
-def test_add_a_suite(folder: Path) -> None:
+def add_the_suite(folder: Path) -> None:
+    """Make a branch from the example project, and add the suite of the page."""
     start(folder, "evalpin init", 0)
+    start(folder, "git init -q -b main", 0)
+    commit(folder)
+    start(folder, "git switch -q -c new-suite", 0)
     write(folder, "cases/unknown.jsonl")
     with (folder / "evalpin.yaml").open("a", encoding="utf-8", newline="\n") as file:
         file.write(BLOCKS["lines: suite"])
+
+
+def test_add_a_suite(folder: Path) -> None:
+    add_the_suite(folder)
     assert BLOCKS["output: suite"] in run(folder, "suite")
+
+
+def test_the_statements_about_a_new_suite(folder: Path) -> None:
+    """Each point of the list below the output of the recipe."""
+    add_the_suite(folder)
+    assert "(2 of 2 recordings written, 2 calls, " in start(folder, "evalpin record", 0)
+
+    commit(folder)
+    assert "warning:" not in start(folder, "evalpin check --base-ref main", 0)
+    config = folder / "evalpin.yaml"
+    before = config.read_text(encoding="utf-8")
+    config.write_text(before + "          max_drop: 0.1\n", encoding="utf-8", newline="\n")
+    start(folder, "evalpin record", 0)
+    warning = "warning: unknown/says-so: no base score; `max_drop` is not checked"
+    assert warning in start(folder, "evalpin check --base-ref main", 0)
+
+    prompt = folder / "prompts" / "qa.yaml"
+    text = prompt.read_text(encoding="utf-8")
+    prompt.write_text(text.replace("Answer briefly", "Answer"), encoding="utf-8", newline="\n")
+    assert "result: exit 3 STALE (6 stale, 0 missing)" in start(folder, "evalpin check", 3)
+    prompt.write_text(text, encoding="utf-8", newline="\n")
+
+    config.write_text(before.replace(BLOCKS["lines: suite"], ""), encoding="utf-8", newline="\n")
+    start(folder, "evalpin record --prune", 0)
+    assert not list((folder / ".evalpin" / "recordings").glob("unknown/*"))
+    start(folder, "evalpin check", 0)
 
 
 def test_next_to_pytest(folder: Path) -> None:
@@ -87,10 +126,10 @@ def test_text_from_a_search(folder: Path) -> None:
     write(folder, "documents.txt", "make_cases.py", "prompt.yaml", "evalpin.yaml")
     run(folder, "search")
     start(folder, "git init -q", 0)
-    start(folder, "git add .", 0)
+    commit(folder)
     documents = folder / "documents.txt"
     first, second = documents.read_text(encoding="utf-8").splitlines(keepends=True)
     assert first != BLOCKS["lines: document"]
     documents.write_text(BLOCKS["lines: document"] + second, encoding="utf-8", newline="\n")
-    run(folder, "forgotten")  # the index has the old cases, as a commit in CI
+    run(folder, "forgotten")
     assert BLOCKS["output: changed"] in run(folder, "changed")
