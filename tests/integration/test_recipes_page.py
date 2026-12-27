@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import ast
+import json
 import os
 import re
 import subprocess
@@ -133,3 +135,35 @@ def test_text_from_a_search(folder: Path) -> None:
     documents.write_text(BLOCKS["lines: document"] + second, encoding="utf-8", newline="\n")
     run(folder, "forgotten")
     assert BLOCKS["output: changed"] in run(folder, "changed")
+
+
+def test_move_a_test_from_vcrpy(folder: Path) -> None:
+    """The old test and the case ask the same question, and the case passes with each grader."""
+    case, old = json.loads(BLOCKS["lines: case"]), BLOCKS["old: test"]
+    ast.parse(old)
+    assert f'assert "{case["expected"]}" in ask("{case["vars"]["question"]}")' in old
+    start(folder, "evalpin init", 0)
+    with (folder / "cases" / "qa.jsonl").open("a", encoding="utf-8", newline="\n") as file:
+        file.write(BLOCKS["lines: case"])
+    config = folder / "evalpin.yaml"
+    text = config.read_text(encoding="utf-8")
+    graders = "    graders:\n"
+    more = (
+        "      - {id: has-it, type: contains}\n"
+        "      - {id: finds-it, type: regex, options: {pattern: '^Paris$'}}\n"
+    )
+    assert text.count(graders) == 1
+    config.write_text(text.replace(graders, graders + more), encoding="utf-8", newline="\n")
+    prompt = folder / "prompts" / "qa.yaml"
+    assert "{{ question }}" in prompt.read_text(encoding="utf-8")
+
+    output = run(folder, "move")
+    assert "(1 of 1 recording written, 1 call, " in output
+    # 4 of the 5 replies are right. The pattern finds the 2 replies "Paris".
+    for grader, score in (("exact-answer", "0.8000"), ("has-it", "0.8000"), ("finds-it", "0.4000")):
+        assert re.search(rf"qa/{grader} +{score} ", output)
+
+    # evalpin finds a changed prompt from the files.
+    changed = prompt.read_text(encoding="utf-8").replace("Answer briefly", "Answer")
+    prompt.write_text(changed, encoding="utf-8", newline="\n")
+    assert "STALE (5 stale, 0 missing)" in start(folder, "evalpin check", 3)

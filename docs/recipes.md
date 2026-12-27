@@ -1,6 +1,6 @@
 # Recipes
 
-Three short answers to frequent questions. CI runs the files and the commands of this page, and it compares the exit
+Four short answers to frequent questions. CI runs the files and the commands of this page, and it compares the exit
 codes and the output. The examples need no API key.
 
 > Version 0.1.0 of evalpin does not have `evalpin init`, and its output is different. The page describes the `main`
@@ -240,3 +240,54 @@ git diff --exit-code cases.jsonl # exit 1
 - The texts go into your repository, and `record` sends them to the provider. Do not use private data.
 - This suite tests the prompt and the model with the text that the search found. Test the search itself with your usual
   tests.
+
+## Move a test of a prompt from vcrpy
+
+[vcrpy](https://github.com/kevin1024/vcrpy) records the HTTP calls of Python code in a file, the cassette. It is the
+right tool for the code that makes the calls. Keep your tests of this code. Keep also the tests of a task with many
+calls.
+
+Move a test if its question is "Is the reply of the model good?". For example:
+
+<!-- old: test -->
+```python
+@vcr.use_cassette("cassettes/capital.yaml")
+def test_capital():
+    assert "Paris" in ask("What is the capital of France?")
+```
+
+In evalpin, this test is one case:
+
+<!-- lines: case -->
+```json
+{"id": "capital", "vars": {"question": "What is the capital of France?"}, "expected": "Paris"}
+```
+
+| In the test | In evalpin |
+|-------------|------------|
+| The text of the prompt, in your code | The prompt template, with `{{ question }}` in the place of the input |
+| The input | `vars` of the case |
+| `==`, `in`, or `re.search` in the `assert` | A grader: `exact`, `contains`, or `regex` |
+| The model and its parameters | `model` and `params` of the suite |
+
+If you have no suite yet, start with [Make your first suite](first-suite.md). If the `assert` is about your code, for
+example a function that reads the reply, see [Use evalpin next to pytest](#use-evalpin-next-to-pytest).
+
+evalpin does not read a cassette. `record` makes a new call for the case, and this can cost money. So look at the
+cost first:
+
+<!-- commands: move -->
+```bash
+evalpin record --dry-run   # exit 0
+evalpin record             # exit 0
+evalpin check              # exit 0
+```
+
+Do not copy the old reply from the cassette, because it can be the reply to an older prompt. By default, vcrpy compares
+the method and the URL of a request, but not its body, and the prompt is in the body. With `body` in
+[`match_on`](https://vcrpy.readthedocs.io/en/latest/configuration.html#request-matching), it finds a changed prompt too.
+We tried this with vcrpy 10.0.0 on 2026-12-27.
+
+After `check` passes, delete the old test and its cassette. By default, a cassette also holds the headers of the
+request, and one of them can have your API key. If such a file is in your git history, make a new key and disable the
+old one. For the cassettes that you keep, the option `filter_headers` of vcrpy removes a header.
