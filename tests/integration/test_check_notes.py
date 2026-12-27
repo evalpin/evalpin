@@ -17,7 +17,7 @@ import pytest
 
 from evalpin.config import load_project
 from evalpin.errors import exit_code
-from evalpin.run_check import read_base, run_check
+from evalpin.run_check import collect, read_base, run_check
 from evalpin.run_record import run_record
 
 FOUR = {"q-1": "ok", "q-2": "ok", "q-3": "no", "q-4": "no"}
@@ -168,7 +168,7 @@ def test_a_stale_suite_also_shows_its_cases_file(repo: Path) -> None:
 def test_cases_file_with_no_base_ref_gives_no_note(repo: Path) -> None:
     write_cases(repo / "cases/qa.jsonl", dict.fromkeys(FOUR, "ok"))
     record(repo)
-    assert check(repo, base_ref=None) == (0, ["notice: no base ref; only `min` is checked"])
+    assert check(repo, base_ref=None) == (0, ["notice: no base ref; `max_drop` is not checked"])
 
 
 def test_two_suites_with_one_cases_file_give_one_line(repo: Path) -> None:
@@ -276,10 +276,9 @@ def test_removed_suite_shows_with_the_flag_and_a_suite_left_out_is_not_removed(r
     commit(repo, "base with three suites")
     git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
     write_config(repo, {"qa": "cases/qa.jsonl", "b": "cases/qa.jsonl"})
-    assert check(repo, "qa") == (
-        0,
-        ["notice: removed: old", "notice: 1 of 2 suites checked; not checked (1): b"],
-    )
+    assert check(repo, "qa") == (0, ["notice: 1 of 2 suites checked; not checked (1): b"])
+    result = collect(load_project(repo / "evalpin.yaml", suites=["qa"]), ["qa"], "origin/main")
+    assert [item.label for item in result.weaker or ()] == ["old"]
 
 
 # --- the order of the changed recordings ---
@@ -331,7 +330,10 @@ def test_replies_with_another_finish_reason_are_counted(repo: Path) -> None:
         (folder / f"{name}.json").write_text(json.dumps(data), encoding="utf-8")
     expected = "notice: replies with a `finish_reason` that is not `stop` (2): qa/q-1, qa/q-4"
     assert check(repo) == (0, [expected])
-    assert check(repo, base_ref=None)[1] == ["notice: no base ref; only `min` is checked", expected]
+    assert check(repo, base_ref=None)[1] == [
+        "notice: no base ref; `max_drop` is not checked",
+        expected,
+    ]
 
 
 # --- the pull request controls the names ---

@@ -22,7 +22,7 @@ account.
    value of `--base-ref`, or `origin/` and the value of the environment variable `GITHUB_BASE_REF` [3].
 4. If the base ref is set and git cannot find it, the result is exit 2, with the fix in the message.
    Without this rule, the gate can become weaker and nobody sees it.
-5. If there is no base ref or no base score, `check` applies only `min`. It always prints a notice or a warning.
+5. If there is no base ref or no base score, `check` does not apply `max_drop`. It always prints a notice or a warning.
 6. The score file contains the gates and the number of cases. So their changes are in the diff.
 7. `record` and `check` refuse a symbolic link under `.evalpin/`.
 
@@ -73,8 +73,8 @@ Bad:
   - A different name with more than one meaning is exit 2.
   - `check` does not let git use the network. A partial clone with a missing file is exit 2.
 - `check` also prints a warning for a different number of cases, and a notice for a changed cases file.
-- The report has no list of weaker gates. It is planned
-  ([#59](https://github.com/evalpin/evalpin/issues/59)).
+- `check` compares the gates and the number of cases with the base score file. The output and the reports
+  have a list of what is weaker ([#59](https://github.com/evalpin/evalpin/issues/59)).
 
 ## Sources
 

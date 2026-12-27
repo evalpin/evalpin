@@ -144,7 +144,7 @@ def test_report_with_no_base_ref_does_not_say_that_nothing_changed(
     assert evalpin(repo, "check", "--report-md", str(out)).returncode == 0
     text = out.read_text(encoding="utf-8")
     assert "\nChanged recordings: not known (no base ref)\n" in text
-    assert "- ``notice: no base ref; only `min` is checked``\n" in text
+    assert "- ``notice: no base ref; `max_drop` is not checked``\n" in text
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows does not permit this file name")
@@ -338,7 +338,11 @@ def test_json_report_of_each_result(
     (suite,) = document["suites"]
     assert (suite["name"], suite["case_count"]) == ("qa", 2)
     assert [item["result"] for item in suite["metrics"]] == [word]
-    assert suite["metrics"][0]["gate"] == {"min_e4": 5000, "max_drop_e4": 1000}
+    assert suite["metrics"][0]["gate"] == {
+        "min_e4": 5000,
+        "max_drop_e4": 1000,
+        "max_e4": None,
+    }
     assert document["missing"] == []
 
 

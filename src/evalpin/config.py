@@ -139,8 +139,9 @@ class Gate(_Model):
 
     min: float | None = Field(default=None, ge=0, le=1)
     max_drop: float | None = Field(default=None, ge=0, le=1)
+    max: float | None = Field(default=None, ge=0, le=1)
 
-    @field_validator("min", "max_drop")
+    @field_validator("min", "max_drop", "max")
     @classmethod
     def _at_most_four_decimals(cls, value: float | None, info: ValidationInfo) -> float | None:
         if _too_many_decimals(value) and info.context != _LOADER_REPORTS:
@@ -751,9 +752,13 @@ def _check_suite(
         if grader.gate is not None:
             issues.extend(
                 _issue(display, f"{base}.gate.{field}", _GATE_DECIMALS)
-                for field in ("min", "max_drop")
+                for field in ("min", "max_drop", "max")
                 if _too_many_decimals(getattr(grader.gate, field))
             )
+            low, high = grader.gate.min, grader.gate.max
+            if low is not None and high is not None and low > high:
+                message = "`min` is above `max`, so no score can pass. Correct one of them."
+                issues.append(_issue(display, f"{base}.gate", message))
     if not suite.graders:
         # With no grader there is no score, and check could pass with the gate removed.
         message = "the list is empty. Add at least one grader."
@@ -920,7 +925,7 @@ def _parse_finite_float(text: str) -> float:
 def _has_lone_surrogate(value: object) -> bool:
     """Return True when a string of the parsed JSON (key or value) holds U+D800..U+DFFF."""
     if isinstance(value, str):
-        return any("\ud800" <= ch <= "\udfff" for ch in value)
+        return _LONE_SURROGATE.search(value) is not None
     if isinstance(value, list):
         return any(_has_lone_surrogate(item) for item in value)
     if isinstance(value, dict):
