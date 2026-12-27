@@ -145,10 +145,10 @@ changed recordings, and the notices and warnings.
   `.evalpin/`. This is exit 2. If `check` cannot read the config, it does not know these files. Then the report
   replaces only an empty file or an earlier report. Another file does not change, and `check` prints a warning.
 - The lists of the output have a limit. The report has all wrong replies, all changed replies, each different
-  change of the stale recordings, and all changed recordings. A list of replies, grades,
-  or missing or changed recordings shows 20 items, and the others are below `<number> more`, which you can open. This
-  is also true for the differences between the score file and the recordings. The table of the metrics, "Gate
-  weakened", the changes of the stale recordings, and the notices show each line.
+  change of the stale recordings, and all changed recordings. A list of replies,
+  grades, or missing or changed recordings shows 20 items, and the others are below `<number> more`, which you can
+  open. This is also true for the differences between the score file and the recordings. The table of the metrics,
+  "Gate weakened", the changes of the stale recordings, and the notices show each line.
 - The report has a maximum size of 500 KiB. Above this size, a line such as
   `report truncated: 12 more changed recordings` shows how many items are missing.
 
@@ -287,16 +287,8 @@ the table are about the report, so they are only in the output, after the result
 | `warning: <suite>/<grader>: the grader and <number> replies changed together; no comparison shows if the replies are worse` | The pull request changed the grader and the replies. Make two pull requests, one for each change. |
 | `warning: <suite>/<grader>: the grades come from <number> models: <names>` | The model names are those of the provider. The `model` of the judge can be an alias, and the provider can move it. |
 | `warning: <suite>/<grader>: <number> grades come from a different model than on the base: was <name>, now <name>` | The scores are perhaps not comparable. |
-<<<<<<< HEAD
-| `warning: <suite>/<grader>: the number of cases changed: base <number>, now <number>` | The change added or removed cases. This alone can change the score. If [Gate weakened](#gate-weakened) shows removed cases of the suite, this line is not there. |
-| `notice: cases file changed: <path>` | The file is different from the base branch. Look for changed `expected` values and easy new cases, and for removed cases if [Gate weakened](#gate-weakened) cannot show them: the suite has no gate, or the base branch has no score file. |
-||||||| 97da0d4
-| `warning: <suite>/<grader>: the number of cases changed: base <number>, now <number>` | The change added or removed cases. This alone can change the score. If [Gate weakened](#gate-weakened) shows removed cases of the suite, this line is not there. |
-| `notice: cases file changed: <path>` | The file is different from the base branch. Look for removed cases and changed `expected` values. |
-=======
 | `warning: <suite>/<grader>: the number of cases changed: base <number>, now <number>` | The change added or removed cases. This alone can change the score. This line is not there if the removed cases in [Gate weakened](#gate-weakened) explain the new number completely. If the number is the same, for example with one removed and one new case, there is also no line. |
-| `notice: cases file changed: <path>` | The file is different from the base branch. Look for removed cases and changed `expected` values. |
->>>>>>> eg-regex-texts
+| `notice: cases file changed: <path>` | The file is different from the base branch. Look for changed `expected` values and easy new cases, and for removed cases if [Gate weakened](#gate-weakened) cannot show them: the suite has no gate, or the base branch has no score file. |
 | `notice: recordings changed from the base: <list>` | The number and the names of the modified and deleted recordings, and the number of added ones. The report has a section for them. |
 | `notice: the replies on the base are not known (<number>): <names>` | evalpin cannot read these recordings on the base branch, so it cannot compare the replies. |
 | `notice: the replies on the base are not known: <reason>` | `git` cannot read the recordings of the base branch. |
