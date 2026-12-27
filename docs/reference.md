@@ -40,7 +40,8 @@ flags with `--help`.
 Write the full name of a flag. A short form such as `--conf` is an error (exit 2).
 
 The traceback goes to stderr. Each of its lines starts with a bar (`|`). evalpin replaces each API key that it
-loaded with `***`. The traceback can have file paths and text of your cases, so read it before you publish it.
+loaded with `***`. For an error in a file, the traceback shows the name of the field and not its value. But it
+can have file paths and text of your cases, so read it before you publish it.
 
 ### evalpin check
 

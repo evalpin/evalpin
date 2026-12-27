@@ -23,6 +23,8 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 CANARY = "sk-canary-0123456789abcdef01234567"  # gitleaks:allow
+# A library cuts a long text in the middle, and then no search for the full key finds it.
+LONG = "sk-canary-" + "".join(f"{n * 7919 % 9973:04d}z" for n in range(1, 25))  # gitleaks:allow
 
 # The real command, with the debug logs of every library on stderr (also of the HTTP client).
 SCRIPT = """
@@ -48,6 +50,9 @@ class Handler(BaseHTTPRequestHandler):
         self.rfile.read(int(self.headers["Content-Length"]))
         self.server.authorization.append(self.headers["Authorization"])
         status, text = self.server.replies.pop(0)
+        if status == 0:  # not HTTP
+            self.wfile.write(f"HTTP/1.1 200 OK\r\nno header {text}\r\n\r\n".encode())
+            return
         usage = {"prompt_tokens": 5, "completion_tokens": 1}
         ok = {"choices": [{"message": {"content": text}, "finish_reason": "stop"}], "usage": usage}
         body = json.dumps(ok if status == 200 else {"error": {"message": text}}).encode()
@@ -89,12 +94,14 @@ run_record.make_recording = broken
 """
 
 
-def run(root: Path, *args: str, script: str = SCRIPT) -> subprocess.CompletedProcess[str]:
+def run(
+    root: Path, *args: str, script: str = SCRIPT, key: str = CANARY
+) -> subprocess.CompletedProcess[str]:
     """Run an evalpin command in the project folder with the canary key in the environment."""
     return subprocess.run(  # noqa: S603 - fixed command, no user input
         [sys.executable, "-c", script, *args],
         cwd=root,
-        env={**os.environ, "CANARY_KEY": CANARY},
+        env={**os.environ, "CANARY_KEY": key},
         capture_output=True,
         text=True,
         check=False,
@@ -133,6 +140,14 @@ def assert_no_canary(root: Path, result: subprocess.CompletedProcess[str]) -> No
     assert "sk-canary" not in result.stderr
     for path in root.rglob("*"):
         assert path.is_dir() or b"sk-canary" not in path.read_bytes()
+
+
+def assert_no_part(key: str, output: str) -> None:
+    """Look for each 8 characters of the key. A search for the full key does not find a cut key."""
+    parts = {key[n : n + 8] for n in range(len(key) - 7)}
+    assert "  | Traceback (most recent call last):" in output
+    for line in output.splitlines():
+        assert not [part for part in parts if part in line], line
 
 
 def test_a_run_that_finishes_shows_no_key(tmp_path: Path, server: Server) -> None:
@@ -185,6 +200,89 @@ def test_the_traceback_of_an_error_reply_shows_no_key(
         f"HTTP {status}" in line for line in lines if "evalpin.providers" in line
     )  # the cause
     assert_no_canary(tmp_path, result)
+
+
+@pytest.mark.parametrize("key", [CANARY, LONG])
+@pytest.mark.parametrize(
+    ("status", "text"),
+    [
+        (200, "\ud800KEY"),  # pydantic refuses the reply
+        (200, "KEY\ud800"),
+        (401, "bad key KEY"),
+        (0, "KEY"),  # httpx refuses the header
+    ],
+)
+def test_the_traceback_of_a_live_call_shows_no_part_of_the_key(
+    tmp_path: Path, server: Server, status: int, text: str, key: str
+) -> None:
+    server.replies = [(status, text.replace("KEY", key))] * 9
+    write_project(tmp_path, server)
+    config = tmp_path / "evalpin.yaml"
+    config.write_text(config.read_text() + "live: {retries: 0}\n")
+    result = run(tmp_path, "--verbose", "record", "--max-cost", "1", key=key)
+    assert result.returncode == 5, result.stderr
+    assert_no_part(key, result.stdout + result.stderr)
+
+
+@pytest.mark.parametrize("command", ["check", "record"])
+@pytest.mark.parametrize("key", [CANARY, LONG])
+@pytest.mark.parametrize(
+    "line",
+    [
+        "api_key: KEY",
+        "api_key_env: [KEY]",
+        "headers: {Authorization: Bearer KEY}",
+        'api_key: "KEY',  # the text has no end
+        "api_key: KEY: x",
+        "api_key: !secret KEY",
+        "api_key: {KEY, KEY}: 1",
+    ],
+)
+def test_the_traceback_of_a_config_shows_no_part_of_a_pasted_key(
+    tmp_path: Path,
+    server: Server,
+    capsys: pytest.CaptureFixture[str],
+    line: str,
+    key: str,
+    command: str,
+) -> None:
+    """The config is read before a key is loaded, so the redactor does not know this one."""
+    write_project(tmp_path, server)
+    config = tmp_path / "evalpin.yaml"
+    config.write_text(
+        config.read_text().replace("    prices:", f"    {line.replace('KEY', key)}\n    prices:")
+    )
+    assert cli.main(["--verbose", command, "--config", str(tmp_path / "evalpin.yaml")]) == 2
+    assert_no_part(key, "".join(capsys.readouterr()))
+
+
+@pytest.mark.parametrize("key", [CANARY, LONG])
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("p.yaml", "messages:\n  - {role: user, content: \"{{ 'KEY' | no_filter }}\"}\n"),  # jinja2
+        ("p.yaml", "messages:\n  - {role: user, content: \"{{ q.x('KEY') }}\"}\n"),
+        ("p.yaml", "messages:\n  - {role: user, content: hi, api_key: KEY}\n"),
+        ("c.jsonl", '{"id": "q-1", "vars": {"q": "KEY"}, "api_key": "KEY"}\n'),
+        ("c.jsonl", '{"id": "q-1", "vars": {"q": "KEY"\n'),  # json
+        (".evalpin/scores.json", '{"format_version": 1, "suites": "KEY"}'),
+        (".evalpin/scores.json", '{"format_version": 1, "suites": "KEY'),  # json
+    ],
+)
+def test_the_traceback_of_another_file_shows_no_part_of_a_pasted_key(
+    tmp_path: Path,
+    server: Server,
+    capsys: pytest.CaptureFixture[str],
+    name: str,
+    text: str,
+    key: str,
+) -> None:
+    write_project(tmp_path, server)
+    file = tmp_path / name
+    file.parent.mkdir(exist_ok=True)
+    file.write_text(text.replace("KEY", key))
+    assert cli.main(["--verbose", "check", "--config", str(tmp_path / "evalpin.yaml")]) == 2
+    assert_no_part(key, "".join(capsys.readouterr()))
 
 
 def test_the_traceback_of_a_bug_shows_no_key_and_starts_each_line_with_a_bar(

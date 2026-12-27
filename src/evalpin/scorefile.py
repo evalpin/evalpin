@@ -64,7 +64,7 @@ _GraderId = Annotated[str, StringConstraints(pattern=GRADER_ID_PATTERN)]
 
 
 class _Model(BaseModel):
-    model_config = ConfigDict(strict=True, extra="forbid", frozen=True)
+    model_config = ConfigDict(strict=True, extra="forbid", frozen=True, hide_input_in_errors=True)
 
 
 class GateEntry(_Model):

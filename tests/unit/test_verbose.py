@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import importlib
+import pkgutil
 from typing import TYPE_CHECKING
 
 import pytest
+from pydantic import BaseModel
 
 import evalpin.run_check
 from evalpin import cli, errors
@@ -94,3 +97,28 @@ def test_a_broken_exception_gives_no_second_error() -> None:
             raise RuntimeError
 
     assert "BrokenError" in errors.traceback_lines(BrokenError())[-1]
+
+
+@pytest.mark.parametrize("key", ["ab'cdefghijk", "ab'cd\\efg\"hijk", "ab'cdéfghijk"])
+def test_a_key_with_a_quote_is_hidden_in_each_repr(key: str) -> None:
+    """Python writes ``\\'`` only if the text around the key has the other quote."""
+    errors.register_secret(key)
+    for text in (key, f"x {key}", f'"{key}"', f"'{key}'", f"""'"{key}"'"""):
+        shown = errors.redact(f"{text} {text!r} {text.encode()!r}")
+        assert "ab" not in shown
+        assert "hijk" not in shown
+
+
+def test_no_model_shows_its_input_in_an_error() -> None:
+    """The error text of pydantic has the input, and a file can hold a key."""
+    for module in pkgutil.walk_packages(evalpin.__path__, "evalpin."):
+        if not module.name.endswith("__main__"):
+            importlib.import_module(module.name)
+    models: list[type[BaseModel]] = []
+    todo = [BaseModel]
+    while todo:
+        found = todo.pop().__subclasses__()
+        todo += found
+        models += [model for model in found if model.__module__.startswith("evalpin.")]
+    assert len(models) > 15
+    assert [m for m in models if not m.model_config.get("hide_input_in_errors")] == []

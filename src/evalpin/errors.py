@@ -54,14 +54,18 @@ def _forms(value: str) -> tuple[str, ...]:
 
     A serialized recording holds the escaped form of a value with a quote, a backslash, a
     control character or a non-ASCII character. The message of an exception can hold the
-    ``repr`` of the text or of its bytes.
+    ``repr`` of the text or of its bytes. If the text around the value has a ``"``, this ``repr``
+    escapes each ``'`` too.
     """
+    quoted = value + '"'
     forms = {
         value,
         json.dumps(value)[1:-1],
         json.dumps(value, ensure_ascii=False)[1:-1],
         repr(value)[1:-1],
         repr(value.encode("utf-8", "surrogatepass"))[2:-1],
+        repr(quoted)[1:-2],
+        repr(quoted.encode("utf-8", "surrogatepass"))[2:-2],
     }
     return tuple(sorted(forms))
 
