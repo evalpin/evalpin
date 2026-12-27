@@ -23,6 +23,7 @@ from evalpin.check_result import (
 )
 from evalpin.check_text import (
     GRADE_HINT,
+    WEAKER_HINT,
     StaleGroup,
     case_names,
     change_text,
@@ -41,6 +42,8 @@ from evalpin.check_text import (
     reason_text,
     result_text,
     stale_groups,
+    weaker_text,
+    weaker_title,
 )
 from evalpin.paint import BAD, BOLD, GOOD, NEUTRAL, OLD, SOFT, Tone, style
 from evalpin.recordings import EDITED_BY_HAND, KEY_VERSION_CHANGED, REQUEST_CHANGED
@@ -264,6 +267,7 @@ def terminal_lines(result: CheckResult, width: int) -> list[str]:
     step = next_step(result)
     parts = [
         first_rows(width, state.symbol, state.word, state.tone, *headline(result)),
+        _weaker_rows(result, width),
         *blocks,
         _reply_rows(result, width),
         _low_rows(result, width),
@@ -275,6 +279,18 @@ def terminal_lines(result: CheckResult, width: int) -> list[str]:
         [Text(f"result: {result_text(result)}")],
     ]
     return list(paint.to_ansi(join(parts)))
+
+
+def _weaker_rows(result: CheckResult, width: int) -> list[Text]:
+    """Return what makes the gate weaker than on the base, all of it."""
+    if not (title := weaker_title(result)):
+        return []
+    lines = [Text(line, BOLD) for line in wrap(safe(title), width - COLUMN)]
+    for item in result.weaker or ():
+        text = safe(f"{item.label}: {weaker_text(item)}")
+        lines += [Text(line) for line in wrap(text, width - COLUMN)]
+    lines += [Text(line, SOFT) for line in wrap(WEAKER_HINT, width - COLUMN)]
+    return tagged("weaker", OLD, lines)
 
 
 def _scores(result: CheckResult) -> list[tuple[str, GatedMetric]]:
@@ -531,6 +547,7 @@ def log_lines(result: CheckResult) -> list[str]:
         log_label(f"{state.symbol} {state.word}", state.tone.log), "  ", (title, bold)
     )
     parts: list[list[Text]] = [[first, *([Text(f"  {text}")] if text else [])]]
+    parts.append(_log_weaker(result))
     blocks = [[_log_scores(result)], _log_stale(result)]
     if not result.findings.gate_failed:
         blocks.reverse()
@@ -545,6 +562,18 @@ def log_lines(result: CheckResult) -> list[str]:
         parts.append([Text.assemble(log_label("NEXT", paint.LOG_ACCENT), f" {step}")])
     parts.append([Text(f"result: {result_text(result)}")])  # no style, as in a terminal
     return list(paint.to_ansi([row for part in parts if part for row in (Text(), *part)][1:]))
+
+
+def _log_weaker(result: CheckResult) -> list[Text]:
+    if not (title := weaker_title(result)):
+        return []
+    bold = style(None, bold=True)
+    rows = [
+        Text.assemble((f"    {safe(item.label)}", bold), f": {safe(weaker_text(item))}")
+        for item in result.weaker or ()
+    ]
+    first = Text.assemble(log_label("WEAKER", OLD.log), (f" {safe(title)}", bold))
+    return [first, *rows, Text(f"    {WEAKER_HINT}")]
 
 
 def _log_scores(result: CheckResult) -> list[Text]:

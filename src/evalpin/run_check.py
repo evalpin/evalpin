@@ -11,7 +11,15 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from evalpin import baseref, grade_changes, json_report, paths, report, scorefile
+from evalpin import (
+    baseref,
+    grade_changes,
+    json_report,
+    paths,
+    report,
+    scorefile,
+    weaker_gate,
+)
 from evalpin.check_result import (
     CheckResult,
     JudgeGrade,
@@ -22,6 +30,7 @@ from evalpin.check_result import (
     ReplyChange,
     StaleRecording,
     SuiteResult,
+    WeakerGate,
 )
 from evalpin.check_text import count, path_list, plain_lines
 from evalpin.config import (
@@ -664,24 +673,14 @@ def _orphans(project: Project, *, all_suites: bool) -> tuple[tuple[str, ...] | N
     return names, [_notice(f"orphan recordings {path_list(names)}")] if names else []
 
 
-def _removed(project: Project, base: Base) -> list[str]:
-    """Return the ids that the base score file has and the config does not have.
-
-    With ``--suite``, the graders of the suites that are not selected are not reported.
-    """
-    if base.scores is None:
-        return []
-    graders = {
-        files.suite.name: {grader.id for grader in files.suite.graders} for files in project.suites
-    }
-    config_names = {suite.name for suite in project.loaded.config.suites}
-    removed: list[str] = []
-    for name, entry in sorted(base.scores.suites.items()):
-        if name in graders:
-            removed.extend(f"{name}/{g}" for g in sorted(entry.metrics) if g not in graders[name])
-        elif name not in config_names:
-            removed.append(name)
-    return removed
+def _weaker(project: Project, base: Base) -> tuple[tuple[WeakerGate, ...] | None, list[Note]]:
+    """Return what is weaker than on the base, or ``None`` if the base has no score file."""
+    if base.commit is None or base.scores is None:
+        return None, []
+    weaker, problem = weaker_gate.compare(project, base.commit, base.scores)
+    if problem is None:
+        return weaker, []
+    return weaker, [_notice(f"the removed cases are not known: {problem}")]
 
 
 def _base_notes(
@@ -913,6 +912,7 @@ def collect(
     missing = tuple(prepared.label for prepared in evaluation.missing)
     orphans, orphan_notes = _orphans(project, all_suites=not suites)
     not_checked = _not_checked(project)
+    weaker, weaker_notes = _weaker(project, base)
     return CheckResult(
         suites=_suite_results(project, evaluation, gated),
         base_ref=ref,
@@ -926,7 +926,7 @@ def collect(
             *map(_warning, compared_grades.warnings),
             *_cases_notes(base, gated),
             *reply_notes,
-            *(_notice(f"removed: {name}") for name in _removed(project, base)),
+            *weaker_notes,
             *_not_checked_notes(project, not_checked),
             *_fake_judge_notes(project),
             *_finish_reason_notes(evaluation),
@@ -939,6 +939,7 @@ def collect(
         not_checked=not_checked,
         new_scores=new,
         grades=compared_grades.review,
+        weaker=weaker,
     )
 
 

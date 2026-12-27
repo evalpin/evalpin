@@ -25,6 +25,8 @@ from evalpin.check_result import (
     ReplyChange,
     StaleRecording,
     SuiteResult,
+    WeakerGate,
+    WeakerKind,
 )
 from evalpin.config import one_line
 from evalpin.errors import exit_code, redact
@@ -49,6 +51,7 @@ JUDGE_GATE_HINT: Final = (
     f"{_THEN_RECORD}"
 )
 
+WEAKER_HINT: Final = "A reviewer must accept this. It has no effect on the exit code."
 GRADE_HINT: Final = "`check` cannot find an edited grade. To check them, run `evalpin record --all` in a trusted place."
 
 _STATUS_WIDTH: Final = 5
@@ -115,9 +118,51 @@ def check_lines(result: CheckResult) -> list[str]:
         parts.append([f"next: {step}"])
     parts.append([f"result: {result_text(result)}"])
     lines = [_header(result)]
-    for part in filter(None, parts):
+    for part in filter(None, (_weaker_part(result), *parts)):
         lines.extend(("", *part))
     return lines
+
+
+def weaker_title(result: CheckResult) -> str:
+    """Return the title of the list, or no text if nothing is weaker."""
+    if not result.weaker:
+        return ""
+    return f"Gate weakened from {result.base_ref}: {count(len(result.weaker), 'change')}"
+
+
+def weaker_text(item: WeakerGate) -> str:
+    """Return what is weaker, for example ``min is lower: was 0.9000, now 0.8000``."""
+    if item.kind in (WeakerKind.SUITE, WeakerKind.GRADER):
+        return f"the {item.kind} is removed"
+    if item.kind is WeakerKind.CASES:
+        return _removed_cases(item)
+    was = f"was {units_or_dash(item.before)}"
+    if item.now is None:
+        return f"{item.kind} is removed: {was}"
+    word = "lower" if item.kind is WeakerKind.MIN else "higher"
+    return f"{item.kind} is {word}: {was}, now {format_units(item.now)}"
+
+
+def _removed_cases(item: WeakerGate) -> str:
+    total = item.before or 0
+    gone, known = total - (item.now or 0), len(item.cases)
+    text = f"{gone} of {count(total, 'case')} {'is' if gone == 1 else 'are'} removed"
+    if not known:
+        return text
+    if known > gone:
+        # The score file has only the number. The base has recordings that no case used.
+        text += f"; the base has {known} recordings with no case now, and some had no case before"
+    elif known < gone:
+        text += f"; {known} of these had a recording"
+    return f"{text}: {_first_names(item.cases)}"
+
+
+def _weaker_part(result: CheckResult) -> list[str]:
+    """Return what makes the gate weaker. The list has no limit, so that it can hide nothing."""
+    if not (title := weaker_title(result)):
+        return []
+    rows = [f"       {item.label}: {weaker_text(item)}" for item in result.weaker or ()]
+    return [title, *rows, f"       {WEAKER_HINT}"]
 
 
 def plain_lines(result: CheckResult) -> list[str]:

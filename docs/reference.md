@@ -54,16 +54,17 @@ Write the full name of a flag. A short form such as `--conf` is an error (exit 2
 The output has these parts, in this order:
 
 1. The number of suites and cases, and the base branch.
-2. The stale recordings with their changes, the missing recordings, and each difference between the score
-   file and the recordings. If a gate failed, part 3 comes before this part.
-3. A table with a row for each metric. The metrics that fail are the first rows. Each of them has a line for
+2. What makes the gate weaker than on the base branch. See [Gate weakened](#gate-weakened).
+3. The stale recordings with their changes, the missing recordings, and each difference between the score
+   file and the recordings. If a gate failed, part 4 comes before this part.
+4. A table with a row for each metric. The metrics that fail are the first rows. Each of them has a line for
    each rule that fails, and the first 5 wrong replies. For a [judge](#llm-rubric), these are the 5 worst grades.
-4. The replies and the grades that changed from the base branch. See [Changed replies](#changed-replies) and
+5. The replies and the grades that changed from the base branch. See [Changed replies](#changed-replies) and
    [Changed grades](#changed-grades).
-5. The suites with no scores, because one of their recordings is stale or missing.
-6. The [notices and warnings](#notices-and-warnings), and the changed recordings.
-7. The next step after `next:`, if the check fails.
-8. The result, for example `result: exit 0 OK`. The codes are in [Exit codes](#exit-codes).
+6. The suites with no scores, because one of their recordings is stale or missing.
+7. The [notices and warnings](#notices-and-warnings), and the changed recordings.
+8. The next step after `next:`, if the check fails.
+9. The result, for example `result: exit 0 OK`. The codes are in [Exit codes](#exit-codes).
 
 A script can use the exit code, the line that starts with `result:`, and the
 [JSON report](#json-report). The other lines are for people, and
@@ -163,6 +164,7 @@ If `check` stops with an error, the report has only these keys and `errors`, a l
 |-----|-------|
 | `base_ref` | The base ref, or `null` if there is none. |
 | `suites` | A list with an object for each suite that was checked. |
+| `gate_weakened` | A list with an object for each thing that makes the [gate weaker](#gate-weakened), or `null` if there is no base score file. |
 | `suites_not_checked` | A list with the names of the suites that `--suite` leaves out. If it is not empty, `status` is only about the suites in `suites`. |
 | `stale` | A list with an object for each stale recording. |
 | `missing` | A list with an object for each missing recording. |
@@ -222,6 +224,16 @@ An object of `changed_recordings` has the keys `path` and `change`. The value of
 `modified`, or `type changed`. A path in `changed_recordings` or `orphans` starts at the folder of the config.
 The Markdown report shows a changed recording with its path from the top of the repository.
 
+An object of `gate_weakened` has these keys:
+
+<!-- json: weaker -->
+| Key | Value |
+|-----|-------|
+| `kind` | `min`, `max_drop`, `max`, `suite`, `grader`, or `cases`. |
+| `suite`, `grader_id` | The names. `grader_id` is `null` for `suite` and `cases`. |
+| `base`, `now` | For a limit: its value on the base branch and now, as an integer in units of 0.0001. `now` is `null` if the limit is removed. For `cases`: the number of cases on the base branch, and how many of these are still there. For all others: `null`. |
+| `cases` | For `cases`: a list with the ids. For all others: an empty list. |
+
 The object of `changed_grades` has the keys `count` (the number of grades that are different from the base
 branch), `not_compared` (how many of them have nothing to compare), and `changes`. `changes` is a list with an
 object for each grade with different points:
@@ -268,7 +280,7 @@ the table are about the report, so they are only in the output, after the result
 | `notice: <suite>/<grader>: the replies on the base are not compared: <reason>` | The pattern of a [`regex`](#graders) grader went above a limit on these replies. This grader has no part in the comparison. The result does not change. |
 | `notice: the grades on the base are not known: <reason>` | `git` cannot read the grades of the base branch. |
 | ``notice: <suite>/<grader>: the judge is a `fake` provider, and not a model`` | The suite uses a live provider, but the grades of this [`llm-rubric`](#llm-rubric) grader are scripted. |
-| `notice: removed: <name>` | The base score file has this suite or grader, and the config does not. |
+| `notice: the removed cases are not known: <reason>` | `git` cannot list the recordings of the base branch. See [Gate weakened](#gate-weakened). |
 | `notice: <number> of <number> suites checked; not checked (<number>): <names>` | You used `--suite`. |
 | ``notice: replies with a `finish_reason` that is not `stop` (<number>): <names>`` | For example, the output limit cut the reply. |
 | `notice: the score file keeps the old scores, because a recording is stale or missing (<number>): <names>` | You used `--write-scores`, and these suites have no new scores. Run `evalpin record`. |
@@ -279,6 +291,28 @@ the table are about the report, so they are only in the output, after the result
 | `warning: the report is not complete: internal error: <error>` | evalpin has a bug. The result stays the same. |
 
 A list in a line has a maximum of 20 items. After them, the line has `and <number> more`.
+
+### Gate weakened
+
+`check` reads the gate from the config of the pull request. So a pull request can make the gate weaker, and
+the check still passes. The section "Gate weakened" is at the top of the output and of the reports. It has a
+line for each of these changes from the base branch:
+
+- `min` is lower, or `max_drop` or `max` is higher.
+- A limit, a grader, or a suite is removed. A new name is the same as a removal.
+- Cases are removed. A new case does not hide a removed one.
+
+The section has no effect on the exit code. **A reviewer must read it.** It is not there if nothing is weaker.
+
+The limits and the number of cases on the base branch come from its [score file](#score-file). It has the keys
+`gate` and `case_count` for this. The names of the removed cases come from the recordings on the base branch.
+If these have more names than cases were removed, some of them are [orphan recordings](#orphan-recordings).
+
+With no base score file, `check` cannot compare the gates. A warning shows this. With `--suite`, `check` compares
+the limits and the cases of the selected suites only.
+
+The section does not show each way to a better score. A changed grader has a warning, and a changed `expected`
+text or an easy new case only has the notice `cases file changed`.
 
 ### Changed replies
 

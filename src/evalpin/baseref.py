@@ -404,6 +404,31 @@ def read_base_folder(
     return _read_folders(config_dir, base, [folder], name_of)
 
 
+def list_base_folder(config_dir: Path, base: BaseCommit, folder: str) -> list[str]:
+    """Return the name of each regular file in this folder of the base. Read no content."""
+    start = os.fsencode(f"{base.prefix}{folder}/")
+    names = [
+        os.fsdecode(path.removeprefix(start)) for path in _list_files(config_dir, base, [folder])
+    ]
+    return [name for name in names if "/" not in name]
+
+
+def _list_files(config_dir: Path, base: BaseCommit, folders: Sequence[str]) -> dict[bytes, bytes]:
+    """Return the object id of each regular file in the folders, by its path in the repository."""
+    pathspecs = [f":(top,literal){base.prefix}{folder}/" for folder in folders]
+    options = ["-r", "--full-tree", "-z"]
+    listing = _read_base(
+        config_dir, ["ls-tree", *options, base.commit, "--", *pathspecs], fix=_REPO_FIX
+    )
+    ids: dict[bytes, bytes] = {}
+    for entry in listing.stdout.split(b"\0")[:-1]:
+        info, _, name = entry.partition(b"\t")
+        mode, _kind, object_id = info.split(b" ")
+        if mode.startswith(b"100"):  # no symbolic link
+            ids[name] = object_id
+    return ids
+
+
 def _read_folders(
     config_dir: Path,
     base: BaseCommit,
@@ -413,16 +438,9 @@ def _read_folders(
     """Return the regular files in the folders by ``name_of`` their path. ``None``: not read."""
     if not folders:  # git reads an empty list as "all files"
         return {}
-    pathspecs = [f":(top,literal){base.prefix}{folder}/" for folder in folders]
-    options = ["-r", "--full-tree", "-z"]
-    listing = _read_base(
-        config_dir, ["ls-tree", *options, base.commit, "--", *pathspecs], fix=_REPO_FIX
-    )
     ids: dict[str, bytes] = {}
-    for entry in listing.stdout.split(b"\0")[:-1]:
-        info, _, name = entry.partition(b"\t")
-        mode, _kind, object_id = info.split(b" ")
-        if mode.startswith(b"100") and (file := name_of(name)) is not None:  # no symbolic link
+    for name, object_id in _list_files(config_dir, base, folders).items():
+        if (file := name_of(name)) is not None:
             ids[file] = object_id
     if not ids:
         return {}

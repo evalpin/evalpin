@@ -62,6 +62,7 @@ GOLDEN: Final = f"""\
   "differences": [],
   "evalpin_version": "{evalpin.__version__}",
   "exit_code": 3,
+  "gate_weakened": null,
   "missing": [
     {{
       "case_id": "c-2",

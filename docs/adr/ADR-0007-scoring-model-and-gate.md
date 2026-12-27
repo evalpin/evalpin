@@ -62,7 +62,6 @@ Bad:
 - The decision is in the code for `exact`, `contains`, `regex`, `min`, `max`, and `max_drop`.
 - These parts of the first text are planned:
   - a grader that calls a model ([#60](https://github.com/evalpin/evalpin/issues/60))
-  - a list of weaker gates in the report ([#59](https://github.com/evalpin/evalpin/issues/59))
   - a warning for a `max_drop` below 1/n ([#68](https://github.com/evalpin/evalpin/issues/68))
 
 ## Sources

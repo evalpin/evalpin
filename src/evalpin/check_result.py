@@ -135,6 +135,39 @@ class GradeChange:
         return (self.delta < 0) is self.lower_is_better
 
 
+class WeakerKind(StrEnum):
+    """What is weaker than on the base. The value is the word in the output."""
+
+    MIN = "min"
+    MAX_DROP = "max_drop"
+    MAX = "max"
+    SUITE = "suite"
+    GRADER = "grader"
+    CASES = "cases"
+
+
+@dataclass(frozen=True, slots=True)
+class WeakerGate:
+    """One thing that makes the gate weaker than on the base.
+
+    For a limit, ``before`` and ``now`` are units, and ``now`` is ``None`` if the limit is removed.
+    For ``CASES`` they are the number of cases on the base, and how many of these are still there.
+    ``cases`` has the names of the cases that are not there. An orphan recording on the base is in
+    it too, and a case with no recording on the base is not. So it can have more or fewer names.
+    """
+
+    kind: WeakerKind
+    suite: str
+    grader_id: str | None = None
+    before: int | None = None
+    now: int | None = None
+    cases: tuple[str, ...] = ()
+
+    @property
+    def label(self) -> str:
+        return self.suite if self.grader_id is None else f"{self.suite}/{self.grader_id}"
+
+
 @dataclass(frozen=True, slots=True)
 class GradeReview:
     """The grades that are not the ones of the base. ``files`` is their number.
@@ -197,6 +230,7 @@ class CheckResult:
     replies that are wrong now first. ``orphans`` is ``None`` if a folder cannot be read.
     ``not_checked`` has the suites that ``--suite`` leaves out.
     ``new_scores`` is the score file that ``--write-scores`` must write.
+    ``weaker`` is ``None`` if there is no base score file to compare with.
     """
 
     suites: tuple[SuiteResult, ...]
@@ -212,6 +246,7 @@ class CheckResult:
     not_checked: tuple[str, ...] = ()
     new_scores: ScoreFile | None = None
     grades: GradeReview = field(default_factory=GradeReview)
+    weaker: tuple[WeakerGate, ...] | None = None
 
     @property
     def now_wrong(self) -> int:
