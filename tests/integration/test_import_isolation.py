@@ -160,14 +160,14 @@ root = Path(sys.argv[1])
 (root / "cases" / "s1.jsonl").write_text(
     '{"id": "c1", "vars": {"n": 1}, "expected": "x"}\\n', encoding="utf-8"
 )
-lines = []
-result = run_record(
+events = []
+run_record(
     config=root / "evalpin.yaml",
     suites=(),
     max_cost=None,
     max_calls=None,
     environ={},
-    emit=lines.append,
+    emit=events.append,
 )
 WATCHED = (
     "httpx",
@@ -184,7 +184,8 @@ loaded = sorted(
     for name in sys.modules
     if any(name == w or name.startswith(w + ".") for w in WATCHED)
 )
-print(json.dumps({"calls": result.calls, "loaded": loaded, "providers_before": providers_before}))
+calls = sum(type(event).__name__ == "CallDone" for event in events)
+print(json.dumps({"calls": calls, "loaded": loaded, "providers_before": providers_before}))
 """
 
 

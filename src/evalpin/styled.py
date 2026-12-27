@@ -9,6 +9,7 @@ key, or of a GitHub command, would hide it from the check of the finished line.
 import os
 import stat
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import Final, Literal, TextIO
 
 from rich.cells import cell_len, set_cell_size
@@ -27,6 +28,15 @@ MAX_WIDTH: Final = 100
 MARGIN: Final = 2
 COLUMN: Final = 11  # where the text after a label starts
 SYMBOLS: Final = "━─█░┃·✓✕◷→…"
+
+
+@dataclass(frozen=True, slots=True)
+class State:
+    """A result: its word, and its symbol and color in the styled output."""
+
+    word: str
+    symbol: str
+    tone: Tone
 
 
 def pick_look(stream: TextIO | None, environ: Mapping[str, str]) -> Look:

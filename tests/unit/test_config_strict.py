@@ -24,7 +24,6 @@ from evalpin.config import (
     ExactGraderConfig,
     Gate,
     load_cases,
-    load_config,
     load_project,
     load_prompt,
 )
@@ -134,7 +133,7 @@ def checked_lines(error: ConfigError) -> list[str]:
 
 def config_lines(config_path: Path) -> list[str]:
     with pytest.raises(ConfigError) as exc_info:
-        load_config(config_path)
+        load_project(config_path)
     return checked_lines(exc_info.value)
 
 
@@ -358,7 +357,7 @@ def test_a4_python_tag_is_a_config_error_not_an_object(tmp_path: Path) -> None:
 
 def test_a4_the_plain_bang_tag_is_allowed(tmp_path: Path) -> None:
     config_path = write_project(tmp_path, with_model("! m1"))
-    assert load_config(config_path).config.suites[0].model == "m1"
+    assert load_project(config_path).loaded.config.suites[0].model == "m1"
 
 
 # ---------------------------------------------------------------------------
@@ -398,13 +397,13 @@ def test_a5_unquoted_boolean_word_in_flow_mapping(tmp_path: Path) -> None:
 @pytest.mark.parametrize("word", ["yes", "no", "on", "off", "y", "n"])
 def test_a5_quoted_words_are_text(tmp_path: Path, word: str, quote: str) -> None:
     config_path = write_project(tmp_path, with_model(f"{quote}{word}{quote}"))
-    assert load_config(config_path).config.suites[0].model == word
+    assert load_project(config_path).loaded.config.suites[0].model == word
 
 
 def test_a5_true_and_false_stay_booleans(tmp_path: Path) -> None:
     options = "        options: {strip: False, casefold: TRUE, collapse_whitespace: true}\n"
     config_path = write_project(tmp_path, BASE.replace(TYPE_EXACT_LINE, TYPE_EXACT_LINE + options))
-    grader = load_config(config_path).config.suites[0].graders[0]
+    grader = load_project(config_path).loaded.config.suites[0].graders[0]
     assert isinstance(grader, ExactGraderConfig)
     assert (grader.options.strip, grader.options.casefold) == (False, True)
     assert grader.options.collapse_whitespace is True
@@ -441,7 +440,7 @@ def test_a6_plain_numbers_are_allowed(tmp_path: Path) -> None:
         MODEL_LINE,
         MODEL_LINE + "    params: {temperature: -0.5, seed: 0, top_p: +1, max_tokens: 7}\n",
     )
-    config = load_config(write_project(tmp_path, text)).config
+    config = load_project(write_project(tmp_path, text)).loaded.config
     assert (config.live.max_calls, config.live.timeout_s) == (10, 0.5)
     assert config.suites[0].params == {"temperature": -0.5, "seed": 0, "top_p": 1, "max_tokens": 7}
 
@@ -473,7 +472,7 @@ def test_a7_number_read_as_text(tmp_path: Path, form: str, decimal: str) -> None
 
 
 def test_a7_quoted_number_text_is_allowed(tmp_path: Path) -> None:
-    config = load_config(write_project(tmp_path, with_model('"1e3"'))).config
+    config = load_project(write_project(tmp_path, with_model('"1e3"'))).loaded.config
     assert config.suites[0].model == "1e3"
 
 
@@ -493,7 +492,7 @@ def test_a8_unquoted_date(tmp_path: Path, form: str) -> None:
 
 def test_a8_quoted_date_is_text(tmp_path: Path) -> None:
     config_path = write_project(tmp_path, with_model('"2024-01-01"'))
-    assert load_config(config_path).config.suites[0].model == "2024-01-01"
+    assert load_project(config_path).loaded.config.suites[0].model == "2024-01-01"
 
 
 # ---------------------------------------------------------------------------
@@ -1008,7 +1007,7 @@ def test_c4_symlink_that_stays_inside_is_allowed(tmp_path: Path) -> None:
 
 
 def test_c4_resolve_still_returns_root_joined_with_relative(tmp_path: Path) -> None:
-    loaded = load_config(write_project(tmp_path, BASE))
+    loaded = load_project(write_project(tmp_path, BASE)).loaded
     assert loaded.resolve("prompts/p.yaml") == loaded.root / "prompts/p.yaml"
     assert loaded.resolve("../x") == loaded.root / "../x"
 
@@ -1222,7 +1221,7 @@ def test_c7_schema_error_stops_early(tmp_path: Path) -> None:
 def test_acceptance_1_duplicate_key_exits_2_and_names_the_key_and_the_line(tmp_path: Path) -> None:
     config_path = write_project(tmp_path, BASE.replace(MODEL_LINE, MODEL_LINE + "    model: m2\n"))
     with pytest.raises(ConfigError) as exc_info:
-        load_config(config_path)
+        load_project(config_path)
     assert exc_info.value.exit_code == 2
     assert exc_info.value.lines() == [
         f'error: {config_path.as_posix()}: line 9, column 5: duplicate key "model". '

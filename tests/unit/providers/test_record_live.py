@@ -43,7 +43,7 @@ from evalpin.providers import (
 from evalpin.providers.openai_compat import OpenAICompatibleProvider
 from evalpin.record_text import RecordOutput
 from evalpin.recordings import read_recording
-from evalpin.run_record import RecordResult, _failed_attempt_cost, run_record
+from evalpin.run_record import _failed_attempt_cost, run_record
 
 from .conftest import FakeOpenAIServer, ScriptedReply, chat_completion
 
@@ -110,11 +110,12 @@ def go(
     *,
     max_cost: Decimal | None = None,
     environ: dict[str, str] | None = None,
-) -> RecordResult:
+) -> str:
+    """Run it as the command does. Return the last line: the result."""
     output = RecordOutput(lines.append)
     code = 70
     try:
-        result = run_record(
+        run_record(
             config=config,
             suites=(),
             max_cost=max_cost,
@@ -130,11 +131,11 @@ def go(
         raise
     else:
         code = 0
-        return result
     finally:  # as in the command
         if output.started:
             output.finish(code)
             output.result(code)
+    return lines[-1]
 
 
 def recordings(root: Path) -> list[Path]:
@@ -164,7 +165,7 @@ def test_live_max_cost_usd_alone_is_enough_to_run(
     fake_openai_server.enqueue(_reply())
     lines: list[str] = []
     result = go(config, lines)
-    assert result == RecordResult(calls=1, cost_usd=D("0.00015"), recordings_written=1)
+    assert result == "result: exit 0 OK (1 of 1 recording written, 1 call, $0.00015)"
     assert lines[1] == "highest possible cost $0.0003948 with no retry, spend cap $0.01"
     assert len(fake_openai_server.requests) == 1
 
@@ -207,8 +208,8 @@ def test_estimate_within_the_cap_runs_all_calls(
     lines: list[str] = []
     result = go(config, lines, max_cost=D("0.02"))
     assert "highest possible cost $0.01974 with no retry, spend cap $0.02" in lines
-    assert result.calls == 50
-    assert result.cost_usd == D("0.01974")
+    assert ", 50 calls, " in result
+    assert result.endswith(", $0.01974)")
     assert len(fake_openai_server.requests) == 50
     assert "total  50 of 50 recordings  no usage  $0.01974" in lines
 
@@ -219,7 +220,7 @@ def test_estimate_equal_to_the_cap_is_within(
     config = make_project(tmp_path, fake_openai_server.base_url, cases=50)
     fake_openai_server.enqueue(*[_reply(usage=False)] * 50)
     result = go(config, [], max_cost=D("0.01974"))
-    assert result.calls == 50
+    assert ", 50 calls, " in result
 
 
 # 3
@@ -286,8 +287,8 @@ def test_replies_without_usage_cost_the_worst_case(
     fake_openai_server.enqueue(*[_reply(usage=False)] * 126)
     lines: list[str] = []
     result = go(config, lines, max_cost=D("0.05"))
-    assert result.calls == 126
-    assert result.cost_usd == D("0.0497448")  # 126 x 0.0003948
+    assert ", 126 calls, " in result
+    assert result.endswith(", $0.0497448)")  # 126 x 0.0003948
     assert len(fake_openai_server.requests) == 126
     written = [p for p in recordings(tmp_path) if p.name != "scores.json"]
     assert len(written) == 126
@@ -356,7 +357,7 @@ def test_a_cap_of_29_digits_runs(tmp_path: Path, fake_openai_server: FakeOpenAIS
     )
     fake_openai_server.enqueue(_reply())
     lines: list[str] = []
-    assert go(config, lines).calls == 1
+    assert ", 1 call, " in go(config, lines)
     assert lines[1] == f"highest possible cost $0.0003948 with no retry, spend cap ${'9' * 29}.00"
 
 
@@ -491,8 +492,8 @@ def test_http_500_keeps_the_first_recording_and_the_next_run_records_the_rest(
     fake_openai_server.enqueue(_reply())
     lines2: list[str] = []
     result = go(config, lines2, max_cost=D("0.01"))
-    assert result.calls == 1
-    assert result.recordings_written == 1
+    assert ", 1 call, " in result
+    assert "(1 of 1 recording written, " in result
     assert len(fake_openai_server.requests) == 3
     assert [p.name for p in recordings(tmp_path)] == ["c001.json", "c002.json", "scores.json"]
 
