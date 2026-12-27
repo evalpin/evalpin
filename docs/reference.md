@@ -65,7 +65,7 @@ The output has these parts, in this order:
 4. A table with a row for each metric. The metrics that fail are the first rows. Each of them has a line for
    each rule that fails, and the first 5 wrong replies. For a [judge](#llm-rubric), these are the 5 worst grades.
    If `max_drop` fails and is smaller than the change of one case, or of one point of a judge, one more line says
-   so. "The 1/n rule" in [How evalpin works](how-it-works.md) shows how to correct it. A `max_drop` of 0 has no such line.
+   so. "The 1/n rule" in [Choose a gate](gates.md) shows how to correct it. A `max_drop` of 0 has no such line.
 5. The replies and the grades that changed from the base branch. See [Changed replies](#changed-replies) and
    [Changed grades](#changed-grades).
 6. The suites with no scores, because one of their recordings is stale or missing.

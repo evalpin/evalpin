@@ -56,7 +56,7 @@ Bad:
 
 - A change of the hash rules makes all recordings stale. Then each user needs one full live run.
 - A recording contains the prompt and the reply as plain text. See
-  [Privacy](../how-it-works.md#privacy).
+  [Privacy](../recordings.md#privacy).
 - A recording has no signature. See
   [ADR-0006](ADR-0006-base-score-committed-file.md#the-risk-that-we-accept).
 - Rule 11 can make a recording stale when the reply cannot change. The cost is one live run.
