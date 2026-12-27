@@ -431,6 +431,8 @@ platform. Use it also when you write your evaluations in TypeScript or Go.
   empty folder to a gate for your own prompt
 - [How evalpin works](https://github.com/evalpin/evalpin/blob/main/docs/how-it-works.md): the terms,
   the trust model, how to choose `min` and `max_drop`, and privacy
+- [Cost and the spend cap](https://github.com/evalpin/evalpin/blob/main/docs/spend-cap.md): see the
+  highest possible cost before a run, and what the cap cannot do
 - [Recipes](https://github.com/evalpin/evalpin/blob/main/docs/recipes.md): add a suite, use evalpin next
   to pytest, and test a prompt that gets text from a search
 - [Reference](https://github.com/evalpin/evalpin/blob/main/docs/reference.md): the config, the

@@ -22,6 +22,17 @@ ROOT: Final = Path(__file__).resolve().parents[2]
 PAGE: Final = ROOT / "docs" / "how-it-works.md"
 TEXT: Final = PAGE.read_text(encoding="utf-8")
 BLOB: Final = "https://github.com/evalpin/evalpin/blob/main/"
+# The README of a published version is on PyPI, and nobody can change it. Its links go to ``main``.
+# So these files and headings must stay. At a release, add the links of the new README.
+PUBLISHED: Final = (
+    "CHANGELOG.md",
+    "LICENSE",
+    "SECURITY.md",
+    "docs/ci-recipe.md",
+    "docs/how-it-works.md",
+    "docs/how-it-works.md#changes-of-cases-that-give-no-line",
+    "docs/reference.md",
+)
 
 
 def prose(text: str) -> str:
@@ -65,6 +76,13 @@ def test_readme_links_are_absolute_and_resolve() -> None:
         assert (ROOT / name).is_file(), target
         if anchor:
             assert anchor in anchors(ROOT / name), target
+
+
+@pytest.mark.parametrize("target", PUBLISHED)
+def test_a_link_of_a_published_readme_still_works(target: str) -> None:
+    name, _, anchor = target.partition("#")
+    assert (ROOT / name).is_file()
+    assert not anchor or anchor in anchors(ROOT / name)
 
 
 def test_worked_example_of_the_gate() -> None:

@@ -667,7 +667,7 @@ Rules for the API key:
 
 ### Live
 
-These limits apply to `record` only.
+These limits apply to `record` only. [Cost and the spend cap](spend-cap.md) has an example with numbers.
 
 <!-- fields: LiveConfig -->
 | Key | Required | Rule |
