@@ -60,7 +60,9 @@ def refuse_symlinks(path: Path) -> None:
             raise _link_error(part)
 
 
-def _open_and_compare(path: Path, flags: int, refuse_links: Callable[[], None]) -> int:
+def _open_and_compare(
+    path: Path, flags: int, refuse_links: Callable[[], None], *, needs_number: bool
+) -> int:
     """Open a file on Windows, which has no ``O_NOFOLLOW``. Refuse it if the path has a link.
 
     This is for links that are in the path before evalpin starts. A program that changes the path
@@ -76,21 +78,27 @@ def _open_and_compare(path: Path, flags: int, refuse_links: Callable[[], None]) 
         raise
     try:
         refuse_links()
-        _refuse_other_file(fd, path)
+        _refuse_other_file(fd, path, needs_number=needs_number)
     except BaseException:
         os.close(fd)
         raise
     return fd
 
 
-def _refuse_other_file(fd: int, path: Path) -> None:
-    """Raise ``ChangedPathError`` if the open file is not the file at the path."""
+def _refuse_other_file(fd: int, path: Path, *, needs_number: bool) -> None:
+    """Raise ``ChangedPathError`` if the open file is not the file at the path.
+
+    Some file systems give the number 0 for each file, so two different files look equal. With
+    ``needs_number``, that is an error too.
+    """
     opened, at_path = os.fstat(fd), None
     with contextlib.suppress(OSError):  # there is no file at the path now
         at_path = path.lstat()
     if at_path is not None and stat.S_ISCHR(opened.st_mode) and stat.S_ISCHR(at_path.st_mode):
         return  # a device such as NUL, which has the file number 0
-    if not opened.st_ino:  # then two different files look equal
+    if not opened.st_ino:
+        if not needs_number:
+            return
         raise ChangedPathError(
             errno.ENOTSUP, "The file system gives no file number, so evalpin cannot compare"
         )
@@ -118,7 +126,9 @@ def read_bytes_nofollow(path: Path) -> bytes:
         if _NO_FOLLOW:
             fd = os.open(path, flags)
         else:
-            fd = _open_and_compare(path, flags, lambda: refuse_symlinks(path))
+            # A refused recording costs a new call in each run. So the number 0 is permitted here,
+            # and only the two looks for links protect the read.
+            fd = _open_and_compare(path, flags, lambda: refuse_symlinks(path), needs_number=False)
     except OSError as exc:
         if exc.errno == errno.ELOOP:
             raise _link_error(path) from exc
@@ -407,7 +417,10 @@ def open_output(path: Path, project: Path) -> int:
         folder, parts = entered
     if not _HAS_DIR_FD:
         return _open_and_compare(
-            folder.joinpath(*parts), _OUTPUT_FLAGS, lambda: _refuse_output_link(folder, parts)
+            folder.joinpath(*parts),
+            _OUTPUT_FLAGS,
+            lambda: _refuse_output_link(folder, parts),
+            needs_number=True,
         )
     fd = os.open(folder, _FOLDER_FLAGS)
     try:
