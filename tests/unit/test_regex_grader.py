@@ -230,7 +230,10 @@ def test_all_replies_together_have_a_limit(monkeypatch: pytest.MonkeyPatch) -> N
 @needs_limits
 def test_a_pattern_that_needs_too_much_memory_is_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(regex_process, "MEMORY_BYTES", 256 * 1024**2)
-    with pytest.raises(UsageError, match='GiB of memory at case "q-1"'):
+    problem = "GiB of memory"
+    if sys.platform == "darwin":  # macOS can ignore the limit for memory, so the CPU limit stops it
+        problem = "(GiB of memory|s of CPU time)"
+    with pytest.raises(UsageError, match=f'{problem} at case "q-1"'):
         score(r"(a)*c", "a" * 2**22)
 
 
@@ -344,8 +347,11 @@ def test_the_process_does_not_see_the_environment(
     assert score("a", "a") == 1
     names = set(seen.read_text("utf-8").split())
     assert "OPENAI_API_KEY" not in names
-    if sys.platform != "win32":  # Python itself can set LC_CTYPE
-        assert names <= {"LC_CTYPE", *regex_process.PASSED_ON}
+    set_by_the_system = {"LC_CTYPE"}  # Python itself can set this one
+    if sys.platform == "darwin":
+        set_by_the_system.add("__CF_USER_TEXT_ENCODING")
+    if sys.platform != "win32":
+        assert names <= set_by_the_system | set(regex_process.PASSED_ON)
 
 
 def test_the_process_gets_the_path_of_the_python_library(monkeypatch: pytest.MonkeyPatch) -> None:
