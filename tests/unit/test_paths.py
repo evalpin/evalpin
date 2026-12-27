@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import socket
+import sys
 from pathlib import Path
 
 import pytest
@@ -97,12 +98,13 @@ def test_files_are_opened_as_binary_on_windows(
 ) -> None:
     """Without O_BINARY, Windows changes each line end and stops to read at the byte 0x1a."""
     binary = 1 << 30
+    real_binary = getattr(os, "O_BINARY", 0)
     real = os.open
     seen: list[bool] = []
 
     def opened(path: Path, flags: int, mode: int = 0o777) -> int:
         seen.append(bool(flags & binary))
-        return real(path, flags & ~binary, mode)
+        return real(path, flags & ~binary | real_binary, mode)
 
     monkeypatch.setattr(os, "O_BINARY", binary, raising=False)
     monkeypatch.setattr(os, "open", opened)
@@ -160,6 +162,7 @@ def test_atomic_write_failure_of_replace_removes_temp_and_reraises(
     assert names(tmp_path) == ["file.json"]
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no such file modes")
 def test_atomic_write_mode_follows_umask(tmp_path: Path) -> None:
     old_umask = os.umask(0o022)
     try:
@@ -170,6 +173,7 @@ def test_atomic_write_mode_follows_umask(tmp_path: Path) -> None:
     assert target.stat().st_mode & 0o777 == 0o644
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no such file modes")
 def test_atomic_write_mode_follows_a_stricter_umask(tmp_path: Path) -> None:
     old_umask = os.umask(0o077)
     try:
