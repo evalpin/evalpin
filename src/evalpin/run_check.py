@@ -678,10 +678,11 @@ def _weaker(project: Project, base: Base) -> tuple[tuple[WeakerGate, ...] | None
     """Return what is weaker than on the base, or ``None`` if the base has no score file."""
     if base.commit is None or base.scores is None:
         return None, []
-    weaker, problem = weaker_gate.compare(project, base.commit, base.scores)
-    if problem is None:
-        return weaker, []
-    return weaker, [_notice(f"the removed cases are not known: {problem}")]
+    found = weaker_gate.compare(project, base.commit, base.scores)
+    notes = [_notice(f"removed: {name}") for name in found.removed]
+    if found.problem is not None:
+        notes.append(_notice(f"the removed cases are not known: {found.problem}"))
+    return found.weaker, notes
 
 
 def _base_notes(

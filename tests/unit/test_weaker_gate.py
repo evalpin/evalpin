@@ -58,13 +58,27 @@ def lines(
     (root / "c.jsonl").write_text("".join(rows), encoding="utf-8")
     project = load_project(root / "evalpin.yaml", suites=selected)
     scores = scorefile.ScoreFile(evalpin_version="0.1.0", format_version=1, suites=old)
-    found, problem = weaker_gate.compare(project, COMMIT, scores)
-    return [f"{item.label}: {weaker_text(item)}" for item in found], problem
+    found = weaker_gate.compare(project, COMMIT, scores)
+    texts = [f"{item.label}: {weaker_text(item)}" for item in found.weaker]
+    return texts + [f"removed: {name}" for name in found.removed], found.problem
+
+
+@pytest.fixture
+def listed() -> list[str]:
+    """Return the ids in the cases file on the base. Empty: the file had a different path."""
+    return []
 
 
 @pytest.fixture(autouse=True)
-def names(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+def names(monkeypatch: pytest.MonkeyPatch, listed: list[str]) -> list[str]:
     """Return the names of the recordings on the base. A test can change the list."""
+
+    def cases_file(_root: object, _commit: object, files: list[str]) -> dict[str, bytes]:
+        assert files == ["c.jsonl"]
+        rows = [json.dumps({"id": name}) for name in listed]
+        return {"c.jsonl": "\n".join([*rows, "", "[1]", '{"id": 1}', "no JSON"]).encode()}
+
+    monkeypatch.setattr(baseref, "read_base_files", cases_file)
     found = ["q-1.json", "q-2.json", "q-3.json", "q-1.tone.json", "notes.txt"]
     monkeypatch.setattr(baseref, "list_base_folder", lambda *_args: found)
     return found
@@ -102,11 +116,51 @@ def test_a_limit_is_weaker_only_if_more_scores_pass(
 
 
 def test_a_removed_suite_and_a_removed_grader_have_a_line(tmp_path: Path) -> None:
-    old = {"qa": base(None, "form", "tone"), "old": base(), "b": base(GateEntry(min_e4=1))}
-    assert lines(tmp_path, old, suites=("qa", "b"), selected=("qa",)) == (
+    gate = GateEntry(min_e4=1)
+    old = {"qa": base(gate, "form", "tone"), "old": base(gate), "b": base(gate)}
+    assert lines(tmp_path, old, gate="{min: 1}", suites=("qa", "b"), selected=("qa",)) == (
         ["old: the suite is removed", "qa/form: the grader is removed"],  # b is not selected
         None,
     )
+
+
+def test_what_had_no_gate_does_not_make_the_gate_weaker(tmp_path: Path) -> None:
+    old = {"qa": base(None, "form", "tone", cases=9), "old": base()}
+    assert lines(tmp_path, old) == (["removed: old", "removed: qa/form"], None)
+
+
+@pytest.mark.parametrize(
+    ("total", "orphans", "in_file", "text"),
+    [
+        # q-3 is the id of an orphan, and the pull request uses it for a new case.
+        (3, ["old.json"], ["q-1", "q-2", "old"], "1 of 3 cases is removed: old"),
+        (4, ["a.json", "b.json"], ["q-1", "q-2", "a", "b"], "2 of 4 cases are removed: a, b"),
+        (3, ["old.json"], ["q-1", "q-2", "q-3"], None),  # an orphan that nobody uses
+        (2, ["old.json"], ["q-1", "q-2"], None),  # the orphan q-3 has a case now
+        # Without the file, the names of the orphans would be in the line.
+        (4, ["a.json", "old.json"], ["q-1", "q-2", "q-3", "a"], "1 of 4 cases is removed: a"),
+        # A case with no recording on the base is only in the number.
+        (
+            5,
+            ["a.json"],
+            ["q-1", "q-2", "q-3", "a", "b"],
+            "2 of 5 cases are removed; 1 of these had a recording: a",
+        ),
+    ],
+)
+def test_an_orphan_recording_hides_no_removed_case(
+    tmp_path: Path,
+    names: list[str],
+    listed: list[str],
+    total: int,
+    orphans: list[str],
+    in_file: list[str],
+    text: str | None,
+) -> None:
+    names += orphans
+    listed += in_file
+    found = lines(tmp_path, {"qa": base(GateEntry(min_e4=1), cases=total)}, gate="{min: 1}")
+    assert found == ([] if text is None else [f"qa: {text}"], None)
 
 
 @pytest.mark.parametrize(
@@ -131,7 +185,7 @@ def test_the_number_of_removed_cases_comes_from_the_score_file(
     tmp_path: Path, names: list[str], total: int, more: list[str], text: str | None
 ) -> None:
     names += more
-    found = lines(tmp_path, {"qa": base(cases=total)})
+    found = lines(tmp_path, {"qa": base(GateEntry(min_e4=1), cases=total)}, gate="{min: 1}")
     assert found == ([] if text is None else [f"qa: {text}"], None)
 
 

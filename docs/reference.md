@@ -283,6 +283,7 @@ the table are about the report, so they are only in the output, after the result
 | `notice: <suite>/<grader>: the replies on the base are not compared: <reason>` | The pattern of a [`regex`](#graders) grader went above a limit on these replies. This grader has no part in the comparison. The result does not change. |
 | `notice: the grades on the base are not known: <reason>` | `git` cannot read the grades of the base branch. |
 | ``notice: <suite>/<grader>: the judge is a `fake` provider, and not a model`` | The suite uses a live provider, but the grades of this [`llm-rubric`](#llm-rubric) grader are scripted. |
+| `notice: removed: <name>` | The base score file has this suite or grader with no gate, and the config does not have it. With a gate, it is in the section [Gate weakened](#gate-weakened). |
 | `notice: the removed cases are not known: <reason>` | `git` cannot list the recordings of the base branch. See [Gate weakened](#gate-weakened). |
 | `notice: <number> of <number> suites checked; not checked (<number>): <names>` | You used `--suite`. |
 | ``notice: replies with a `finish_reason` that is not `stop` (<number>): <names>`` | For example, the output limit cut the reply. |
@@ -305,11 +306,15 @@ line for each of these changes from the base branch:
 - A limit, a grader, or a suite is removed. A new name is the same as a removal.
 - Cases are removed. A new case does not hide a removed one.
 
+A suite or a grader that had no gate cannot make the gate weaker. Its removal gives the notice `removed: <name>`.
+
 The section has no effect on the exit code. **A reviewer must read it.** It is not there if nothing is weaker.
 
 The limits and the number of cases on the base branch come from its [score file](#score-file). It has the keys
-`gate` and `case_count` for this. The names of the removed cases come from the recordings on the base branch.
-If these have more names than cases were removed, some of them are [orphan recordings](#orphan-recordings).
+`gate` and `case_count` for this. The names of the removed cases come from the recordings and the cases file on
+the base branch. The base branch can have [orphan recordings](#orphan-recordings). If a pull request then also
+changes the path of the cases file, the list can have the name of an orphan, and a new case with the id of an
+orphan can hide a removed case.
 
 With no base score file, `check` cannot compare the gates. A warning shows this. With `--suite`, `check` compares
 the limits and the cases of the selected suites only.

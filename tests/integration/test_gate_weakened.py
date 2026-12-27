@@ -205,6 +205,21 @@ def test_an_orphan_on_the_base_is_not_a_removed_case(project: Project) -> None:
     assert project.weaker() == []
     project.write(cases=("q-1", "q-2"))
     project.record()
+    assert project.weaker() == ["qa: 1 of 3 cases is removed: q-3"]
+    project.write(cases=("q-1", "q-2", "unused"))  # the new case has the id of the orphan
+    project.record()
+    assert project.weaker() == ["qa: 1 of 3 cases is removed: q-3"]
+
+
+def test_with_a_new_path_of_the_cases_file_only_the_numbers_count(project: Project) -> None:
+    folder = project.root / ".evalpin/recordings/qa"
+    (folder / "unused.json").write_bytes((folder / "q-1.json").read_bytes())
+    project.commit()
+    project.write(cases=("q-1", "q-2"))
+    (project.root / "c.jsonl").rename(project.root / "new.jsonl")
+    config = project.root / "evalpin.yaml"
+    config.write_text(config.read_text("utf-8").replace("c.jsonl", "new.jsonl"), "utf-8")
+    project.record()
     assert project.weaker() == [
         "qa: 1 of 3 cases is removed; the base has 2 recordings with no case now, "
         "and some had no case before: q-3, unused"

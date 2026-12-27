@@ -453,6 +453,8 @@ def test_each_notice_is_on_the_page_and_each_row_is_real(
     def other_replies(*args: Any) -> dict[str, bytes]:
         found = {}
         for name, content in real(*args).items():
+            if not name.endswith(".json"):  # the cases file
+                continue
             data = json.loads(content)
             data["response"]["text"] += " and more"
             found[name] = json.dumps(data).encode()

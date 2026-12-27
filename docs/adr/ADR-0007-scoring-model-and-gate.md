@@ -61,9 +61,6 @@ Bad:
 ## State on 2026-12-20
 
 - The decision is in the code for `exact`, `contains`, `regex`, `min`, `max`, and `max_drop`.
-- These parts of the first text are planned:
-  - a grader that calls a model ([#60](https://github.com/evalpin/evalpin/issues/60))
-  - a warning for a `max_drop` below 1/n ([#68](https://github.com/evalpin/evalpin/issues/68))
 
 ## State on 2026-12-27
 
@@ -72,6 +69,8 @@ Bad:
   `scale`, and evalpin changes it to a score from 0 to 1.
 - `record` calls the judge, and `check` reads the recorded answer. So decisions 2 to 6 apply to this grader too, and
   the same recordings always give the same score.
+- If `max_drop` fails and is smaller than the change of one case, `check` says so
+  ([#68](https://github.com/evalpin/evalpin/issues/68)).
 - An answer with no valid score makes the recording stale. It is never the score 0, because it says nothing about the reply.
 - The fingerprint contains the rubric, the scale, and the judge. After a change of one of them, `max_drop` does not
   apply in that pull request.

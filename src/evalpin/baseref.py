@@ -379,12 +379,13 @@ def read_base_score_file(config_dir: Path, base: BaseCommit) -> BaseScoreFile:
 def read_base_files(config_dir: Path, base: BaseCommit, files: Collection[str]) -> dict[str, bytes]:
     """Return the content of each of these files that is a regular file in the base.
 
-    ``files`` are relative to ``config_dir``. git gets only the object ids of its own list, and no
-    name, because a pull request selects the names.
+    ``files`` are relative to ``config_dir``. To read the content, git gets only the object ids of
+    its own list, and no name, because a pull request selects the names.
     """
     wanted = {os.fsencode(f"{base.prefix}{file}"): file for file in files}
-    folders = sorted({file.rpartition("/")[0] for file in files})
-    return _read_folders(config_dir, base, folders, wanted.get)
+    # A file with no folder is a place of its own: its folder can be the full repository.
+    places = sorted({f"{file.rpartition('/')[0]}/" if "/" in file else file for file in files})
+    return _read_places(config_dir, base, places, wanted.get)
 
 
 def read_base_folder(
@@ -401,21 +402,25 @@ def read_base_folder(
         name = os.fsdecode(path.removeprefix(start))
         return name if "/" not in name and keep(name) else None
 
-    return _read_folders(config_dir, base, [folder], name_of)
+    return _read_places(config_dir, base, [f"{folder}/"], name_of)
 
 
 def list_base_folder(config_dir: Path, base: BaseCommit, folder: str) -> list[str]:
     """Return the name of each regular file in this folder of the base. Read no content."""
     start = os.fsencode(f"{base.prefix}{folder}/")
     names = [
-        os.fsdecode(path.removeprefix(start)) for path in _list_files(config_dir, base, [folder])
+        os.fsdecode(path.removeprefix(start))
+        for path in _list_files(config_dir, base, [f"{folder}/"])
     ]
     return [name for name in names if "/" not in name]
 
 
-def _list_files(config_dir: Path, base: BaseCommit, folders: Sequence[str]) -> dict[bytes, bytes]:
-    """Return the object id of each regular file in the folders, by its path in the repository."""
-    pathspecs = [f":(top,literal){base.prefix}{folder}/" for folder in folders]
+def _list_files(config_dir: Path, base: BaseCommit, places: Sequence[str]) -> dict[bytes, bytes]:
+    """Return the object id of each regular file at the places, by its path in the repository.
+
+    A place is a file, or a folder with a ``/`` at the end.
+    """
+    pathspecs = [f":(top,literal){base.prefix}{place}" for place in places]
     options = ["-r", "--full-tree", "-z"]
     listing = _read_base(
         config_dir, ["ls-tree", *options, base.commit, "--", *pathspecs], fix=_REPO_FIX
@@ -429,17 +434,17 @@ def _list_files(config_dir: Path, base: BaseCommit, folders: Sequence[str]) -> d
     return ids
 
 
-def _read_folders(
+def _read_places(
     config_dir: Path,
     base: BaseCommit,
-    folders: Sequence[str],
+    places: Sequence[str],
     name_of: Callable[[bytes], str | None],
 ) -> dict[str, bytes]:
-    """Return the regular files in the folders by ``name_of`` their path. ``None``: not read."""
-    if not folders:  # git reads an empty list as "all files"
+    """Return the regular files at the places by ``name_of`` their path. ``None``: not read."""
+    if not places:  # git reads an empty list as "all files"
         return {}
     ids: dict[str, bytes] = {}
-    for name, object_id in _list_files(config_dir, base, folders).items():
+    for name, object_id in _list_files(config_dir, base, places).items():
         if (file := name_of(name)) is not None:
             ids[file] = object_id
     if not ids:

@@ -345,7 +345,7 @@ def test_no_base_ref_has_a_notice_and_runs_no_git(
     ]
 
 
-def test_removed_suite_and_metric_are_a_weaker_gate(tmp_path: Path) -> None:
+def test_removed_suite_and_metric_with_no_gate_have_a_notice(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     two = suite("", "a")[:-1] + ", " + suite("", "b")[1:]
     write_project(repo, {"qa": two, "tone": suite("")})
@@ -353,18 +353,11 @@ def test_removed_suite_and_metric_are_a_weaker_gate(tmp_path: Path) -> None:
     config = write_project(repo, {"qa": suite("", "b")})
     findings, lines = check(config)
     assert exit_code(findings) == 0
-    assert lines[1:7] == [
-        "",
-        "Gate weakened from origin/main: 2 changes",
-        "       qa/a: the grader is removed",
-        "       tone: the suite is removed",
-        "       A reviewer must accept this. It has no effect on the exit code.",
-        "",
-    ]
-    assert lines[10].startswith(
+    assert lines[5:7] == ["notice: removed: qa/a", "notice: removed: tone"]
+    assert lines[7].startswith(
         "notice: orphan recordings (20): .evalpin/recordings/tone/c-00.json,"
     )
-    assert lines[11:] == ["", "result: exit 0 OK"]
+    assert lines[8:] == ["", "result: exit 0 OK"]
 
 
 def test_suite_flag_compares_only_the_selected_suite(tmp_path: Path) -> None:

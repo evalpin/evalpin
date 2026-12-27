@@ -1008,3 +1008,15 @@ def test_list_base_folder_has_the_regular_files_of_one_folder_only(repo: Path) -
     names = baseref.list_base_folder(repo / "project", base, ".evalpin/recordings/qa")
     assert names == ["q-1.json", "q-2.json"]
     assert baseref.list_base_folder(repo / "project", base, ".evalpin/recordings/no") == []
+
+
+@pytest.mark.parametrize("sub", ["", "project"])
+def test_read_base_files_reads_a_file_that_is_in_no_folder(repo: Path, sub: str) -> None:
+    root = repo / sub
+    for name in ("c.jsonl", "cases/c.jsonl", "c.jsonl.old/x"):
+        _write(root, name, name.encode())
+    commit = _commit_all(repo, "cases", 7)
+    base = baseref.resolve_commit(root, commit)
+    files = ["c.jsonl", "cases/c.jsonl", "no.jsonl"]
+    found = baseref.read_base_files(root, base, files)
+    assert found == {"c.jsonl": b"c.jsonl", "cases/c.jsonl": b"cases/c.jsonl"}

@@ -4,11 +4,13 @@
 and still pass. This is information for a reviewer, and it has no effect on the gate.
 
 The limits, the suites, the graders, and the number of cases of the base come from its score file.
-The names of the removed cases come from the recordings on the base.
+The names of the removed cases come from the recordings on the base, and its cases file tells them
+from orphan recordings.
 """
 
+import json
 import re
-from collections.abc import Collection, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 from evalpin import baseref, paths
@@ -19,10 +21,20 @@ from evalpin.scorefile import GateEntry, ScoreFile, SuiteEntry
 from evalpin.scoring import GateUnits, gate_units
 
 
-def compare(
-    project: Project, commit: baseref.BaseCommit, scores: ScoreFile
-) -> tuple[tuple[WeakerGate, ...], str | None]:
-    """Return each weaker part, and the problem if the cases of the base are not known.
+@dataclass(frozen=True, slots=True)
+class Comparison:
+    """``removed`` has the suites and graders that had no gate, so the gate is not weaker.
+
+    ``problem`` says why the cases of the base are not known.
+    """
+
+    weaker: tuple[WeakerGate, ...]
+    removed: tuple[str, ...]
+    problem: str | None = None
+
+
+def compare(project: Project, commit: baseref.BaseCommit, scores: ScoreFile) -> Comparison:
+    """Compare the gates of the config with the gates of the base.
 
     The gates come from the config and not from the scores, so a stale recording hides nothing.
     With ``--suite``, only a selected suite is compared, but each removed suite is in the list.
@@ -30,31 +42,30 @@ def compare(
     selected = {files.suite.name: files for files in project.suites}
     names = {suite.name for suite in project.loaded.config.suites}
     found: list[WeakerGate] = []
+    removed: list[str] = []
     problem: str | None = None
     for name, entry in sorted(scores.suites.items()):
-        if name not in names:
+        gated = any(metric.gate is not None for metric in entry.metrics.values())
+        if name in selected:
+            now = {item.id: gate_units(item.gate) for item in selected[name].suite.graders}
+            for grader_id, metric in sorted(entry.metrics.items()):
+                if metric.gate is None:
+                    removed += [] if grader_id in now else [f"{name}/{grader_id}"]
+                elif grader_id not in now:
+                    found.append(WeakerGate(WeakerKind.GRADER, name, grader_id))
+                else:
+                    limits = now[grader_id] or GateUnits()
+                    found += _limits(name, grader_id, metric.gate, limits)
+            if gated:
+                try:
+                    found += _cases(project.loaded.root, commit, selected[name], entry)
+                except BaseRefError as exc:
+                    problem = exc.what
+        elif name not in names and gated:
             found.append(WeakerGate(WeakerKind.SUITE, name))
-        elif name in selected:
-            found += _graders(selected[name], entry)
-            try:
-                old = _base_cases(project.loaded.root, commit, name)
-            except BaseRefError as exc:
-                problem = exc.what
-            else:
-                found += _cases(selected[name], entry, old)
-    return tuple(found), problem
-
-
-def _graders(files: SuiteFiles, entry: SuiteEntry) -> list[WeakerGate]:
-    suite = files.suite.name
-    now = {grader.id: gate_units(grader.gate) for grader in files.suite.graders}
-    found: list[WeakerGate] = []
-    for grader_id, metric in sorted(entry.metrics.items()):
-        if grader_id not in now:
-            found.append(WeakerGate(WeakerKind.GRADER, suite, grader_id))
-        elif metric.gate is not None:
-            found += _limits(suite, grader_id, metric.gate, now[grader_id] or GateUnits())
-    return found
+        elif name not in names:
+            removed.append(name)
+    return Comparison(tuple(found), tuple(removed), problem)
 
 
 def _limits(suite: str, grader_id: str, old: GateEntry, new: GateUnits) -> list[WeakerGate]:
@@ -71,22 +82,48 @@ def _limits(suite: str, grader_id: str, old: GateEntry, new: GateUnits) -> list[
     ]
 
 
-def _base_cases(root: Path, commit: baseref.BaseCommit, suite: str) -> set[str]:
-    """Return the ids of the cases that have a reply on the base. A grade has a dot in its name."""
+def _recorded_cases(root: Path, commit: baseref.BaseCommit, suite: str) -> set[str]:
+    """Return the ids that have a reply on the base. The name of a grade has a dot in it."""
     folder = paths.recording_path(Path(), suite, "x").parent.as_posix()
     names = baseref.list_base_folder(root, commit, folder)
     ids = {name.removesuffix(".json") for name in names if name.endswith(".json")}
     return {name for name in ids if re.fullmatch(CASE_ID_PATTERN, name)}
 
 
-def _cases(files: SuiteFiles, entry: SuiteEntry, old: Collection[str]) -> list[WeakerGate]:
-    """Return the removed cases. A new case cannot hide one: only the cases of the base count."""
+def _listed_cases(root: Path, commit: baseref.BaseCommit, cases: str) -> set[str]:
+    """Return the ids in the cases file at this path on the base. No file gives an empty set."""
+    contents = baseref.read_base_files(root, commit, paths.with_links(root, cases))
+    ids: set[str] = set()
+    for content in contents.values():
+        for line in content.decode("utf-8-sig", errors="replace").splitlines():
+            try:
+                row = json.loads(line)
+            except (ValueError, RecursionError):  # an empty line, or a link and not the file
+                continue
+            if isinstance(row, dict) and isinstance(row.get("id"), str):
+                ids.add(row["id"])
+    return ids
+
+
+def _cases(
+    root: Path, commit: baseref.BaseCommit, files: SuiteFiles, entry: SuiteEntry
+) -> list[WeakerGate]:
+    """Return the removed cases. A new case must not hide one.
+
+    The numbers are not sufficient if the base has an orphan recording: a new case with its id
+    looks like an old case. An orphan is not in the cases file of the base, so the file decides. If
+    the file does not explain the numbers, for example because it had a different path, they stay.
+    """
     total = max((metric.case_count for metric in entry.metrics.values()), default=0)
     now = {case.id for case in files.cases}
-    kept = sum(name in now for name in old)
-    if kept >= total:
+    recorded = _recorded_cases(root, commit, files.suite.name)
+    gone = recorded - now
+    count = total - len(recorded & now)
+    if gone:
+        removed = gone & _listed_cases(root, commit, files.suite.cases)
+        if len(removed) >= max(count, 1):
+            gone, count = removed, len(removed)
+    if count <= 0:
         return []
-    gone: Sequence[str] = sorted(name for name in old if name not in now)
-    return [
-        WeakerGate(WeakerKind.CASES, files.suite.name, before=total, now=kept, cases=tuple(gone))
-    ]
+    suite, cases = files.suite.name, tuple(sorted(gone))
+    return [WeakerGate(WeakerKind.CASES, suite, before=total, now=total - count, cases=cases)]
