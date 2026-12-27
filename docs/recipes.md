@@ -269,9 +269,14 @@ In evalpin, this test is one case:
 | The input | `vars` of the case |
 | `==`, `in`, or `re.search` in the `assert` | A grader: `exact`, `contains`, or `regex` |
 | The model and its parameters | `model` and `params` of the suite |
+| One wrong reply fails the test | A gate with `min: 1.0` |
 
 If you have no suite yet, start with [Make your first suite](first-suite.md). If the `assert` is about your code, for
 example a function that reads the reply, see [Use evalpin next to pytest](#use-evalpin-next-to-pytest).
+
+Put the moved tests in a suite with `min: 1.0`, as in [Add a suite to a project](#add-a-suite-to-a-project). An old test
+fails if its reply is wrong. But a gate looks at the score of all cases of the suite. With a lower `min`, `check` can
+pass with a wrong reply, and nothing replaces the old test. [Choose a gate](gates.md) explains the limits.
 
 evalpin does not read a cassette. `record` makes a new call for the case, and this can cost money. So look at the
 cost first:
@@ -288,6 +293,7 @@ the method and the URL of a request, but not its body, and the prompt is in the 
 [`match_on`](https://vcrpy.readthedocs.io/en/latest/configuration.html#request-matching), it finds a changed prompt too.
 We tried this with vcrpy 10.0.0 on 2026-12-27.
 
-After `check` passes, delete the old test and its cassette. By default, a cassette also holds the headers of the
-request, and one of them can have your API key. If such a file is in your git history, make a new key and disable the
-old one. For the cassettes that you keep, the option `filter_headers` of vcrpy removes a header.
+After `check` passes with `min: 1.0`, delete the old test. Delete also its cassette if no other test uses it. By
+default, a cassette holds the URL and the headers of the request, and they can have your API key. If such a file is in
+your git history, make a new key and disable the old one. For the cassettes that you keep, vcrpy has the options
+`filter_headers` and `filter_query_parameters`. They remove a header, or a parameter of the URL.
