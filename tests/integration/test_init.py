@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -87,6 +88,7 @@ def test_a_new_folder_and_the_next_command(
     assert content(here / folder) == content(QUICKSTART)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows does not permit this file name")
 def test_a_folder_name_cannot_add_a_line_or_change_the_direction_of_the_text(
     here: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
