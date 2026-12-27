@@ -217,7 +217,7 @@ does not call the model for a fresh recording, so the workflow deletes the recor
 3. Add the API key as a secret of this environment, not of the repository. The workflow below uses the
    name `OPENAI_API_KEY`. The name must be the value of `api_key_env` in `evalpin.yaml`. If the suite has a
    [judge](reference.md#llm-rubric) with a different provider, add the key of that provider in the same way. Add
-   it also to `env` of the step `Record the suite again`.
+   it also to `env` of the step `Record the suite again`. Version 0.1.0 does not have this grader.
 4. Use a key that is only for this workflow. Set a spend limit for it in the account of your provider.
 
 The rule for `main` is important. Without it, each person who can push a branch can change the workflow

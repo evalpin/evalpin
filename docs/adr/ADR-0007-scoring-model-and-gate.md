@@ -74,7 +74,7 @@ Bad:
   `scale`, and evalpin changes it to a score from 0 to 1.
 - `record` calls the judge, and `check` reads the recorded answer. So decisions 2 to 6 apply to this grader too, and
   the same recordings always give the same score.
-- An answer with no valid score makes the recording stale. It is never the score 0, because the reply did not cause it.
+- An answer with no valid score makes the recording stale. It is never the score 0, because it says nothing about the reply.
 - The fingerprint contains the rubric, the scale, and the judge. After a change of one of them, `max_drop` does not
   apply in that pull request.
 - We did not measure how frequently a judge gives a different grade to the same reply.

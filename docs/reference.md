@@ -826,10 +826,10 @@ you to find your own values:
 - **Only recorded grades count.** `check` gives the same score each time. `record` does not ask the judge again for
   a grade that is fresh.
 - **New grades can move the score with no better or worse reply.** You get new grades after a new reply, a
-  different judge or rubric, and `record --all`.
-- **To see the noise of your judge,** commit the recordings, and run `evalpin record --all --suite NAME`. Then run
-  `evalpin check --base-ref HEAD`. The grades that changed with the `same request` had an equal reply, so only the
-  judge is different. Do this two or three times. It costs money.
+  different question or `expected` text, a different judge or rubric, and `record --all`.
+- **To see the noise of your judge,** commit the recordings. Delete only the files of the grades, which are
+  `.evalpin/recordings/<suite>/*.<grader id>.json`. Then run `evalpin record` and `evalpin check --base-ref HEAD`.
+  The replies stay, so only the judge can cause a changed grade. Do this two or three times. It costs money.
 
 ### Gate
 
