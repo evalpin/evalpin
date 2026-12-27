@@ -28,6 +28,7 @@ flags with `--help`.
 |---------|--------------|
 | `evalpin check` | It compares the recordings with your files, calculates the scores, and applies the gate. It uses no network and no API key. |
 | `evalpin record` | It calls the provider for each stale or missing recording. Then it writes the recordings and the score file. |
+| `evalpin init` | It writes a small example project to a folder. It uses no network and no API key. |
 
 <!-- flags: evalpin -->
 | Flag | Default | Meaning |
@@ -230,6 +231,24 @@ The output has these parts:
 
 In a terminal with color, one line shows the current call and the cost, and each suite has one row. The
 table with the forms of the output is in [evalpin check](#evalpin-check), and it also applies to `record`.
+
+### evalpin init
+
+`evalpin init DIR` writes a small example project to the folder `DIR`. The default is the current folder. The
+example has 4 cases, their recordings, and a score file. Its provider is `fake`, so `evalpin check` and
+`evalpin record` work in it with no API key and no cost.
+
+<!-- flags: init -->
+| Flag | Default | Meaning |
+|------|---------|---------|
+| `--help` | None | Print the help and stop. |
+
+- The output names each new file, and the next command.
+- `init` never replaces a file. If one of its files is in the folder already, `init` names it and writes nothing
+  (exit 2). All other files in the folder stay.
+- If `init` cannot write one of the files, it deletes the files and folders that it made. So you get all files or none.
+- `init` does not follow a symbolic link in the project, such as a link with the name `prompts`. If `DIR` is in a git
+  checkout, the [rule of `record`](#evalpin-record) for links in the path is also the rule of `init`.
 
 ## Files of a project
 
