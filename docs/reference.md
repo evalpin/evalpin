@@ -1186,6 +1186,9 @@ The file [`tests/vectors/request_key_v1.json`](../tests/vectors/request_key_v1.j
 key material with the canonical JSON and the key. The expected values come from the rules below, not
 from evalpin code. The file also has examples that evalpin refuses.
 
+The script [`scripts/make_key_vectors.py`](../scripts/make_key_vectors.py) makes this file again from the rules. It
+uses only the standard library of Python and no evalpin code, so you can read it as a second implementation.
+
 ### Key material
 
 | Field | Type | Content |
