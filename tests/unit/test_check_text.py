@@ -31,8 +31,7 @@ from evalpin.check_text import (
     result_text,
     stale_groups,
 )
-from evalpin.report import UnscoredMetric
-from evalpin.scoring import GatedMetric, GateUnits, MetricScore, NotCompared
+from evalpin.scoring import GatedMetric, GateUnits, MetricScore, NotCompared, UnscoredMetric
 from evalpin.stale import Change
 
 if TYPE_CHECKING:

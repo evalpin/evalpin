@@ -1,4 +1,4 @@
-"""Tests for the exact (#11) and contains (#20) graders. Expected values come from 02 section 9.1, written by hand."""
+"""Tests for the exact (#11) and contains (#20) graders. The expected values are written by hand."""
 
 from __future__ import annotations
 

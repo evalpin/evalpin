@@ -1,6 +1,6 @@
 """Tests for the reasons of a stale recording (#17).
 
-The expected lines come from the issue and from 02 sections US-06 and 8.5, written by hand.
+The expected lines come from the issue, and are written by hand.
 """
 
 from __future__ import annotations

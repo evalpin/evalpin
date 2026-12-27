@@ -12,6 +12,7 @@ from evalpin.paths import (
     DATA_DIR,
     RECORDINGS_DIR,
     atomic_write_bytes,
+    read_bytes_nofollow,
     recording_path,
     recordings_root,
     with_links,
@@ -89,6 +90,26 @@ def test_atomic_write_handles_short_writes(tmp_path: Path, monkeypatch: pytest.M
     atomic_write_bytes(target, payload)
     assert target.read_bytes() == payload
     assert names(tmp_path) == ["file.json"]
+
+
+def test_files_are_opened_as_binary_on_windows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without O_BINARY, Windows changes each line end and stops to read at the byte 0x1a."""
+    binary = 1 << 30
+    real = os.open
+    seen: list[bool] = []
+
+    def opened(path: Path, flags: int, mode: int = 0o777) -> int:
+        seen.append(bool(flags & binary))
+        return real(path, flags & ~binary, mode)
+
+    monkeypatch.setattr(os, "O_BINARY", binary, raising=False)
+    monkeypatch.setattr(os, "open", opened)
+    target = tmp_path / "file.json"
+    atomic_write_bytes(target, b"a\nb\x1ac\r\n")
+    assert read_bytes_nofollow(target) == b"a\nb\x1ac\r\n"
+    assert seen == [True, True]
 
 
 @pytest.mark.parametrize("failing", ["write", "fsync"])

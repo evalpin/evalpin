@@ -28,6 +28,7 @@ flags with `--help`.
 |---------|--------------|
 | `evalpin check` | It compares the recordings with your files, calculates the scores, and applies the gate. It uses no network and no API key. |
 | `evalpin record` | It calls the provider for each stale or missing recording. Then it writes the recordings and the score file. |
+| `evalpin init` | It writes a small example project to a folder. It uses no network and no API key. |
 
 <!-- flags: evalpin -->
 | Flag | Default | Meaning |
@@ -46,6 +47,7 @@ Write the full name of a flag. A short form such as `--conf` is an error (exit 2
 | `--suite NAME` | All suites | Check only this suite. Repeat the flag for more suites. An unknown name is exit 2. |
 | `--base-ref REF` | `origin/$GITHUB_BASE_REF`, if this variable is set | The branch, tag, or commit to compare with. See [Gate](#gate). |
 | `--report-md PATH` | No file | Write the [report](#report) to this file. The path is relative to the current folder. |
+| `--report-json PATH` | No file | Write the [JSON report](#json-report) to this file. The path is relative to the current folder. |
 | `--help` | None | Print the help and stop. |
 
 The output has these parts, in this order:
@@ -61,7 +63,8 @@ The output has these parts, in this order:
 7. The next step after `next:`, if the check fails.
 8. The result, for example `result: exit 0 OK`. The codes are in [Exit codes](#exit-codes).
 
-A script can use the exit code and the line that starts with `result:`. The other lines are for people, and
+A script can use the exit code, the line that starts with `result:`, and the
+[JSON report](#json-report). The other lines are for people, and
 they can change in each version.
 
 The place of the output sets its form. Each form has the same result and the same last line:
@@ -111,15 +114,112 @@ the wrong and the changed replies, the stale, missing, and changed recordings, a
   path must have no link. An absolute path must have no link after it enters a git checkout, the config
   directory, or the current folder. In a copy with no `.git`, only the config directory and the current
   folder are protected. A link in the path of `--report-md` is exit 2.
+  On Windows, this protection is for links that are in the path before `check` starts. A program that changes the
+  path while `check` opens the file can defeat it.
 - If the environment variable `GITHUB_STEP_SUMMARY` is set, `check` also appends the report to that file.
   GitHub Actions sets the variable. If `check` cannot write this file, it prints a warning.
 - If the two files are the same, `check` appends the report one time.
-- If `check` stops with an error, the report shows the error. A wrong flag gives no report.
+- If `check` stops with an error, the report shows the error. An unknown flag, or a flag with no value, gives no
+  report, and an old report stays. An unknown suite name gives a report with the error.
+- A report never replaces a file of the project: the config, a prompt or cases file of a suite, or a file in
+  `.evalpin/`. This is exit 2. If `check` cannot read the config, it does not know these files. Then the report
+  replaces only an empty file or an earlier report. Another file does not change, and `check` prints a warning.
 - The lists of the output have a limit. The report has all wrong replies, all changed replies, each different
   change of the stale recordings, and all changed recordings. A list shows 20 items, and the others are
   below `<number> more`, which you can open.
 - The report has a maximum size of 500 KiB. Above this size, a line such as
   `report truncated: 12 more changed recordings` shows how many items are missing.
+
+### JSON report
+
+`--report-json` writes the result for other programs. The file is one JSON object with only ASCII characters.
+A score is an integer in units of 0.0001, so 8500 is the score 0.8500.
+
+A later version of evalpin can add keys, so a reader must accept a key that it does not know. If the meaning
+of a key changes, `report_version` changes.
+
+Each report has these keys:
+
+<!-- json: all -->
+| Key | Value |
+|-----|-------|
+| `report_version` | The integer 1. |
+| `evalpin_version` | The version of evalpin that wrote the report. |
+| `exit_code` | The [exit code](#exit-codes). |
+| `status` | The name of the exit code, for example `OK`, `GATE_FAILED`, `STALE`, or `USAGE_ERROR`. |
+
+If `check` stops with an error, the report has only these keys and `errors`, a list with the error lines. If
+`check` has a result, the report has these keys too:
+
+<!-- json: result -->
+| Key | Value |
+|-----|-------|
+| `base_ref` | The base ref, or `null` if there is none. |
+| `suites` | A list with an object for each suite that was checked. |
+| `suites_not_checked` | A list with the names of the suites that `--suite` leaves out. If it is not empty, `status` is only about the suites in `suites`. |
+| `stale` | A list with an object for each stale recording. |
+| `missing` | A list with an object for each missing recording. |
+| `differences` | A list of texts: the differences between the score file and the recordings. One or more of them is exit 3. |
+| `changed_recordings` | A list with an object for each recording that is different from the base branch, or `null` if there is no base ref. With `--suite`, the list has only the recordings of these suites. |
+| `orphans` | A list with the paths of the [orphan recordings](#orphan-recordings), or `null` if evalpin cannot read a folder. |
+| `warnings`, `notices` | Two lists with the texts of the [notices and warnings](#notices-and-warnings). |
+
+An object of `suites` has the keys `name`, `case_count`, and `metrics`. An object of `metrics` has these keys:
+
+<!-- json: metric -->
+| Key | Value |
+|-----|-------|
+| `id` | The grader id. |
+| `score_e4` | The score, or `null` if the suite has no score. |
+| `base_score_e4` | The score of the base branch, or `null`. |
+| `delta_e4` | The score minus the base score, or `null` if evalpin does not compare them. |
+| `gate` | An object with `min_e4` and `max_drop_e4`, or `null` if there is no gate. A limit that is not set is `null`. |
+| `result` | One word of the next table. |
+| `notes` | A list with the reasons, for example `below min`, `over max_drop`, or `no base score`. They are texts for people. A program must use `result`. |
+
+<!-- json: words -->
+| `result` | Meaning |
+|----------|---------|
+| `pass` | evalpin checked at least one limit, and no limit failed. |
+| `fail` | The score is below `min`, or the drop is more than `max_drop`. |
+| `not_checked` | The gate has only `max_drop`, and there is no base score to compare with. This is not a pass. |
+| `no_gate` | The config has no gate for the metric. |
+| `skipped` | The suite has no score, because one of its recordings is stale or missing. |
+
+An object of `stale` or `missing` has the keys `suite`, `case_id`, `kind`, and `grader_id`. The value of `kind`
+is `completion`, and `grader_id` is `null`. An object of `stale` also has these keys:
+
+<!-- json: stale -->
+| Key | Value |
+|-----|-------|
+| `reason` | One word of the next table. |
+| `message` | The reason as in the output. It is a text for people, and it can change. |
+| `stored_key` | The request key in the recording, or `null` if evalpin cannot read the recording. |
+| `current_key` | The request key of the case now. |
+| `changes` | A list of objects with `path`, `old`, and `new`, one for each changed field. `old` and `new` are the text of a message, or JSON as text. `null` means that the field is not set. `path` is a text for people: if only the order of the keys changed, ` (order of keys)` is at its end. |
+
+<!-- json: reasons -->
+| `reason` | Meaning |
+|----------|---------|
+| `request_changed` | The request is different from the request in the recording. `changes` shows the difference. |
+| `key_version_changed` | A different version of the request key made the recording. |
+| `edited_by_hand` | Somebody changed the recording file. |
+| `unreadable` | evalpin cannot read the recording. `message` has the cause. |
+
+A later version of evalpin can add a word, so a reader must accept a `reason` that it does not know.
+
+An object of `changed_recordings` has the keys `path` and `change`. The value of `change` is `added`, `deleted`,
+`modified`, or `type changed`. A path in `changed_recordings` or `orphans` starts at the folder of the config.
+The Markdown report shows a changed recording with its path from the top of the repository.
+
+- A text in the report can come from a file of a pull request. Do not run it, and escape it before you show it.
+- The report has the full text of each prompt that changed. Do not publish the report if the prompts are secret.
+- `check` replaces an existing file, and it does not write through a [symbolic link](#report) of a pull
+  request. If it cannot write the file, it exits with 2.
+- `check` makes an old report empty after it reads the config. If something stops the run after that, the file
+  is empty or not complete, and it is not valid JSON.
+- An unknown flag, or a flag with no value, gives no report. There is also no report if its path is the file of
+  the Markdown report or of the job summary.
 
 ### Notices and warnings
 
@@ -170,7 +270,7 @@ An orphan recording is a file in `.evalpin/recordings/` that no case uses. It st
 or rename a case or a suite. It has no effect on the scores. With `--suite`, `check` looks only in the
 folders of the selected suites.
 
-evalpin does not delete these files. Delete them yourself, for example with `git rm`.
+`evalpin check` does not delete these files. To delete them, run [`evalpin record --prune`](#evalpin-record).
 
 ### evalpin record
 
@@ -182,6 +282,8 @@ evalpin does not delete these files. Delete them yourself, for example with `git
 | `--max-cost USD` | `live.max_cost_usd` | The spend cap of this run, for example `1.50`. More than 0. |
 | `--max-calls N` | `live.max_calls`, or 1000 | The call cap of this run. 1 or more. |
 | `--all` | Off | Replace every recording of the selected suites, also the fresh ones. |
+| `--dry-run` | Off | Print the number of calls and their highest possible cost. Make no call and write no file. |
+| `--prune` | Off | Delete the [orphan recordings](#orphan-recordings). |
 | `--help` | None | Print the help and stop. |
 
 - `record` does not call the provider for a fresh recording. To get new replies for the same requests, use
@@ -196,21 +298,56 @@ evalpin does not delete these files. Delete them yourself, for example with `git
   request first.
 - The two caps are in [Live](#live). A run that reaches a cap stops with exit 4. See
   [how to continue](#exit-codes).
+- `--dry-run` needs no API key and no spend cap. If there is a spend cap and the highest possible cost is above
+  it, the exit code is 4. A dry run does not test the key, the [permitted hosts](#providers), the call cap, or
+  the permission to write. So a usual run can still stop before its first call.
+- `--prune` is a usual run that also deletes files at its end. It prints the path of each deleted file. A run that
+  stops deletes nothing. With `--suite`, it looks only in the folders of the selected suites. To see the files and
+  delete nothing, add `--dry-run`.
+- `--prune` deletes a file only if it has the name of a case and evalpin can read it as a recording. Before the
+  delete, `record` reads the config and the cases again. If a case uses the recording then, or if the file changed
+  during the run, it stays. If the config or the cases have an error then, `record` deletes nothing (exit 2).
+- All other files and all folders stay. In the folder of a suite, a warning names the other files with a name in
+  `.json`, and the temporary files. A link or a folder in the place of a recording has no warning. A warning names
+  at most 20 files.
+- `--prune` also deletes the recordings of another config in the same folder, because no case of this config uses
+  them. Use [one folder for each config](#files-of-a-project).
 - `record` does not apply the gate. Run `evalpin check` after it.
 
 The output has these parts:
 
-- The number of calls. With a spend cap, there is also the highest possible cost of all calls. Each provider
-  that gets a key has a line with its host.
-- A line for each call. `DONE` shows the tokens and the cost. `STOP` shows a call that gave no recording. Its
-  cost is what the provider can bill for it.
-- The total, each score, and the next step.
+- The number of calls. With a spend cap or `--dry-run`, there is also the highest possible cost of all calls. Each
+  provider that gets a key in a usual run has a line with its host.
+- A line for each attempt. `DONE` shows the tokens and the cost. `RETRY` shows a failed attempt, and the wait
+  before the next one. `STOP` shows a call that gave no recording. The cost of a failed attempt is what the
+  provider can bill for it.
+- The total, each score, and the next step. With `--prune`, there is a line for each orphan recording: `DELETE`, or
+  `ORPHAN` in a dry run.
 - The last line, for example `result: exit 4 BUDGET_EXCEEDED (3 of 10 recordings written, 3 calls, $0.0004)`.
   The recordings that a stopped run wrote stay. An error goes to stderr. If an error occurs before the
-  first part, there is no last line.
+  first part, there is no last line. After `--dry-run` the line is, for example,
+  `result: exit 0 OK (dry run, 10 calls, at most $0.0039 with no retry)`.
 
 In a terminal with color, one line shows the current call and the cost, and each suite has one row. The
 table with the forms of the output is in [evalpin check](#evalpin-check), and it also applies to `record`.
+
+### evalpin init
+
+`evalpin init DIR` writes a small example project to the folder `DIR`. The default is the current folder. The
+example has 4 cases, their recordings, and a score file. Its provider is `fake`, so `evalpin check` and
+`evalpin record` work in it with no API key and no cost.
+
+<!-- flags: init -->
+| Flag | Default | Meaning |
+|------|---------|---------|
+| `--help` | None | Print the help and stop. |
+
+- The output names each new file, and the next command.
+- `init` never replaces a file. If one of its files is in the folder already, `init` names it and writes nothing
+  (exit 2). All other files in the folder stay.
+- If `init` cannot write one of the files, it deletes the files and folders that it made. So you get all files or none.
+- `init` does not follow a symbolic link in the project, such as a link with the name `prompts`. If `DIR` is in a git
+  checkout, the [rule of `record`](#evalpin-record) for links in the path is also the rule of `init`.
 
 ## Files of a project
 
@@ -235,6 +372,10 @@ Rules for all files:
 - `.evalpin/` and the files in it must not be symbolic links. A link is an error (exit 2).
 
 ## Config file
+
+In a git checkout, a symbolic link in the path of the config file must not leave the checkout. Such a link is
+an error (exit 2), because a pull request can add it. This is the rule for the file and for the folders above
+it. `record` has a [stricter rule](#evalpin-record) for the folders.
 
 This small config is complete. It needs no API key. The other examples on this page use it.
 
@@ -290,6 +431,7 @@ providers:
 live:
   max_cost_usd: 0.50
   max_calls: 200
+  retries: 3
   timeout_s: 30
 
 suites:
@@ -415,10 +557,12 @@ These limits apply to `record` only.
 |-----|----------|------|
 | `max_cost_usd` | No | The spend cap of one run in USD. More than 0. `--max-cost` replaces it. |
 | `max_calls` | No | The call cap of one run. 1 or more. Default: 1000. `--max-calls` replaces it. |
+| `retries` | No | The number of [retries](#retries) after a failed attempt. 0 to 10. 0 turns them off. Default: 3. |
 | `timeout_s` | No | The maximum time of one call in seconds. More than 0, and not more than 2147483 (24 days). Default: 60. |
 
 A run that calls an `openai-compatible` provider needs all these items. If one is missing, `record`
-makes no call (exit 2).
+makes no call (exit 2). With `--dry-run`, the spend cap, the API key, and a permitted
+host are not necessary.
 
 - A spend cap.
 - `max_tokens` or `max_completion_tokens` in `params`, 1 or more. If both are set, the cost
@@ -438,6 +582,18 @@ then. If the result is above the cap, it stops (exit 4).
 
 The spend cap needs a provider that obeys the output limit. If a provider ignores `max_tokens`, one
 call can cost more than the cap.
+
+#### Retries
+
+After HTTP 429 or a 5xx error, `record` waits and makes the call again. HTTP 501 is an exception. The waits are 2, 4,
+8, 16, and then 30 seconds. `record` does not use the header `Retry-After`. After each other error, for example
+HTTP 401, a timeout, or a failed connection, the run stops with exit 5.
+
+- A retry can cost money. An attempt with a 5xx error adds its worst-case cost, because the provider can bill it. An
+  attempt with HTTP 429 adds 0.
+- The highest possible cost at the start does not include retries. But the two caps apply to all attempts together.
+  `record` looks at them before each wait. If a cap does not permit the next attempt, the run stops at once (exit 4).
+- To turn retries off, set `retries: 0`.
 
 ### Suites
 
@@ -599,8 +755,8 @@ or more cases.
 | `vars` | Yes | A JSON object with the variables of the prompt template. |
 | `expected` | For `exact` and `contains` | The expected text. With a `contains` grader in the suite, it must not be empty. |
 
-These items are errors (exit 2): an unknown key, the same key two times in an object, a number that is
-not finite, and more than 64 nested levels.
+These items are errors (exit 2): an unknown key (the error shows a similar valid key), the same key two times
+in an object, a number that is not finite, and more than 64 nested levels.
 
 ## Recording
 
@@ -768,7 +924,7 @@ All numbers in this file are integers. The keys are sorted, and the indent is 2 
 | 2 | `USAGE_ERROR` | `check`, `record` | You can correct the problem. See the list below. |
 | 3 | `STALE` | `check` | A recording is stale or missing, or the score file does not match the recordings. Run `evalpin record` and commit the result. |
 | 4 | `BUDGET_EXCEEDED` | `record` | The worst-case cost is above the spend cap, or the run reached the spend cap or the call cap. With `--all`: the call cap is below the number of cases. |
-| 5 | `PROVIDER_ERROR` | `record` | A call failed, or evalpin cannot store the reply. evalpin does not retry a call. |
+| 5 | `PROVIDER_ERROR` | `record` | A call failed, also after its [retries](#retries), or evalpin cannot store the reply. |
 | 70 | `INTERNAL_ERROR` | `check`, `record` | evalpin has a bug. The message shows where to report it. |
 | 130 | None | `check`, `record` | You stopped the run with Ctrl-C. |
 
@@ -783,19 +939,26 @@ Causes of exit 2:
 - The base ref is not found or is ambiguous, a file of the base commit is not in the clone, or `git`
   fails.
 - The score file of the project or of the base branch is not valid, or has another `format_version`.
+- A symbolic link in the path of `--config` leaves the git checkout. See [Config file](#config-file).
 - A path under `.evalpin/` is a symbolic link.
-- `check` cannot write the file of `--report-md`, or its path has a [symbolic link](#report).
+- `check` cannot write the file of `--report-md` or `--report-json`, or its path has a [symbolic link](#report).
+- The file of `--report-md` or `--report-json` is a file of the project: the config, a prompt or cases file of
+  a suite, or a file in `.evalpin/`. The file does not change.
 - A live run does not have all [necessary items](#live).
 - A request or a reply contains the API key.
 - `check` or `record` cannot write to the standard output, for example because the disk is full.
 - `record` cannot write a file, or a folder in the path of `--config` is a [symbolic link](#evalpin-record).
 
 After exit 4, exit 5, or Ctrl-C, the complete recordings stay, and the score file does not change. Run
-`evalpin record` again to continue. It makes calls only for the other cases. 
+`evalpin record` again to continue. It makes calls only for the other cases.
 After a stop with `--all`, the recordings that the run did not reach are the old ones. Then there are two ways:
 
 - Run `evalpin record` to continue with the stale and missing cases. It keeps the old recordings that are fresh.
 - Run `evalpin record --all` to start again. It makes each call again, also for the recordings that are new.
+
+If the system stops the process in the middle of a write, a temporary file can stay, for example
+`.evalpin/recordings/math/.q-1.json.0123456789abcdef.tmp`. evalpin does not read it, and each recording is still
+complete. Delete this file, so that you do not commit it.
 
 The provider can give no reply text for a case at each run, for example because of a refusal. Then `record`
 stops at this case each time (exit 5), and the provider can bill each call. Move the case to the end of the
