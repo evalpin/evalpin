@@ -1,8 +1,8 @@
 # Cost and the spend cap
 
 `evalpin check` makes no call, so it costs nothing. `evalpin record` calls a model, and your provider can bill each
-call. This page shows how to see the highest possible cost before a run, and what the spend cap can and cannot do. The
-exact rules are in the [reference](reference.md#live).
+call. This page shows how to see the calculated highest cost before a run, and what the spend cap can and cannot do.
+The exact rules are in the [reference](reference.md#live).
 
 > **The spend cap needs a provider that obeys the output limit.** evalpin sends the limit with each request, but it
 > cannot stop a reply. If a provider ignores the limit, a run can cost more than the cap. Set a limit in the account of
@@ -10,8 +10,8 @@ exact rules are in the [reference](reference.md#live).
 
 CI runs the example of this page with a local server in the place of the provider.
 
-> Version 0.1.0 of evalpin does not have `evalpin init`, `record --dry-run`, and retries, and its output is different.
-> The page describes the `main` branch.
+> Version 0.1.0 of evalpin does not have `evalpin init`, `record --dry-run`, `record --all`, retries, and the grader
+> `llm-rubric`, and its output is different. The page describes the `main` branch.
 
 ## The two caps
 
@@ -80,9 +80,9 @@ result: exit 0 OK (dry run, 4 calls, at most $0.08079 with no retry)
 
 ## How evalpin calculates the highest cost
 
-evalpin has no tokenizer for each model. So it uses a number that is always high enough: it counts each byte of the
-messages as one token. Then it adds 16 tokens for each message, and 16 tokens for the request. For the output, it uses
-the limit in `params`.
+evalpin has no tokenizer for each model. So it uses a number that is usually too high: it counts each byte of the
+messages as one token. Then it adds 16 tokens for each message, and 16 tokens for the request. This is an assumption,
+and a provider can [count more](#what-a-cap-cannot-do). For the output, evalpin uses the limit in `params`.
 
 This is the calculation for the first case. Its messages are "Answer briefly." and "What is the capital of France?".
 
@@ -123,26 +123,39 @@ result: exit 4 BUDGET_EXCEEDED (2 of 4 recordings written, 2 calls, $0.120092)
 A provider can also ignore the limit because it knows only the other name, `max_tokens` or `max_completion_tokens`.
 Look in the docs of your provider before the first call.
 
-There are three more limits:
+There are four more limits:
 
+- **It cannot know how the provider counts the input.** A provider can add its own text to each request, or count the
+  tokens in a different way. With a short prompt, this can be more than evalpin calculates.
 - **It cannot know the real prices.** It uses the prices in `evalpin.yaml`. If they are too low, the cap is too high.
-  A pull request can change them, so read its diff before you run `record` for it.
+  A pull request can change the prices and `max_cost_usd`. So read its diff before you run `record` for it, and use
+  `--max-cost`: it replaces the cap in the file.
 - **It cannot see each cost.** A provider can bill some parameters separately. evalpin includes only the messages,
   `response_format`, and the output.
 - **It does not add up your runs.** Ten runs can cost ten times the cap.
 
-So the cap protects you from a mistake, for example a cases file that is much larger than you think. Only the limit in the account of your
-provider is a limit for all runs.
+So the cap protects you from a mistake, for example a cases file that is much larger than you think. For a limit of all
+runs together, use the account of your provider.
 
 ## Cost of a judge
 
-With the grader [`llm-rubric`](reference.md#llm-rubric), `record` also calls a second model for each reply. The judge
-needs its own price and its own output limit. Its calls count for the same two caps, and the dry run includes them.
+With the grader [`llm-rubric`](reference.md#llm-rubric), `record` also calls a judge, usually a second model, to grade
+each reply. The model of the judge needs a price, and the judge needs its own output limit. Its calls count for the same
+two caps.
+
+The judge gets the reply as input. So before the replies are there, evalpin can only estimate the cost of the grades.
+The dry run then says `estimated cost` and `about`, in place of `highest possible cost` and `at most`.
+
+When all replies are there, `record` calculates the cost of the grades again. If the money that is left is not
+sufficient, the run stops with exit 4 before the first grade. The replies stay, so you do not pay for them again. Run
+`evalpin record` again with a higher `--max-cost`, and without `--all`.
 
 ## Choose a cap
 
-1. Run `evalpin record --all --dry-run`. It shows the highest possible cost of all cases.
-2. Set `max_cost_usd` a little above this number.
+1. Run `evalpin record --all --dry-run`. It shows the calculated highest cost of all cases. With a judge, it shows only
+   an estimate.
+2. Set `max_cost_usd` a little above this number. With a judge, leave more room, because long replies make the grades
+   more expensive.
 3. If the number is much too high, lower the output limit, but not below what the model needs. The limit includes the
    tokens that a model uses to think. A reply that the limit cuts can get a score of 0.
 4. For one large run, use `--max-cost` and do not change the file.

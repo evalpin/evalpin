@@ -346,7 +346,7 @@ new recordings.
   finds that only when the scores no longer match the score file. Read each change in `.evalpin/`
   before you merge.
 - The spend cap needs a provider that obeys the output limit in `params`. If a provider
-  ignores it, one call can cost more than the cap.
+  ignores it, one call can cost more than the cap. The number of input tokens is an assumption too.
 - Recordings hold your prompts and the model replies as plain text. Do not record private data.
 - A small number of cases gives a coarse score. With 4 cases, one wrong reply changes the score by
   0.25.
@@ -432,7 +432,7 @@ platform. Use it also when you write your evaluations in TypeScript or Go.
 - [How evalpin works](https://github.com/evalpin/evalpin/blob/main/docs/how-it-works.md): the terms,
   the trust model, how to choose `min` and `max_drop`, and privacy
 - [Cost and the spend cap](https://github.com/evalpin/evalpin/blob/main/docs/spend-cap.md): see the
-  highest possible cost before a run, and what the cap cannot do
+  calculated highest cost before a run, and what the cap cannot do
 - [Recipes](https://github.com/evalpin/evalpin/blob/main/docs/recipes.md): add a suite, use evalpin next
   to pytest, and test a prompt that gets text from a search
 - [Reference](https://github.com/evalpin/evalpin/blob/main/docs/reference.md): the config, the

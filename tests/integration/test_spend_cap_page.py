@@ -31,6 +31,7 @@ class Server(ThreadingHTTPServer):
     """Play the provider. ``usage`` is what it reports for each call."""
 
     usage: tuple[int, int] | None = None
+    reply: str = "Paris"
     limits: list[int]
 
 
@@ -40,7 +41,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.server.limits.append(request["max_completion_tokens"])
-        message = {"role": "assistant", "content": "Paris"}
+        message = {"role": "assistant", "content": self.server.reply}
         answer: dict[str, object] = {"choices": [{"message": message, "finish_reason": "stop"}]}
         if self.server.usage is not None:
             tokens = zip(("prompt_tokens", "completion_tokens"), self.server.usage, strict=True)
@@ -81,6 +82,18 @@ def server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Server]:
         yield httpd
         httpd.shutdown()
         thread.join()
+
+
+def add_a_judge() -> None:
+    with Path("evalpin.yaml").open("a", encoding="utf-8") as file:
+        file.write(
+            "      - id: tone\n"
+            "        type: llm-rubric\n"
+            "        provider: openai\n"
+            "        model: your-model\n"
+            "        params: {max_completion_tokens: 1000}\n"
+            "        options: {rubric: '2 is polite, 1 is not.', scale: 2}\n"
+        )
 
 
 def last_line(capsys: pytest.CaptureFixture[str]) -> str:
@@ -190,3 +203,45 @@ def test_the_call_cap_stops_the_run_and_the_next_run_continues(
     assert "(3 of 4 recordings written, 3 calls, " in last_line(capsys)
     assert cli.main(["record", "--max-calls", "3"]) == 0
     assert "(1 of 1 recording written, 1 call, " in last_line(capsys)
+
+
+def test_a_provider_that_counts_more_input_tokens(
+    server: Server, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The output obeys the limit, but the call costs more than its worst case."""
+    server.usage = (60_000, 2000)
+    assert cli.main(["record"]) == 4
+    assert "(1 of 4 recordings written, 1 call, $0.14)" in last_line(capsys)
+
+
+def test_max_cost_replaces_a_cap_that_a_pull_request_raised(server: Server) -> None:
+    config = Path("evalpin.yaml")
+    text = config.read_text(encoding="utf-8")
+    assert text.count("max_cost_usd: 0.10") == 1
+    config.write_text(text.replace("max_cost_usd: 0.10", "max_cost_usd: 1000"), encoding="utf-8")
+    assert cli.main(["record", "--max-cost", "0.05"]) == 4
+    assert server.limits == []
+
+
+def test_with_a_judge_the_dry_run_is_an_estimate(
+    server: Server, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A long reply makes the grades more expensive, so the run stops after the replies."""
+    add_a_judge()
+    capsys.readouterr()
+    assert cli.main(["record", "--all", "--dry-run", "--max-cost", "0.19"]) == 0
+    output = capsys.readouterr().out
+    assert "estimated cost $0.189928 with no retry" in output
+    assert "about $0.189928 with no retry)" in output
+    assert "highest possible cost" not in output
+    assert "at most" not in output
+
+    server.usage = (23, 2000)
+    server.reply = "word " * 3000
+    assert cli.main(["record", "--max-cost", "0.19"]) == 4
+    assert "the grades do not fit in the spend cap" in capsys.readouterr().err
+    assert server.limits == [2000] * 4
+    server.reply = '{"score": 2, "reason": "polite"}'
+    server.limits.clear()
+    assert cli.main(["record", "--max-cost", "1"]) == 0
+    assert server.limits == [1000] * 4  # the grades only
