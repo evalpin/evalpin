@@ -392,7 +392,7 @@ or rename a case, a suite, or an [`llm-rubric`](#llm-rubric) grader. It has no e
 | `--max-cost USD` | `live.max_cost_usd` | The spend cap of this run, for example `1.50`. More than 0. |
 | `--max-calls N` | `live.max_calls`, or 1000 | The call cap of this run. 1 or more. |
 | `--all` | Off | Replace every recording of the selected suites, also the fresh ones. |
-| `--dry-run` | Off | Print the number of calls and their highest possible cost. Make no call and write no file. |
+| `--dry-run` | Off | Print the number of calls and their highest possible cost, or an estimate if a [judge](#llm-rubric) grades new replies. Make no call and write no file. |
 | `--prune` | Off | Delete the [orphan recordings](#orphan-recordings). |
 | `--help` | None | Print the help and stop. |
 
@@ -720,7 +720,7 @@ Rules for the API key:
 
 ### Live
 
-These limits apply to `record` only.
+These limits apply to `record` only. [Cost and the spend cap](spend-cap.md) has an example with numbers.
 
 <!-- fields: LiveConfig -->
 | Key | Required | Rule |
@@ -745,6 +745,9 @@ The worst-case cost of a call is the sum of two products:
 - Input tokens multiplied by the input price. The number of input tokens is the UTF-8 bytes of all
   messages, plus 16 for each message, plus 16. If `params` has `response_format`, its bytes also count.
 - The output limit multiplied by the output price.
+
+The number of input tokens is an assumption, and it is usually too high. A provider can add its own text to each
+request, or count the tokens in a different way. Then a call with a short prompt can cost more than this worst case.
 
 Before the first call, `record` adds the worst-case costs of all calls. If the sum is above the cap,
 it makes no call (exit 4). Before each call, it adds the worst case of that call to the cost until
