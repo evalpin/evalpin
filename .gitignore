@@ -12,6 +12,9 @@ dist/
 .pytest_cache/
 .hypothesis/
 
+# Docs site
+docs/_build/
+
 # Coverage
 .coverage
 .coverage.*

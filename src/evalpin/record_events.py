@@ -35,6 +35,9 @@ class LiveProvider:
 class Planned:
     """The calls of the run, before the first one. ``cases`` has the suite and the id of each.
 
+    The id of a grade is ``<case id>.<grader id>``. ``waiting`` of the calls are grades of replies
+    that are not known yet. So their number is an upper limit, and the cost is an estimate.
+
     ``replace_all``: a new run starts from the first case and does not continue.
     """
 
@@ -45,6 +48,15 @@ class Planned:
     cap_usd: Decimal | None
     replace_all: bool = False
     dry_run: bool = False  # the run stops here
+    waiting: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class GradesPlanned:
+    """Each reply is known now. These calls are left, with their real upper limit."""
+
+    cases: Sequence[tuple[str, str]]
+    worst_case_usd: Decimal
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,13 +79,31 @@ class CallDone:
 
 
 @dataclass(frozen=True, slots=True)
+class CallRetried:
+    """One attempt failed, and the next one comes after a wait. ``retry`` is its number."""
+
+    suite: str
+    case_id: str
+    status: int
+    retry: int
+    retries: int
+    wait_s: int
+    cost_usd: Decimal
+    spent_usd: Decimal
+
+
+@dataclass(frozen=True, slots=True)
 class CallFailed:
-    """One call gave no recording. ``cost_usd`` is what the provider can have charged for it."""
+    """One call gave no recording. ``cost_usd`` is what the provider can have charged for it.
+
+    ``goes_on``: the run continues with the next call.
+    """
 
     suite: str
     case_id: str
     cost_usd: Decimal
     spent_usd: Decimal
+    goes_on: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,4 +126,23 @@ class Scored:
     changed: bool
 
 
-type RecordEvent = Planned | CallStarted | CallDone | CallFailed | Warned | CallsEnded | Scored
+@dataclass(frozen=True, slots=True)
+class Pruned:
+    """The orphan recordings. ``deleted`` is False in a dry run."""
+
+    names: Sequence[str]
+    deleted: bool
+
+
+type RecordEvent = (
+    Planned
+    | GradesPlanned
+    | CallStarted
+    | CallDone
+    | CallRetried
+    | CallFailed
+    | Warned
+    | CallsEnded
+    | Scored
+    | Pruned
+)

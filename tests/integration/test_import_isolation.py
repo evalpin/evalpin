@@ -1,4 +1,4 @@
-"""Import isolation in a fresh interpreter (03 section 5.4, layer 3).
+"""Import isolation in a fresh interpreter.
 
 The child process imports every ``evalpin`` module except ``evalpin.providers``
 and its submodules. Then it reports which network clients and which provider

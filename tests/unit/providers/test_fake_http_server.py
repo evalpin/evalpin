@@ -1,6 +1,6 @@
 """Self-tests for the fake OpenAI-compatible server in conftest.py.
 
-A future autouse socket-block fixture (03 section 5.4, layer 4) will need these tests
+A future autouse socket-block fixture will need these tests
 to carry an `allow_loopback` marker. The marker is not registered yet, so it is not used.
 """
 
@@ -143,5 +143,5 @@ def test_connect_fails_after_exit() -> None:
     with FakeOpenAIServer() as server:
         port = server.port
         _call(server)
-    with pytest.raises(ConnectionError), socket.create_connection(("127.0.0.1", port), timeout=1):
+    with pytest.raises(ConnectionError), socket.create_connection(("127.0.0.1", port), timeout=10):
         pass

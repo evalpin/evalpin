@@ -170,7 +170,7 @@ def test_an_error_reply_that_holds_the_key_shows_no_key(
     assert_no_canary(tmp_path, result)
 
 
-@pytest.mark.parametrize("status", [401, 500])
+@pytest.mark.parametrize("status", [401, 501])  # record does not call again after these
 def test_the_traceback_of_an_error_reply_shows_no_key(
     tmp_path: Path, server: Server, status: int
 ) -> None:

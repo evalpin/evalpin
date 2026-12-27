@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the quickstart commands of the README exactly as they are written (EG-054).
+# Runs the quickstart commands of the README exactly as they are written (#40).
 #
 #   scripts/readme_commands.sh [README]   default: README.md of this repository
 #

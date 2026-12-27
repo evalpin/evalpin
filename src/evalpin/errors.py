@@ -321,20 +321,12 @@ class ConfigError(UsageError):
         return [issue.render() for issue in self.issues]
 
 
-class TemplateError(UsageError):
-    """A render problem. `where` names the case."""
-
-
 class BaseRefError(UsageError):
     """The base ref is not found, git failed, or the format_version is wrong."""
 
 
 class LiveRulesError(UsageError):
     """A live run breaks a rule: no spend cap, no max_tokens, no price, and so on."""
-
-
-class PathSafetyError(UsageError):
-    """A path is outside the config directory, or a symlink is under .evalpin/."""
 
 
 class KeyMaterialError(UsageError):
@@ -378,12 +370,6 @@ def ensure_no_secret(text: str, *, where: str) -> None:
             why="A prompt, a case, or the model response holds the value of an API key",
             fix="Remove the secret from the prompt or the case, then run `evalpin record` again.",
         )
-
-
-class InternalError(Exception):
-    """An unexpected error in evalpin. It is not an EvalpinError."""
-
-    exit_code: ClassVar[ExitCode] = ExitCode.INTERNAL_ERROR
 
 
 def error_lines(exc: EvalpinError) -> list[str]:

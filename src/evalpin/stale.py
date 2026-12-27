@@ -132,7 +132,7 @@ def _order_changes(old: dict[str, Any], new: dict[str, Any]) -> Iterator[Change]
     A param with a changed value is skipped, because the changes of ``params`` show it.
     """
     a, b = old.get("object_params", _MISSING), new.get("object_params", _MISSING)
-    sides = [{} if side is _MISSING else side for side in (a, b)]
+    sides: list[Any] = [{} if side is _MISSING else side for side in (a, b)]
     if not any(sides) or not all(isinstance(side, dict) for side in sides):
         yield from _value_change("object_params", a, b)
         return

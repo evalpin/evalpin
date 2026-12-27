@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import re
 import shutil
@@ -13,7 +14,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from evalpin import report
+from evalpin import paths, report
 from evalpin.errors import UsageError
 
 if TYPE_CHECKING:
@@ -33,6 +34,8 @@ suites:
       - {id: exact-answer, type: exact, gate: {min: 0.5}}
 """
 NOTES = b"my only notes\n"
+# With no config, the error can replace this file. So only the rule for links protects it.
+EARLIER_REPORT = b"## evalpin check: exit 0 OK\n"
 NAME = "evalpin-report.md"
 TITLE = "## evalpin check: exit 0 OK"
 RESULT = "result: exit 0 OK"
@@ -89,7 +92,7 @@ def refused(result: subprocess.CompletedProcess[str], path: str, link: str) -> N
     assert result.returncode == 2, result.stdout + result.stderr
     assert result.stdout.splitlines()[-1] == RESULT
     assert result.stderr == (
-        f"error: cannot write the report {path}. {link} is a symbolic link, and a pull request "
+        f"error: cannot write the report {Path(path).as_posix()}. {Path(link).as_posix()} is a symbolic link, and a pull request "
         "can add such a link. Delete the link, or use a path with no link.\n"
     )
 
@@ -97,22 +100,29 @@ def refused(result: subprocess.CompletedProcess[str], path: str, link: str) -> N
 # --- links that are refused ---
 
 
+def test_a_link_at_the_path_of_the_json_report_is_refused(repo: Path, tmp_path: Path) -> None:
+    (repo / "out.json").symlink_to(Path("../notes.txt"))
+    refused(evalpin(repo, "check", "--report-json", "out.json"), "out.json", "out.json")
+    assert (tmp_path / "notes.txt").read_bytes() == NOTES
+
+
 def test_a_link_at_the_path_is_refused(repo: Path, tmp_path: Path) -> None:
-    (repo / NAME).symlink_to("../notes.txt")
+    (repo / NAME).symlink_to(Path("../notes.txt"))
     refused(evalpin(repo, "check", "--report-md", NAME), NAME, NAME)
     assert (tmp_path / "notes.txt").read_bytes() == NOTES
 
 
 def test_a_link_to_a_file_that_does_not_exist_is_refused(repo: Path, tmp_path: Path) -> None:
-    (repo / NAME).symlink_to("../new.txt")
+    (repo / NAME).symlink_to(Path("../new.txt"))
     refused(evalpin(repo, "check", "--report-md", NAME), NAME, NAME)
     assert not (tmp_path / "new.txt").exists()
 
 
 def test_a_link_inside_the_project_is_refused_too(repo: Path) -> None:
-    (repo / NAME).symlink_to("evalpin.yaml")
+    (repo / "notes.txt").write_bytes(NOTES)
+    (repo / NAME).symlink_to("notes.txt")
     refused(evalpin(repo, "check", "--report-md", NAME), NAME, NAME)
-    assert (repo / "evalpin.yaml").read_text(encoding="utf-8") == CONFIG
+    assert (repo / "notes.txt").read_bytes() == NOTES
 
 
 @pytest.mark.parametrize(("folder", "link"), [("out", "out"), ("a/out", "a/out"), ("out/a", "out")])
@@ -134,14 +144,14 @@ def test_a_link_in_place_of_a_folder_is_refused(
 def test_a_path_that_leaves_the_folder_and_comes_back_is_refused(
     repo: Path, tmp_path: Path
 ) -> None:
-    (repo / NAME).symlink_to("../notes.txt")
+    (repo / NAME).symlink_to(Path("../notes.txt"))
     path = f"../repo/{NAME}"
     refused(evalpin(repo, "check", "--report-md", path), path, path)
     assert (tmp_path / "notes.txt").read_bytes() == NOTES
 
 
 def test_an_absolute_path_into_the_current_folder_is_refused(repo: Path, tmp_path: Path) -> None:
-    (repo / NAME).symlink_to("../notes.txt")
+    (repo / NAME).symlink_to(Path("../notes.txt"))
     path = str(repo / NAME)
     refused(evalpin(repo, "check", "--report-md", path), path, path)
     assert (tmp_path / "notes.txt").read_bytes() == NOTES
@@ -163,7 +173,7 @@ def test_an_absolute_path_into_the_current_folder_is_refused_for_another_project
     repo: Path, tmp_path: Path
 ) -> None:
     cwd = tmp_path / "elsewhere"
-    (cwd / NAME).symlink_to("../notes.txt")
+    (cwd / NAME).symlink_to(Path("../notes.txt"))
     path, config = str(cwd / NAME), str(repo / "evalpin.yaml")
     refused(evalpin(cwd, "check", "--config", config, "--report-md", path), path, path)
     assert (tmp_path / "notes.txt").read_bytes() == NOTES
@@ -175,7 +185,7 @@ def test_an_absolute_path_into_the_checkout_is_refused(repo: Path, tmp_path: Pat
     project.mkdir()
     for name in ("evalpin.yaml", "prompt.yaml", "cases.jsonl", ".evalpin"):
         (repo / name).rename(project / name)
-    (repo / NAME).symlink_to("../notes.txt")
+    (repo / NAME).symlink_to(Path("../notes.txt"))
     path = str(repo / NAME)
     refused(evalpin(project, "check", "--report-md", path), path, path)
     assert (tmp_path / "notes.txt").read_bytes() == NOTES
@@ -184,7 +194,7 @@ def test_an_absolute_path_into_the_checkout_is_refused(repo: Path, tmp_path: Pat
 def test_a_link_of_the_user_into_the_project_does_not_open_it(repo: Path, tmp_path: Path) -> None:
     """The first link is outside the project and is permitted. The second link is refused."""
     (repo / "out").symlink_to(tmp_path)
-    (tmp_path / "alias").symlink_to("repo/out")
+    (tmp_path / "alias").symlink_to(Path("repo/out"))
     path = str(tmp_path / "alias/notes.txt")
     refused(evalpin(repo, "check", "--report-md", path), path, str(repo / "out"))
     assert (tmp_path / "notes.txt").read_bytes() == NOTES
@@ -192,7 +202,7 @@ def test_a_link_of_the_user_into_the_project_does_not_open_it(repo: Path, tmp_pa
 
 @pytest.mark.skipif(not Path("/proc/self/cwd").exists(), reason="needs /proc")
 def test_the_proc_name_of_the_current_folder_does_not_open_it(repo: Path, tmp_path: Path) -> None:
-    (repo / NAME).symlink_to("../notes.txt")
+    (repo / NAME).symlink_to(Path("../notes.txt"))
     path = f"/proc/self/cwd/{NAME}"
     refused(evalpin(repo, "check", "--report-md", path), path, str(repo / NAME))
     assert (tmp_path / "notes.txt").read_bytes() == NOTES
@@ -201,18 +211,19 @@ def test_the_proc_name_of_the_current_folder_does_not_open_it(repo: Path, tmp_pa
 def test_a_run_that_stops_with_an_error_does_not_write_through_a_link(
     repo: Path, tmp_path: Path
 ) -> None:
-    (repo / NAME).symlink_to("../notes.txt")
+    (tmp_path / "notes.txt").write_bytes(EARLIER_REPORT)
+    (repo / NAME).symlink_to(Path("../notes.txt"))
     (repo / "evalpin.yaml").write_text("version: 2\n", encoding="utf-8")
     result = evalpin(repo, "check", "--report-md", NAME)
     assert result.returncode == 2
     assert "evalpin.yaml" in result.stderr
-    assert (tmp_path / "notes.txt").read_bytes() == NOTES
+    assert (tmp_path / "notes.txt").read_bytes() == EARLIER_REPORT
 
 
 def test_a_job_summary_that_is_a_link_in_the_project_is_a_warning(
     repo: Path, tmp_path: Path
 ) -> None:
-    (repo / "summary.md").symlink_to("../notes.txt")
+    (repo / "summary.md").symlink_to(Path("../notes.txt"))
     result = evalpin(repo, "check", GITHUB_STEP_SUMMARY="summary.md")
     assert result.returncode == 0
     assert result.stdout.splitlines()[-1] == (
@@ -246,7 +257,7 @@ def _config_folder_is_a_link_to_nothing(project: Path) -> None:
 
 def _config_folder_is_a_link_to_a_project_outside(project: Path) -> None:
     project.rename(project.parent.parent / "moved")
-    project.symlink_to("../moved")
+    project.symlink_to(Path("../moved"))
 
 
 def _project_is_in_a_submodule(project: Path) -> None:
@@ -284,14 +295,15 @@ def test_the_checkout_is_protected_in_each_state_of_the_config_folder(
     for part in ("evalpin.yaml", "prompt.yaml", "cases.jsonl", ".evalpin"):
         (repo / part).rename(project / part)
     change(project)
-    (repo / at).symlink_to(target)
+    (tmp_path / "notes.txt").write_bytes(EARLIER_REPORT)
+    (repo / at).symlink_to(Path(target))
     path, link = str(repo / name), str(repo / at)
     argv = ["check", "--config", str(project / "evalpin.yaml")]
     if variable:
         result = evalpin(tmp_path / "elsewhere", *argv, GITHUB_STEP_SUMMARY=path)
         assert result.returncode == (0 if runs else 2)
         assert result.stdout.splitlines()[-1] == (
-            f"warning: cannot write the job summary (GITHUB_STEP_SUMMARY): {link} is a symbolic "
+            f"warning: cannot write the job summary (GITHUB_STEP_SUMMARY): {Path(link).as_posix()} is a symbolic "
             "link, and a pull request can add such a link"
         )
     else:
@@ -301,7 +313,7 @@ def test_the_checkout_is_protected_in_each_state_of_the_config_folder(
         else:
             assert (result.returncode, result.stdout) == (2, "")
             assert "evalpin.yaml" in result.stderr
-    assert (tmp_path / "notes.txt").read_bytes() == NOTES
+    assert (tmp_path / "notes.txt").read_bytes() == EARLIER_REPORT
 
 
 def test_a_submodule_does_not_open_the_repository_above_it(repo: Path, tmp_path: Path) -> None:
@@ -311,7 +323,7 @@ def test_a_submodule_does_not_open_the_repository_above_it(repo: Path, tmp_path:
     (repo / ".git").rmdir()
     repo.rename(above / "sub")
     (above / "sub/.git").write_text("gitdir: ../.git/modules/sub\n", encoding="utf-8")
-    (above / NAME).symlink_to("../notes.txt")
+    (above / NAME).symlink_to(Path("../notes.txt"))
     path = str(above / NAME)
     refused(evalpin(above / "sub", "check", "--report-md", path), path, path)
     assert (tmp_path / "notes.txt").read_bytes() == NOTES
@@ -321,14 +333,23 @@ def test_a_worktree_is_a_checkout_too(repo: Path, tmp_path: Path) -> None:
     """In a worktree, ``.git`` is a file. The pull request deleted the config folder."""
     (repo / ".git").rmdir()
     (repo / ".git").write_text("gitdir: ../main/.git/worktrees/repo\n", encoding="utf-8")
-    (repo / NAME).symlink_to("../notes.txt")
+    (tmp_path / "notes.txt").write_bytes(EARLIER_REPORT)
+    (repo / NAME).symlink_to(Path("../notes.txt"))
     config, path = str(repo / "evals/evalpin.yaml"), str(repo / NAME)
     result = evalpin(tmp_path / "elsewhere", "check", "--config", config, "--report-md", path)
     assert (result.returncode, result.stdout) == (2, "")
-    assert (tmp_path / "notes.txt").read_bytes() == NOTES
+    assert (tmp_path / "notes.txt").read_bytes() == EARLIER_REPORT
 
 
-@pytest.mark.parametrize("prefix", ["", "/"])
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        "",
+        pytest.param(
+            "/", marks=pytest.mark.skipif(sys.platform == "win32", reason="not a path of Windows")
+        ),
+    ],
+)
 def test_a_git_folder_in_the_root_folder_does_not_protect_the_full_system(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, prefix: str
 ) -> None:
@@ -348,7 +369,7 @@ def test_a_config_folder_that_the_user_opens_through_a_link_is_protected(
     """The path of the report uses the real folder, and the path of the config uses the link."""
     (repo / ".git").rmdir()
     (tmp_path / "alias").symlink_to(repo)
-    (repo / NAME).symlink_to("../notes.txt")
+    (repo / NAME).symlink_to(Path("../notes.txt"))
     config, path = str(tmp_path / "alias/evalpin.yaml"), str(repo / NAME)
     result = evalpin(tmp_path / "elsewhere", "check", "--config", config, "--report-md", path)
     refused(result, path, path)
@@ -359,12 +380,14 @@ def test_a_job_summary_in_the_project_is_protected_from_another_folder(
     repo: Path, tmp_path: Path
 ) -> None:
     (repo / ".git").rmdir()
-    (repo / "summary.md").symlink_to("../notes.txt")
+    (repo / "summary.md").symlink_to(Path("../notes.txt"))
     config, summary = str(repo / "evalpin.yaml"), str(repo / "summary.md")
     cwd = tmp_path / "elsewhere"
     result = evalpin(cwd, "check", "--config", config, GITHUB_STEP_SUMMARY=summary)
     assert (result.returncode, result.stderr) == (0, "")
-    assert result.stdout.splitlines()[-1].startswith(f"{SUMMARY_WARNING}{summary} is a symbolic")
+    assert result.stdout.splitlines()[-1].startswith(
+        f"{SUMMARY_WARNING}{Path(summary).as_posix()} is a symbolic"
+    )
     assert (tmp_path / "notes.txt").read_bytes() == NOTES
 
 
@@ -375,7 +398,7 @@ def test_a_job_summary_in_the_project_is_protected_if_the_config_is_not_valid(
     (repo / ".git").rmdir()
     (repo / "evalpin.yaml").write_text("version: 2\n", encoding="utf-8")
     for name in ("summary.md", NAME):
-        (repo / name).symlink_to("../notes.txt")
+        (repo / name).symlink_to(Path("../notes.txt"))
     argv = ["check", "--config", str(repo / "evalpin.yaml")]
     if flag:
         argv += ["--report-md", str(repo / NAME)]
@@ -383,11 +406,18 @@ def test_a_job_summary_in_the_project_is_protected_if_the_config_is_not_valid(
     result = evalpin(tmp_path / "elsewhere", *argv, GITHUB_STEP_SUMMARY=summary)
     assert result.returncode == 2
     assert "evalpin.yaml" in result.stderr
-    assert result.stdout.startswith(f"{SUMMARY_WARNING}{summary} is a symbolic link")
+    assert result.stdout.startswith(
+        f"{SUMMARY_WARNING}{Path(summary).as_posix()} is a symbolic link"
+    )
     assert (tmp_path / "notes.txt").read_bytes() == NOTES
 
 
 # --- a change between a check and the open call ---
+
+
+needs_dir_fd = pytest.mark.skipif(
+    not paths._HAS_DIR_FD, reason="this system cannot open a file in an open folder"
+)
 
 
 def _swap_before_open(monkeypatch: pytest.MonkeyPatch, name: str, swap: object) -> None:
@@ -412,7 +442,7 @@ def test_a_file_that_becomes_a_link_at_the_last_moment_is_refused(
 
     def swap() -> None:
         (repo / NAME).unlink()
-        (repo / NAME).symlink_to("../notes.txt")
+        (repo / NAME).symlink_to(Path("../notes.txt"))
 
     _swap_before_open(monkeypatch, NAME, swap)
     with pytest.raises(UsageError, match="is a symbolic link"):
@@ -420,6 +450,7 @@ def test_a_file_that_becomes_a_link_at_the_last_moment_is_refused(
     assert (tmp_path / "notes.txt").read_bytes() == NOTES
 
 
+@needs_dir_fd
 def test_a_folder_that_becomes_a_link_at_the_last_moment_is_not_followed(
     repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -436,6 +467,7 @@ def test_a_folder_that_becomes_a_link_at_the_last_moment_is_not_followed(
     assert (tmp_path / "notes.txt").read_bytes() == NOTES
 
 
+@needs_dir_fd
 def test_each_folder_is_opened_in_the_folder_that_is_open(
     repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -461,6 +493,159 @@ def test_each_folder_is_opened_in_the_folder_that_is_open(
     assert len(swaps) == 1
     assert (tmp_path / "outside/a/notes.txt").read_bytes() == NOTES
     assert (repo / "moved/a/notes.txt").read_bytes() == b"x"  # the folders that were open
+
+
+# --- the function for Windows, which cannot open a file in an open folder ---
+
+
+@pytest.fixture(params=["folders", "compare"])
+def each_function(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+) -> None:
+    """Run a test with the function of this system, and with the function for Windows."""
+    monkeypatch.chdir(repo)
+    if request.param == "compare":
+        monkeypatch.setattr(paths, "_HAS_DIR_FD", False)
+
+
+@pytest.fixture
+def windows(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(repo)
+    monkeypatch.setattr(paths, "_HAS_DIR_FD", False)
+
+
+@pytest.mark.usefixtures("each_function")
+@pytest.mark.parametrize("absolute", [False, True])
+@pytest.mark.parametrize(
+    ("link", "target", "path"),
+    [
+        (NAME, "../notes.txt", NAME),
+        (NAME, "../none.txt", NAME),
+        ("out", "..", "out/notes.txt"),
+        ("out", "..", "out/new.txt"),
+        ("out", "..", f"out/repo/{NAME}"),
+    ],
+)
+def test_both_functions_refuse_a_link(
+    repo: Path, tmp_path: Path, link: str, target: str, path: str, absolute: bool
+) -> None:
+    (repo / link).symlink_to(Path(target))
+    before = sorted(tmp_path.iterdir())
+    with pytest.raises(UsageError, match=f"{link} is a symbolic link.*Delete the link"):
+        report.deliver(b"x", repo / path if absolute else Path(path), "")
+    assert (tmp_path / "notes.txt").read_bytes() == NOTES
+    assert sorted(tmp_path.iterdir()) == before
+
+
+@pytest.mark.usefixtures("each_function")
+@pytest.mark.parametrize("absolute", [False, True])
+@pytest.mark.parametrize("path", [NAME, f"out/{NAME}", f"out/../{NAME}"])
+def test_both_functions_replace_a_file_and_append_to_the_summary(
+    repo: Path, path: str, absolute: bool
+) -> None:
+    (repo / "out").mkdir()
+    target = repo / path if absolute else Path(path)
+    for data in (b"the first text\n", b"new\n"):
+        assert report.deliver(data, target, "summary.md") == []
+        assert (repo / path).read_bytes() == data
+    assert (repo / "summary.md").read_bytes() == b"the first text\n\nnew\n"
+
+
+@pytest.mark.usefixtures("each_function")
+@pytest.mark.parametrize("path", [".", "none/r.md", "evalpin.yaml/r.md"])
+def test_both_functions_give_exit_2_for_a_path_that_cannot_be_a_file(path: str) -> None:
+    with pytest.raises(UsageError, match="cannot write the report"):
+        report.deliver(b"x", Path(path), "")
+
+
+@pytest.mark.usefixtures("windows")
+def test_a_junction_is_a_link(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only Windows has junctions, and ``is_symlink`` is false for them."""
+    (repo / "out").mkdir()
+    monkeypatch.setattr(Path, "is_junction", lambda path: path.name == "out")
+    with pytest.raises(UsageError, match="out is a symbolic link"):
+        report.deliver(b"x", Path("out/r.md"), "")
+    assert list((repo / "out").iterdir()) == []
+
+
+@pytest.mark.usefixtures("windows")
+@pytest.mark.parametrize(
+    ("back", "reason"), [(False, "out is a symbolic link"), (True, "The path changed while")]
+)
+@pytest.mark.parametrize("name", ["notes.txt", "new.txt"])
+def test_a_folder_that_is_a_link_only_for_the_open_call_gets_no_text(
+    repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    back: bool,
+    reason: str,
+    name: str,
+) -> None:
+    (repo / "out").mkdir()
+    (repo / "out" / name).write_bytes(b"old")
+    real = os.open
+    opened: list[int] = []
+
+    def swapped(path: Path, flags: int, mode: int = 0o777) -> int:
+        (repo / "out").rename(repo / "moved")
+        (repo / "out").symlink_to(tmp_path)
+        opened.append(real(path, flags, mode))
+        if back:
+            (repo / "out").unlink()
+            (repo / "moved").rename(repo / "out")
+        return opened[0]
+
+    monkeypatch.setattr(os, "open", swapped)
+    with pytest.raises(UsageError, match=reason):
+        report.deliver(b"x", Path("out") / name, "")
+    assert (tmp_path / "notes.txt").read_bytes() == NOTES
+    assert (repo / ("out" if back else "moved") / name).read_bytes() == b"old"
+    if name == "new.txt":  # the open call made an empty file
+        assert (tmp_path / name).read_bytes() == b""
+    with pytest.raises(OSError, match=r"Bad file descriptor|handle is invalid"):  # it is closed
+        os.fstat(opened[0])
+
+
+@pytest.mark.usefixtures("windows")
+def test_a_file_system_with_no_file_numbers_is_refused(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With the number 0 for each file, two different files look equal."""
+    (repo / NAME).write_bytes(b"old")
+    monkeypatch.setattr(os, "fstat", lambda _fd: os.stat_result([0o100644, 0, 5, 1, *[0] * 6]))
+    message = "gives no file number.*Use an absolute path to a folder that is not in the project"
+    with pytest.raises(UsageError, match=message):
+        report.deliver(b"x", Path(NAME), "")
+    (warning,) = report.deliver(b"x", None, NAME)
+    assert warning.startswith(f"{SUMMARY_WARNING}The file system gives no file number")
+    assert (repo / NAME).read_bytes() == b"old"
+
+
+@pytest.mark.usefixtures("windows")
+def test_a_device_with_no_file_number_works(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """On Windows, ``--report-md NUL`` drops the report, as ``/dev/null`` does on Linux."""
+    device = os.stat_result([0o020000, 0, 0, 1, *[0] * 6])
+    real = Path.lstat
+    monkeypatch.setattr(os, "fstat", lambda _fd: device)
+    with pytest.raises(UsageError, match="gives no file number"):  # the path is a normal file
+        report.deliver(b"x", Path(NAME), "")
+    monkeypatch.setattr(Path, "lstat", lambda p: device if p.name == NAME else real(p))
+    assert report.deliver(b"x", Path(NAME), "") == []
+    assert (repo / NAME).read_bytes() == b"x"
+
+
+@pytest.mark.usefixtures("windows")
+def test_an_open_call_that_fails_because_of_a_new_link_shows_the_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def swapped(path: Path, *_args: object) -> int:
+        path.symlink_to(tmp_path / "notes.txt")
+        raise OSError(errno.EINVAL, os.strerror(errno.EINVAL))
+
+    monkeypatch.setattr(os, "open", swapped)
+    with pytest.raises(UsageError, match=f"{NAME} is a symbolic link"):
+        report.deliver(b"x", Path(NAME), "")
+    assert (tmp_path / "notes.txt").read_bytes() == NOTES
 
 
 # --- paths that work as before ---
@@ -513,7 +698,8 @@ def test_a_loop_of_links_outside_the_project_is_exit_2(repo: Path, tmp_path: Pat
     (tmp_path / "loop").symlink_to("loop")
     result = evalpin(repo, "check", "--report-md", str(tmp_path / "loop"))
     assert result.returncode == 2
-    assert "Too many levels of symbolic links" in result.stderr
+    if sys.platform != "win32":  # Windows has a different text
+        assert "Too many levels of symbolic links" in result.stderr
 
 
 @pytest.mark.skipif(not Path("/dev/stdout").exists(), reason="needs /dev/stdout")
@@ -585,15 +771,40 @@ def test_a_folder_at_the_path_is_exit_2(repo: Path) -> None:
     result = evalpin(repo, "check", "--report-md", NAME)
     assert result.returncode == 2
     assert result.stdout.splitlines()[-1] == RESULT
-    assert f"cannot write the report {NAME}. Is a directory." in result.stderr
+    reason = "Permission denied" if sys.platform == "win32" else "Is a directory"
+    assert f"cannot write the report {NAME}. {reason}." in result.stderr
 
 
 def test_a_file_in_place_of_a_folder_is_exit_2(repo: Path) -> None:
     result = evalpin(repo, "check", "--report-md", "evalpin.yaml/r.md")
     assert result.returncode == 2
-    assert "Not a directory" in result.stderr
+    reason = "No such file or directory" if sys.platform == "win32" else "Not a directory"
+    assert reason in result.stderr
 
 
+def test_a_file_with_only_write_permission_works(repo: Path) -> None:
+    """On macOS, /dev/stdout is such a file if the output goes to a pipe."""
+    (repo / NAME).touch(mode=0o200)
+    result = evalpin(repo, "check", "--report-md", NAME)
+    assert (result.returncode, result.stderr) == (0, "")
+    (repo / NAME).chmod(0o600)
+    assert (repo / NAME).read_text(encoding="utf-8").startswith(TITLE)
+
+
+def test_a_report_into_the_file_of_the_output_starts_at_its_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On macOS, /dev/stdout has the same position as the output that is in the file already."""
+    log = tmp_path / "log.txt"
+    with log.open("wb") as output:
+        output.write(b"the text of the check\n")
+        output.flush()
+        monkeypatch.setattr(paths, "open_output", lambda *_args: os.dup(output.fileno()))
+        report.deliver(b"new", Path("/dev/stdout"), "")
+    assert log.read_bytes() == b"new"
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no FIFO on this platform")
 def test_a_fifo_gives_the_report_to_its_reader(repo: Path) -> None:
     """git cannot store a FIFO, so a pull request cannot add one."""
     os.mkfifo(repo / NAME)

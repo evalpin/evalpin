@@ -6,7 +6,6 @@ and the bytes of a recording are the same for the same input.
 
 import json
 import os
-import re
 import secrets
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
@@ -27,15 +26,23 @@ from pydantic_core import PydanticCustomError
 
 import evalpin
 from evalpin import paths
-from evalpin.errors import KeyMaterialError
+from evalpin.config import MIB
+from evalpin.errors import KeyMaterialError, UsageError
 from evalpin.keys import KEY_VERSION, request_key
-from evalpin.messages import ProviderResponse
+from evalpin.messages import ProviderResponse, Usage
+from evalpin.strict_json import LONE_SURROGATE, no_duplicates, reject_constant, require_int
 
 FORMAT_VERSION: Final = 1
+# `record` must never write a larger file: the user pays for a reply that `check` cannot read. So
+# this has room for MAX_REQUEST_BYTES, the largest body of a provider (8 MiB, always UTF-8, so the
+# reply is not longer in the file), and 1 MiB for the other fields.
+MAX_BYTES: Final = 16 * MIB
+MAX_REQUEST_BYTES: Final = 7 * MIB
 EDITED_BY_HAND: Final = "file edited by hand"
 REQUEST_CHANGED: Final = "request changed"
+# The start of the reason. The problem of the answer comes after ": ".
+NO_VALID_GRADE: Final = "no valid grade"
 KEY_VERSION_CHANGED: Final = "key_version changed; all recordings are stale; see CHANGELOG"
-_LONE_SURROGATE: Final = re.compile("[\ud800-\udfff]")
 
 
 class RecordingDataError(ValueError):
@@ -44,13 +51,6 @@ class RecordingDataError(ValueError):
 
 class _Model(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid", frozen=True)
-
-
-def _require_int(value: object) -> object:
-    """Reject a bool or a float before a ``Literal[1]`` check. ``True == 1.0 == 1`` in Python."""
-    if type(value) is not int:
-        raise PydanticCustomError("literal_error", "Input should be 1")
-    return value
 
 
 def _to_cost(value: object) -> Decimal:
@@ -76,7 +76,7 @@ class RecordedResponse(_Model):
     @classmethod
     def _no_lone_surrogate(cls, value: str | None) -> str | None:
         """Reject a lone surrogate: it cannot be written as UTF-8."""
-        if value is not None and _LONE_SURROGATE.search(value):
+        if value is not None and LONE_SURROGATE.search(value):
             message = "lone surrogate; it cannot be stored as UTF-8"
             raise ValueError(message)
         return value
@@ -93,7 +93,7 @@ class Recording(_Model):
     """The content of one recording file."""
 
     evalpin_version: str
-    format_version: Annotated[Literal[1], BeforeValidator(_require_int)]
+    format_version: Annotated[Literal[1], BeforeValidator(require_int)]
     key_material: dict[str, JsonValue]
     request_key: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
     response: RecordedResponse
@@ -149,6 +149,28 @@ def recording_bytes(recording: Recording) -> bytes:
     return (text + "\n").encode("utf-8")
 
 
+def empty_recording_text(
+    material: Mapping[str, JsonValue],
+    *,
+    where: str,
+    fix: str = "Use a shorter prompt or smaller params.",
+) -> str:
+    """Return the text of the recording with an empty reply, for a check before a paid call.
+
+    Raise ``UsageError`` if the largest reply would not fit in the file. Only this text shows the
+    size: each item of a list in ``params`` has its own line, so the file can be much longer than
+    the config.
+    """
+    empty = ProviderResponse(text="", usage=Usage(0, 0), finish_reason=None, model=None, raw={})
+    data = recording_bytes(make_recording(material, empty, Decimal(0)))
+    if len(data) > MAX_REQUEST_BYTES:
+        raise UsageError(
+            f"{where}: the request is larger than {MAX_REQUEST_BYTES // MIB} MiB in the recording",
+            fix=fix,
+        )
+    return data.decode("utf-8")
+
+
 def write_recording(path: Path, recording: Recording) -> None:
     """Write the recording atomically."""
     paths.atomic_write_bytes(path, recording_bytes(recording))
@@ -166,20 +188,7 @@ class RecordingReadError(Exception):
 
 def _read_bytes(path: Path) -> bytes:
     """The one place that reads a recording file."""
-    return paths.read_bytes_nofollow(path)
-
-
-def _no_duplicates(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    result: dict[str, object] = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f"duplicate key {key!r}")
-        result[key] = value
-    return result
-
-
-def _reject_constant(name: str) -> object:
-    raise ValueError(f"{name} is not allowed")
+    return paths.read_bytes_nofollow(path, MAX_BYTES + 1)
 
 
 def _number(text: str) -> Decimal:
@@ -229,12 +238,14 @@ def read_recording(path: Path) -> Recording:
 
 def parse_recording(raw: bytes) -> Recording:
     """Validate the bytes of a recording. Raise ``RecordingReadError`` if they are not valid."""
+    if len(raw) > MAX_BYTES:
+        raise _unreadable(f"the file is larger than {MAX_BYTES // MIB} MiB")
     try:
         text = raw.decode("utf-8-sig")
         loaded = json.loads(
             text,
-            object_pairs_hook=_no_duplicates,
-            parse_constant=_reject_constant,
+            object_pairs_hook=no_duplicates,
+            parse_constant=reject_constant,
             parse_float=_number,
         )
         return Recording.model_validate(_exact_cost(loaded))
@@ -294,8 +305,8 @@ def classify(path: Path, expected_key: str) -> Status:
     return Fresh(recording)
 
 
-def find_orphans(suite_dir: Path, case_ids: Collection[str]) -> tuple[Path, ...]:
-    """Return the recording files in ``suite_dir`` whose case id is not in ``case_ids``.
+def find_orphans(suite_dir: Path, used: Collection[str]) -> tuple[Path, ...]:
+    """Return the recording files in ``suite_dir`` whose name (without ``.json``) is not in ``used``.
 
     A symbolic link in the path raises ``ConfigError`` (exit 2). A folder that does not exist,
     or a file in the place of a folder of the path, has no orphans.
@@ -312,5 +323,5 @@ def find_orphans(suite_dir: Path, case_ids: Collection[str]) -> tuple[Path, ...]
             ]
     except (FileNotFoundError, NotADirectoryError):
         return ()
-    known = set(case_ids)
+    known = set(used)
     return tuple(suite_dir / name for name in sorted(names) if name[: -len(".json")] not in known)

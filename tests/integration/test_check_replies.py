@@ -41,7 +41,9 @@ def git(cwd: Path, *argv: str) -> None:
     )
 
 
-def record(root: Path, replies: dict[str, str], gate: str = "{min: 0.5}") -> None:
+def record(
+    root: Path, replies: dict[str, str], gate: str = "{min: 0.5}", more_graders: str = ""
+) -> None:
     """Write the project, and record these replies."""
     root.mkdir(parents=True, exist_ok=True)
     rules = "".join(
@@ -51,7 +53,7 @@ def record(root: Path, replies: dict[str, str], gate: str = "{min: 0.5}") -> Non
     (root / "evalpin.yaml").write_text(
         f"version: 1\nproviders:\n  demo:\n    type: fake\n    rules:\n{rules}"
         "suites:\n  - name: qa\n    provider: demo\n    model: fake-1\n    prompt: prompt.yaml\n"
-        f"    cases: cases.jsonl\n    graders: [{{id: exact, type: exact, gate: {gate}}}]\n",
+        f"    cases: cases.jsonl\n    graders: [{{id: exact, type: exact, gate: {gate}}}{more_graders}]\n",
         encoding="utf-8",
     )
     (root / "prompt.yaml").write_text(
@@ -109,6 +111,20 @@ def test_an_equal_score_can_hide_a_reply_that_is_wrong_now(tmp_path: Path, folde
         '       now right    qa/q-2  was "wrong"  now "two"',
     ]
     assert "PASS   qa/exact  0.7500  0.7500  0.5000  0.5000  -" in lines
+
+
+def test_a_reply_that_is_better_for_the_first_of_two_graders_is_now_right(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    contains = ", {id: contains, type: contains}"
+    record(root, CASES | {"q-1": "one."}, more_graders=contains)
+    git(root, "init", "-q")
+    commit(root)
+    git(root, "update-ref", "refs/remotes/origin/main", "HEAD")
+    record(root, CASES, more_graders=contains)
+    code, lines = check(root)
+    assert code == 0
+    at = lines.index("1 reply changed from origin/main: 1 now right")
+    assert lines[at + 1] == '       now right    qa/q-1  was "one."  now "one"'
 
 
 def test_different_words_with_the_same_result(tmp_path: Path) -> None:

@@ -6,7 +6,6 @@ import ast
 import contextlib
 import errno
 import io
-import os
 import signal
 import subprocess
 import sys
@@ -29,7 +28,7 @@ if TYPE_CHECKING:
 ISSUES_URL = "https://github.com/evalpin/evalpin/issues"
 CANARY = "sk-canary-0123456789abcdef01234567"
 BOX_CHARS = "┌┐└┘│─╭╮╰╯┃━"
-LATER_FLAGS = ["--report-json", "--write-scores", "--prune", "--verbose"]
+LATER_FLAGS = ["--write-scores"]
 
 
 def _replace_check(monkeypatch: pytest.MonkeyPatch, action: Callable[[], object]) -> None:
@@ -83,7 +82,7 @@ def test_registered_value_error_does_not_change_the_exit_code(
 
 
 def test_short_version_flag_is_a_usage_error(capsys: pytest.CaptureFixture[str]) -> None:
-    # 02 section 5.1 names only --version
+    # There is only --version
     assert cli.main(["-V"]) == 2
     captured = capsys.readouterr()
     assert captured.out == ""
@@ -113,13 +112,13 @@ def test_help_lists_the_commands_in_plain_text(capsys: pytest.CaptureFixture[str
     [
         (
             "check",
-            ["--config", "--suite", "--base-ref", "--report-md"],
-            ["--max-cost", "--max-calls", "--all", "--dry-run"],
+            ["--config", "--suite", "--base-ref", "--report-md", "--report-json"],
+            ["--max-cost", "--max-calls", "--all", "--dry-run", "--prune"],
         ),
         (
             "record",
-            ["--config", "--suite", "--max-cost", "--max-calls", "--all", "--dry-run"],
-            ["--base-ref", "--report-md"],
+            ["--config", "--suite", "--max-cost", "--max-calls", "--all", "--dry-run", "--prune"],
+            ["--base-ref", "--report-md", "--report-json"],
         ),
     ],
 )
@@ -156,6 +155,8 @@ def test_no_arguments_is_a_usage_error(capsys: pytest.CaptureFixture[str]) -> No
         (["record", "--max-calls", "x"], "Run `evalpin record --help`."),
         (["check", "--config"], "Run `evalpin check --help`."),
         (["record", "--config"], "Run `evalpin record --help`."),
+        (["init", "--force"], "Run `evalpin init --help`."),
+        (["init", "a", "b"], "Run `evalpin init --help`."),
     ],
 )
 def test_bad_command_line_gives_exit_2_in_one_line(
@@ -322,7 +323,7 @@ def test_sigint_exits_130_reports_once_and_restores_the_handler(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     def action() -> NoReturn:
-        os.kill(os.getpid(), signal.SIGINT)
+        signal.raise_signal(signal.SIGINT)  # on Windows, os.kill ends the process
         raise AssertionError("the SIGINT handler must raise KeyboardInterrupt")  # pragma: no cover
 
     _replace_check(monkeypatch, action)
@@ -416,8 +417,12 @@ def test_stdout_is_restored_after_main(monkeypatch: pytest.MonkeyPatch) -> None:
     assert stream.getvalue() == f"evalpin {version('evalpin')}\n"
 
 
+# Windows gives EINVAL for a pipe that is closed.
+_PIPE_ERROR = "OSError" if sys.platform == "win32" else "BrokenPipeError"
+
+
 def _epipe_to_a_dead_child() -> NoReturn:
-    """Write 100 KB to a child that has already exited. This raises BrokenPipeError."""
+    """Write 100 KB to a child that has already exited. This raises ``_PIPE_ERROR``."""
     child = subprocess.Popen([sys.executable, "-c", "pass"], stdin=subprocess.PIPE)
     assert child.stdin is not None
     child.wait(timeout=60)
@@ -425,7 +430,7 @@ def _epipe_to_a_dead_child() -> NoReturn:
         child.stdin.write(b"x" * 100_000)
         child.stdin.flush()
     finally:
-        with contextlib.suppress(BrokenPipeError):
+        with contextlib.suppress(OSError):
             child.stdin.close()
     raise AssertionError("the write must fail")  # pragma: no cover
 
@@ -438,7 +443,7 @@ def test_broken_pipe_to_a_child_process_is_an_internal_error(
     assert cli.main(["check"]) == 70
     captured = capsys.readouterr()
     assert captured.out == ""
-    assert captured.err.startswith("internal error: BrokenPipeError")
+    assert captured.err.startswith(f"internal error: {_PIPE_ERROR}")
     assert "SystemExit" not in captured.err
     assert captured.err.count("\n") == 1
 
@@ -461,7 +466,7 @@ def test_dead_child_after_a_broken_stdout_is_an_internal_error_not_a_pass(
     assert cli.main(["check"]) == 70
     broken.gone = False
     sys.stdout.close()  # the null device
-    assert capsys.readouterr().err.startswith("internal error: BrokenPipeError")
+    assert capsys.readouterr().err.startswith(f"internal error: {_PIPE_ERROR}")
 
 
 def test_epipe_raised_by_a_command_is_an_internal_error_not_a_pass(

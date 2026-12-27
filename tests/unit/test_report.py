@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sys
+from dataclasses import replace
 from fractions import Fraction
 from typing import TYPE_CHECKING
 
@@ -12,15 +14,21 @@ from markdown_it import MarkdownIt
 
 from evalpin import errors
 from evalpin.baseref import ChangedRecording
+from evalpin.check_result import (
+    CheckResult,
+    Move,
+    Note,
+    NoteKind,
+    Reply,
+    ReplyChange,
+    StaleRecording,
+    SuiteResult,
+)
 from evalpin.config import one_line
+from evalpin.recordings import EDITED_BY_HAND, REQUEST_CHANGED
 from evalpin.report import (
     MAX_BYTES,
     VISIBLE,
-    ReplyItem,
-    Report,
-    StaleItem,
-    UnscoredMetric,
-    WrongItem,
     _fit,
     _section_limit,
     code_block,
@@ -30,9 +38,11 @@ from evalpin.report import (
     render,
     render_error,
 )
-from evalpin.scoring import GatedMetric, GateUnits, MetricScore, NotCompared
+from evalpin.scoring import GatedMetric, GateUnits, MetricScore, NotCompared, UnscoredMetric
+from evalpin.stale import Change
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
     from pathlib import Path
 
     from markdown_it.token import Token
@@ -131,70 +141,64 @@ def gated(
     max_drop: int | None = None,
     reason: NotCompared | None = None,
     grader: str = "exact-answer",
+    wrong: Sequence[str] = (),
 ) -> GatedMetric:
     gate = None if min_e4 is max_drop is None else GateUnits(min_e4=min_e4, max_drop_e4=max_drop)
-    metric = MetricScore("qa", grader, score, 4, "sha256:x", gate, (("q-1", Fraction(1)),))
+    scores = tuple((case_id, Fraction(0)) for case_id in wrong)
+    metric = MetricScore("qa", grader, score, 4, "sha256:x", gate, scores)
     return GatedMetric(metric, base, reason)
 
 
 def report(
-    *,
-    result: str = "exit 0 OK",
-    metrics: list[GatedMetric | UnscoredMetric] | None = None,
-    stale: list[StaleItem] | None = None,
-    missing: list[str] | None = None,
-    differences: list[str] | None = None,
-    changed: list[ChangedRecording] | None = None,
-    notes: list[str] | None = None,
-    next_step: str | None = None,
-    wrong: list[WrongItem] | None = None,
-    replies: list[ReplyItem] | None = None,
-    reply_counts: str = "",
-) -> Report:
-    return Report(
-        result=result,
-        next_step=next_step,
-        metrics=metrics or [],
-        wrong=wrong or [],
-        replies=replies or [],
-        reply_counts=reply_counts,
-        stale=stale or [],
-        missing=missing or [],
-        differences=differences or [],
-        changed=changed,
-        notes=notes or [],
+    *metrics: GatedMetric | UnscoredMetric,
+    replies: Mapping[str, Reply] | None = None,
+    stale: Sequence[StaleRecording] = (),
+    missing: Sequence[str] = (),
+    differences: Sequence[str] = (),
+    changed: Sequence[ChangedRecording] | None = None,
+    notes: Sequence[str] = (),
+    fix: str | None = None,
+    reply_changes: Sequence[ReplyChange] = (),
+) -> CheckResult:
+    """Return a result with the suite ``qa`` of 4 cases, and ``other`` for its metrics."""
+    by_suite: dict[str, list[GatedMetric | UnscoredMetric]] = {"qa": []}
+    for item in metrics:
+        suite = item.suite if isinstance(item, UnscoredMetric) else item.metric.suite
+        by_suite.setdefault(suite, []).append(item)
+    return CheckResult(
+        suites=tuple(
+            SuiteResult(name, 4, tuple(found), replies or {}) for name, found in by_suite.items()
+        ),
+        base_ref=None if changed is None else "main",
+        stale=tuple(stale),
+        missing=tuple(missing),
+        differences=tuple(differences),
+        changed=None if changed is None else tuple(changed),
+        notes=tuple(Note(NoteKind.WARNING, text) for text in notes),
+        fix=fix,
+        reply_changes=tuple(reply_changes),
     )
 
 
 def test_golden_report() -> None:
+    model = (Change("model", "a", "b"),)
     data = render(
         report(
-            result="exit 3 STALE (1 stale, 1 missing, 1 over max_drop)",
-            metrics=[
-                gated(8000, 9000, min_e4=7000, max_drop=500),
-                gated(10000, 9000, min_e4=7000, grader="up"),
-                gated(6000, 6000, min_e4=7000, grader="low"),
-                gated(6000, None, reason=NotCompared.NO_BASE_SCORE, grader="new"),
-                gated(5000, 4000, max_drop=500, reason=NotCompared.GRADER_CHANGED, grader="g"),
-                UnscoredMetric("other", "exact-answer", GateUnits(min_e4=9000)),
+            gated(8000, 9000, min_e4=7000, max_drop=500, wrong=("q-1", "q-2")),
+            gated(10000, 9000, min_e4=7000, grader="up"),
+            gated(6000, 6000, min_e4=7000, grader="low"),
+            gated(6000, None, reason=NotCompared.NO_BASE_SCORE, grader="new"),
+            gated(5000, 4000, max_drop=500, reason=NotCompared.GRADER_CHANGED, grader="g"),
+            UnscoredMetric("other", "exact-answer", GateUnits(min_e4=9000)),
+            replies={"q-1": Reply("in", None, ""), "q-2": Reply("in", "yes", "no")},
+            reply_changes=[
+                ReplyChange("qa/q-2", Move.WORSE, "yes", "no", ("exact-answer",)),
+                ReplyChange("qa/q-5", Move.OTHER, "a", "b"),
             ],
-            wrong=[
-                WrongItem("qa/q-2", '"yes"', '"no"', "now wrong"),
-                WrongItem("qa/q-1", None, '""', ""),
-            ],
-            replies=[
-                ReplyItem("qa/q-2", "now wrong", '"yes"', '"no"'),
-                ReplyItem("qa/q-5", "same result", '"a"', '"b"'),
-            ],
-            reply_counts="1 now wrong, 1 same result",
             stale=[
-                StaleItem("other/q-2", 1, "file edited by hand", []),
-                StaleItem(
-                    "other/q-1, q-4",
-                    2,
-                    "request changed",
-                    ["  changed: model", "    - a", "    + b"],
-                ),
+                StaleRecording("other/q-1", REQUEST_CHANGED, model),
+                StaleRecording("other/q-2", EDITED_BY_HAND, ()),
+                StaleRecording("other/q-4", REQUEST_CHANGED, model),
             ],
             missing=["other/q-3"],
             changed=[
@@ -202,14 +206,14 @@ def test_golden_report() -> None:
                 ChangedRecording("A", ".evalpin/recordings/qa/q-2.json"),
                 ChangedRecording("D", ".evalpin/recordings/qa/q-3.json"),
             ],
-            notes=["warning: qa/g: grader changed; `max_drop` is not checked"],
-            next_step="Run `evalpin record`, then commit the files in .evalpin/.",
+            notes=["qa/g: grader changed; `max_drop` is not checked"],
+            fix="Run `evalpin record`, then commit the files in .evalpin/.",
         )
     )
     assert (
         data.decode("utf-8")
         == """\
-## evalpin check: exit 3 STALE (1 stale, 1 missing, 1 over max_drop)
+## evalpin check: exit 3 STALE (3 stale, 1 missing, 1 below min, 1 over max_drop)
 
 **Next:** Run `evalpin record`, then commit the files in .evalpin/.
 
@@ -269,10 +273,8 @@ def test_no_base_ref_is_said_once() -> None:
     reason = NotCompared.NO_BASE_REF
     text = render(
         report(
-            metrics=[
-                gated(9000, None, min_e4=1, reason=reason),
-                gated(9000, None, max_drop=1, reason=reason),
-            ]
+            gated(9000, None, min_e4=1, reason=reason),
+            gated(9000, None, max_drop=1, reason=reason),
         )
     ).decode()
     assert "| PASS | `qa/exact-answer` | 0.9000 | - | - | 0.0001 | 0.0001 | - |" in text
@@ -291,11 +293,10 @@ def test_base_ref_with_no_changed_recording_has_no_list() -> None:
 def test_hostile_text_in_every_field_stays_literal(text: str) -> None:
     markdown = render(
         report(
-            metrics=[gated(9000, 9000)],
-            wrong=[WrongItem(text, text, text, "now wrong")],
-            replies=[ReplyItem(text, "now wrong", text, text)],
-            reply_counts="1 now wrong",
-            stale=[StaleItem(text, 1, text, [f"    + {text}"])],
+            gated(9000, 9000, min_e4=9500, wrong=[text]),
+            replies={text: Reply(text, text, text)},
+            reply_changes=[ReplyChange(f"qa/{text}", Move.WORSE, text, text, ("exact-answer",))],
+            stale=[StaleRecording(text, text, (Change(text, None, text),))],
             missing=[text],
             differences=[text],
             changed=[ChangedRecording(text, text)],
@@ -307,43 +308,55 @@ def test_hostile_text_in_every_field_stays_literal(text: str) -> None:
     assert sum(t.type == "heading_open" for t in found) == 8
     assert sum(t.type == "tr_open" for t in found) == 2
     bold = [found[i + 1].content for i, t in enumerate(found) if t.type == "strong_open"]
-    assert bold == ["now wrong", "now wrong"]  # fixed words of evalpin
+    assert bold == ["Next:", "FAIL", "now wrong", "now wrong"]  # fixed words of evalpin
     visible = "".join(t.content for t in found if t.type == "text")
     assert "evil" not in visible
-    assert "exit 0 OK" not in visible.replace("evalpin check: exit 0 OK", "", 1)
+    assert "exit 0 OK" not in visible
     assert not any(ord(ch) < 0x20 and ch != "\n" for ch in markdown)
 
 
 def test_each_value_is_cut_to_200_characters() -> None:
     text = render(
-        report(missing=["x" * 5000], changed=[ChangedRecording("A", "y" * 5000)])
+        report(
+            missing=["x" * 5000],
+            changed=[ChangedRecording("A", "y" * 5000)],
+            # The reason can have a key of the file, for example for a key that is there twice.
+            stale=[StaleRecording("qa/q-1", "z" * 5000, ())],
+        )
     ).decode()
-    for char in "xy":
+    for char in "xyz":
         assert 100 < text.count(char * 50) * 50 <= 200
     assert "...`" in text
 
 
 def test_a_secret_is_redacted() -> None:
     errors.register_secret("my-canary")
-    assert b"my-canary" not in render(report(notes=["warning: my-canary"]))
+    assert b"my-canary" not in render(report(notes=["my-canary"]))
     assert b"my-canary" not in render_error(errors.UsageError("bad my-canary"))
+
+
+def test_the_report_has_the_warnings_before_the_notices() -> None:
+    notes = (Note(NoteKind.NOTICE, "a"), Note(NoteKind.WARNING, "b"), Note(NoteKind.NOTICE, "c"))
+    text = render(replace(report(), notes=notes)).decode("utf-8")
+    assert "- `warning: b`\n- `notice: a`\n- `notice: c`\n" in text
 
 
 # --- the size limit ---
 
 
 def test_a_flood_cannot_hide_the_other_sections() -> None:
+    lines = "\n".join(["`" * 190] * 20)
     flood = [
-        StaleItem(f"qa/q-{i}", 1, "request changed", ["    + " + "`" * 190] * 20)
+        StaleRecording(f"qa/q-{i}", REQUEST_CHANGED, (Change("x", f"{i}", lines, is_text=True),))
         for i in range(900)
     ]
     data = render(
         report(
-            metrics=[gated(9000, 9000, min_e4=8000)],
+            gated(9000, 9000, min_e4=8000),
             stale=flood,
             changed=[ChangedRecording("M", "the/changed/file.json")],
-            notes=["warning: last"],
-            next_step="Run it.",
+            notes=["last"],
+            fix="Run it.",
         )
     )
     assert len(data) <= MAX_BYTES
@@ -362,17 +375,22 @@ def test_a_flood_cannot_hide_the_other_sections() -> None:
 def test_every_section_is_cut_below_the_limit() -> None:
     many = 1_500
     wide = "\U0001f600" * 150
+    names = [f"{n}{wide}" for n in range(many)]
     data = render(
         report(
-            metrics=[gated(9000, 9000, min_e4=8000, max_drop=100)] * many,
-            wrong=[WrongItem(wide, wide, wide, "now wrong")] * many,
-            replies=[ReplyItem(wide, "now wrong", wide, wide)] * many,
-            stale=[StaleItem(wide, 1, wide, [wide] * 40)] * 100,
+            gated(7000, 9000, min_e4=8000, wrong=names),
+            *[gated(9000, 9000, min_e4=8000, max_drop=100)] * many,
+            replies=dict.fromkeys(names, Reply(wide, wide, wide)),
+            reply_changes=[ReplyChange(name, Move.OTHER, wide, wide) for name in names],
+            stale=[
+                StaleRecording(name, wide, (Change(name, "", f"{wide}\n" * 40, is_text=True),))
+                for name in names[:100]
+            ],
             missing=[wide] * many,
             differences=[wide] * many,
             changed=[ChangedRecording("A", wide)] * many,
             notes=[wide] * many,
-            next_step="Run it.",
+            fix="Run it.",
         )
     )
     assert len(data) <= MAX_BYTES
@@ -380,7 +398,7 @@ def test_every_section_is_cut_below_the_limit() -> None:
 
 
 def test_a_report_at_the_limit_is_complete_and_one_byte_more_is_cut() -> None:
-    def of_size(size: int) -> Report:
+    def of_size(size: int) -> CheckResult:
         missing = [f"qa/q-{i:05d}" for i in range(20_000)]
         rest = size - len(render(report(missing=missing, notes=["x"])))
         return report(missing=missing, notes=["x" * (rest + 1)])
@@ -410,8 +428,8 @@ def test_the_end_of_a_long_list_is_folded() -> None:
 
 
 def test_the_fold_has_only_fixed_html_and_the_list_in_it_stays_a_list() -> None:
-    replies = [ReplyItem("qa/q", "now wrong", text, text) for text in HOSTILE * 2]
-    markdown = render(report(replies=replies)).decode()
+    replies = [ReplyChange("qa/q", Move.WORSE, text, text) for text in HOSTILE * 2]
+    markdown = render(report(reply_changes=replies)).decode()
     found = tokens(markdown)
     html = [t.content.strip() for t in found if t.type.startswith("html")]
     assert html == [f"<details><summary>{len(replies) - VISIBLE} more</summary>", "</details>"]
@@ -523,8 +541,9 @@ def test_report_file_that_cannot_be_written_is_exit_2(tmp_path: Path) -> None:
 
 def test_summary_that_cannot_be_written_is_a_warning(tmp_path: Path) -> None:
     out = tmp_path / "out.md"
+    reason = "Permission denied" if sys.platform == "win32" else "Is a directory"
     assert deliver(b"x", out, str(tmp_path)) == [
-        "warning: cannot write the job summary (GITHUB_STEP_SUMMARY): Is a directory"
+        f"warning: cannot write the job summary (GITHUB_STEP_SUMMARY): {reason}"
     ]
     assert out.read_bytes() == b"x"
 
