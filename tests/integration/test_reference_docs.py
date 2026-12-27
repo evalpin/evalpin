@@ -18,7 +18,7 @@ from typing import Any, Final, NoReturn
 import pytest
 from pydantic import BaseModel
 
-from evalpin import cli, config, json_report, recordings, scorefile
+from evalpin import cli, config, json_report, recordings, render, scorefile
 from evalpin.errors import INTERRUPTED_EXIT_CODE, BaseRefError, ConfigError, ExitCode
 from evalpin.graders import GRADERS, build_grader
 from evalpin.keys import build_key_material, canonical_bytes, grader_fingerprint, request_key
@@ -254,6 +254,19 @@ def help_rows(section: str, *command: str) -> list[list[str]]:
     )
     lines = result.stdout.split(f"\n{section}:\n", 1)[1].split("\n\n", 1)[0].splitlines()
     return [re.split(r" {2,}", line.strip(), maxsplit=1) for line in lines]
+
+
+def test_the_page_has_the_size_limits() -> None:
+    limits = (
+        config.MAX_CONFIG_BYTES,
+        config.MAX_PROMPT_BYTES,
+        config.MAX_CASES_BYTES,
+        render.MAX_MESSAGES_BYTES,
+        recordings.MAX_REQUEST_BYTES,
+        recordings.MAX_BYTES,
+    )
+    shown = [row[1] for row in marked_table("limits")]
+    assert shown == [f"{limit // 1024**2} MiB" for limit in limits]
 
 
 def test_the_page_has_every_command() -> None:
