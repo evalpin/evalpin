@@ -624,6 +624,23 @@ def test_differences_suite_in_the_file_and_not_calculated() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("calculated", "lines"),
+    [
+        ({}, []),  # a suite with no score, for example with a stale recording
+        ({"first": suite(g=metric())}, ["first: missing in the file"]),
+    ],
+)
+def test_differences_of_a_later_suite_are_not_hidden(
+    calculated: dict[str, SuiteEntry], lines: list[str]
+) -> None:
+    committed = file_of({"last": suite(g=metric(1))})
+    result = differences(
+        committed, {**calculated, "last": suite(g=metric(2))}, suites=["first", "last"]
+    )
+    assert result == (*lines, "last/g: score is 0.0001 in the file, 0.0002 from the recordings")
+
+
 def test_differences_compare_only_the_given_suites() -> None:
     committed = file_of({"qa": suite(g=metric()), "other": suite(g=metric(1))})
     calculated = {"qa": suite(g=metric()), "other": suite(g=metric(2)), "third": suite(g=metric())}

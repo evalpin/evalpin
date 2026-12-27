@@ -247,6 +247,19 @@ def test_deep_line_with_no_end_is_too_deep(tmp_path: Path, text: str) -> None:
     assert one_line(tmp_path, text + "\n") == TOO_DEEP
 
 
+def test_64_nested_levels_after_closed_levels_are_accepted(tmp_path: Path) -> None:
+    """The 70 closed objects are not a part of the 64 levels: the case, ``vars``, and 62 lists."""
+    closed = "[" + ", ".join(["{}"] * 70) + "]"
+    line = nested_case(64, "[", "]").replace('"n": ', f'"m": {closed}, "n": ')
+    assert load_one_case(tmp_path, line).id == "q-001"
+
+
+def test_a_closed_level_counts_one_time(tmp_path: Path) -> None:
+    """The two closed lists do not make place for a level: 65 are too many."""
+    line = nested_case(65, "[", "]").replace('"n": ', '"m": [[]], "n": ')
+    assert one_line(tmp_path, line) == TOO_DEEP
+
+
 @pytest.mark.parametrize(
     "value",
     [

@@ -892,6 +892,30 @@ def test_c3_loopback_http_and_https_are_allowed(tmp_path: Path, url: str) -> Non
     assert load_project(config_path).loaded.config.suites[0].provider == "oa"
 
 
+@pytest.mark.parametrize(
+    ("first", "problems"),
+    [
+        ("{type: fake}", []),
+        (
+            '{type: openai-compatible, base_url: "ftp://a.example", api_key_env: A_KEY}',
+            [f"providers.first.base_url: {P_SCHEME}"],
+        ),
+    ],
+)
+def test_c3_each_provider_is_checked(tmp_path: Path, first: str, problems: list[str]) -> None:
+    """The API key of a later provider must not go out in clear text."""
+    text = with_url("http://example.com/v1").replace("  oa:\n", f"  first: {first}\n  oa:\n")
+    config_path = write_project(tmp_path, text)
+    problems = [
+        *problems,
+        'providers.oa.base_url: an "http" URL sends the API key in clear text to "example.com". '
+        "Use https, or a loopback host.",
+    ]
+    assert project_lines(config_path) == [
+        f"error: {config_path.as_posix()}: {problem}" for problem in problems
+    ]
+
+
 # ---------------------------------------------------------------------------
 # C4 prompt and cases paths
 # ---------------------------------------------------------------------------
@@ -1006,6 +1030,20 @@ def test_c4_symlink_that_stays_inside_is_allowed(tmp_path: Path) -> None:
     assert len(load_project(config_path).suites) == 1
 
 
+@pytest.mark.parametrize("error", [OSError, ValueError, RuntimeError])
+def test_c4_a_path_that_cannot_be_resolved_is_not_inside(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: type[Exception]
+) -> None:
+    loaded = load_project(write_project(tmp_path, BASE)).loaded
+    assert loaded.inside("prompts/p.yaml")
+
+    def broken(_path: Path, **_options: object) -> Path:
+        raise error
+
+    monkeypatch.setattr(Path, "resolve", broken)
+    assert not loaded.inside("prompts/p.yaml")
+
+
 def test_c4_resolve_still_returns_root_joined_with_relative(tmp_path: Path) -> None:
     loaded = load_project(write_project(tmp_path, BASE)).loaded
     assert loaded.resolve("prompts/p.yaml") == loaded.root / "prompts/p.yaml"
@@ -1053,7 +1091,14 @@ def test_c5_integer_out_of_range(tmp_path: Path, value: str) -> None:
     ]
 
 
-@pytest.mark.parametrize("value", ["{a: [1, 9007199254740992]}", "[[0, -9007199254740992]]"])
+@pytest.mark.parametrize(
+    "value",
+    [
+        "{a: [1, 9007199254740992]}",
+        "[[0, -9007199254740992]]",
+        "[true, 9007199254740992, true]",  # a bool on each side does not end the search
+    ],
+)
 def test_c5_nested_integer_out_of_range(tmp_path: Path, value: str) -> None:
     config_path = write_project(tmp_path, with_params(f"      big: {value}\n"))
     lines = project_lines(config_path)

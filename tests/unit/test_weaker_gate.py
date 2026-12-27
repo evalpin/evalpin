@@ -77,7 +77,8 @@ def names(monkeypatch: pytest.MonkeyPatch, listed: list[str]) -> list[str]:
         assert files == ["c.jsonl"]
         # U+2028 is a line end for str.splitlines, but not in a cases file.
         rows = [json.dumps({"id": name, "a": "\u2028"}, ensure_ascii=False) for name in listed]
-        return {"c.jsonl": "\n".join([*rows, "", "[1]", '{"id": 1}', "no JSON"]).encode()}
+        # The first line is empty. This is permitted, and it does not end the file.
+        return {"c.jsonl": "\n".join(["", *rows, "", "[1]", '{"id": 1}', "no JSON"]).encode()}
 
     monkeypatch.setattr(baseref, "read_base_files", cases_file)
     found = ["q-1.json", "q-2.json", "q-3.json", "q-1.tone.json", "notes.txt"]
