@@ -235,8 +235,8 @@ def read_score_file(path: Path) -> ScoreFile | None:
     except FileNotFoundError:
         return None
     except OSError as exc:
-        raise _cannot_read(str(path), f"{type(exc).__name__}: {exc.strerror or exc}") from exc
-    return _parse(raw, where=str(path), read_fix=_READ_FIX, version_fix=_VERSION_FIX)
+        raise _cannot_read(path.as_posix(), f"{type(exc).__name__}: {exc.strerror or exc}") from exc
+    return _parse(raw, where=path.as_posix(), read_fix=_READ_FIX, version_fix=_VERSION_FIX)
 
 
 def _suites_data(suites: Mapping[str, SuiteEntry]) -> dict[str, JsonValue]:

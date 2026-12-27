@@ -662,7 +662,7 @@ def _schema_issue(display: str, err: ErrorDetails) -> ConfigIssue:
 
 def _load_checked(path: Path) -> tuple[LoadedConfig, list[ConfigIssue], list[_SuiteCheck]]:
     """Parse the config and run every rule. YAML and schema errors raise at once."""
-    display = one_line(str(path))
+    display = one_line(path.as_posix())  # with "/" on Windows too, as in all messages
     if leaves_checkout(path):
         # Before the read: an error for a wrong file can show a part of it.
         message = (
