@@ -135,10 +135,12 @@ def render_error(exc: Exception) -> bytes:
     return _to_bytes(code, {"errors": lines})
 
 
-def deliver_error(exc: Exception, path: Path, project: Path) -> list[str]:
+def deliver_error(
+    exc: Exception, path: Path, project: Path, output: int | None = None
+) -> list[str]:
     """Write the report of a failed run. Return the warnings. A second error never gets out."""
     try:
-        report.write_file(render_error(exc), path, project)
+        report.write_file(render_error(exc), path, project, output=output)
     except errors.UsageError as error:
         # The first error can be this one. Then the command prints it.
         return [] if str(error) == str(exc) else [f"warning: {error.what}: {error.why}"]

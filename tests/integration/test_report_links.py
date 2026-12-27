@@ -719,6 +719,52 @@ def test_a_report_in_the_file_of_the_output_deletes_no_text(
     assert text.splitlines()[-1].startswith("warning: cannot write the job summary")
 
 
+@pytest.mark.parametrize("path", ["/dev/stdout", "log.txt"])
+@pytest.mark.parametrize("flag", ["--report-md", "--report-json"])
+def test_a_full_disk_does_not_delete_the_file_of_the_output(
+    repo: Path, flag: str, path: str
+) -> None:
+    """The file is at the size limit of the process, so each write of new text fails."""
+    old = b"earlier\n" * 500
+    (repo / "log.txt").write_bytes(old)
+    start = (
+        "import os, resource, sys; size = int(sys.argv[1]);"
+        "resource.setrlimit(resource.RLIMIT_FSIZE, (size, size));"
+        "os.execv(sys.executable, [sys.executable, '-m', 'evalpin', *sys.argv[2:]])"
+    )
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "GITHUB_"))}
+    with (repo / "log.txt").open("ab") as log:
+        result = subprocess.run(  # noqa: S603 - fixed command, no user input
+            [sys.executable, "-c", start, str(len(old)), "check", flag, path],
+            cwd=repo,
+            env=env,
+            stdout=log,
+            stderr=subprocess.PIPE,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+    assert result.returncode == 2
+    assert result.stderr.startswith("error: cannot write to the standard output")
+    assert (repo / "log.txt").read_bytes() == old
+
+
+@pytest.mark.parametrize("mode", ["wb", "ab"])
+def test_a_job_summary_in_the_file_of_the_output_keeps_its_place(repo: Path, mode: str) -> None:
+    """The next command writes to the same output. It must not replace a part of the summary."""
+    path = repo / "log.txt"
+    with path.open(mode) as log:
+        log.write(b"earlier\n")
+        log.flush()
+        result = evalpin(repo, "check", stdout=log.fileno(), GITHUB_STEP_SUMMARY=str(path))
+        os.write(log.fileno(), b"next command\n")
+    assert (result.returncode, result.stderr) == (0, "")
+    text = path.read_text(encoding="utf-8")
+    assert text.startswith("earlier\n")
+    assert text.count(f"{RESULT}\n{TITLE}") == 1
+    assert text.endswith("\nnext command\n")
+
+
 @pytest.mark.parametrize("flag", ["--report-md", "--report-json"])
 def test_an_error_report_in_the_file_of_the_output_deletes_no_text(
     repo: Path, tmp_path: Path, flag: str

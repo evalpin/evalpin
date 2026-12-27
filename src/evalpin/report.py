@@ -16,7 +16,7 @@ import stat
 import sys
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import Final, TextIO
+from typing import Final
 
 from evalpin import errors, paths
 from evalpin.baseref import ChangedRecording
@@ -317,23 +317,44 @@ def _is_file(fd: int, path: str) -> bool:
         return False
 
 
-def _output_with(info: os.stat_result) -> TextIO | None:
-    """Return the standard output if it goes to the file of ``info``, else None."""
-    out = sys.__stdout__  # None if the caller closed it
-    if out is None or not stat.S_ISREG(info.st_mode):
-        return None
+@contextlib.contextmanager
+def standard_output() -> Iterator[int | None]:
+    """Give a second descriptor of the standard output for the run, or None if there is none.
+
+    It has the same position in the file. It still names the file after a write error, when the
+    command puts the null device on the output.
+    """
+    output = None
+    with contextlib.suppress(OSError, ValueError):  # the output has no descriptor
+        if sys.__stdout__ is not None:  # None if the caller closed it
+            output = os.dup(sys.__stdout__.fileno())
     try:
-        return out if os.path.samestat(info, os.fstat(out.fileno())) else None
-    except (OSError, ValueError):  # it has no descriptor
-        return None
+        yield output
+    finally:
+        if output is not None:
+            os.close(output)
 
 
-def write_file(data: bytes, path: Path, project: Path, summary: str = "") -> bool:
+def _write(fd: int, data: bytes, output: int | None, *, append: bool) -> None:
+    """Write to the file of ``fd``. If it is the file of the output, its text always stays.
+
+    The data then goes through the descriptor of the output. ``fd`` has its own position, so the
+    next line of the output would replace a part of the data.
+    """
+    if output is not None and os.path.samestat(os.fstat(fd), os.fstat(output)):
+        paths.write_output(output, data)
+    elif append:
+        _append(fd, data)
+    else:
+        _replace(fd, data)
+
+
+def write_file(
+    data: bytes, path: Path, project: Path, summary: str = "", output: int | None = None
+) -> bool:
     """Write a report file. Return True if it is the job summary, and then append to it.
 
-    If it is the file of the standard output (``check --report-md /dev/stdout >> log``), its text
-    stays. The report goes through the descriptor of the output, because ``fd`` has its own
-    position: the next line of the output would then replace a part of the report.
+    ``output`` is the descriptor of ``standard_output``.
 
     A file that cannot be written is exit 2, because the user asked for it.
     """
@@ -341,11 +362,7 @@ def write_file(data: bytes, path: Path, project: Path, summary: str = "") -> boo
     try:
         with _opened(path, project) as fd:
             same = _is_file(fd, summary)
-            if (output := _output_with(os.fstat(fd))) is not None:
-                output.flush()
-                paths.write_output(output.fileno(), data)
-            else:
-                (_append if same else _replace)(fd, data)
+            _write(fd, data, output, append=same)
             return same
     except OSError as exc:
         if isinstance(exc, paths.RefusedOutputError):
@@ -357,18 +374,24 @@ def write_file(data: bytes, path: Path, project: Path, summary: str = "") -> boo
         ) from None
 
 
-def keeps_text(path: Path, summary: str) -> bool:
+def keeps_text(path: Path, summary: str, output: int | None) -> bool:
     """Return whether a report at ``path`` replaces no text of the file."""
     try:
         info = path.stat()
-        if _output_with(info) is not None:
+        if output is not None and os.path.samestat(info, os.fstat(output)):
             return True
         return bool(summary) and os.path.samestat(info, Path(summary).stat())
     except (OSError, ValueError):  # one of them does not exist
         return False
 
 
-def deliver(data: bytes, report_md: Path | None, summary: str, project: Path = Path()) -> list[str]:
+def deliver(
+    data: bytes,
+    report_md: Path | None,
+    summary: str,
+    project: Path = Path(),
+    output: int | None = None,
+) -> list[str]:
     """Write the report file and append to the job summary. Return the warnings to print.
 
     A report file that cannot be written is exit 2, because the user asked for it. A job summary
@@ -380,12 +403,12 @@ def deliver(data: bytes, report_md: Path | None, summary: str, project: Path = P
     No write goes through a symbolic link that a pull request can add. ``project`` is the folder
     of the config. See ``paths.open_output``.
     """
-    same = report_md is not None and write_file(data, report_md, project, summary)
+    same = report_md is not None and write_file(data, report_md, project, summary, output)
     if not summary or same:
         return []
     try:
         with _opened(Path(summary), project) as fd:
-            _append(fd, data)
+            _write(fd, data, output, append=True)
     except OSError as exc:
         reason = exc.strerror or type(exc).__name__
         return [f"warning: cannot write the job summary ({SUMMARY_VARIABLE}): {reason}"]
@@ -398,14 +421,18 @@ def bug_warning(exc: Exception) -> str:
 
 
 def deliver_error(
-    exc: Exception, report_md: Path | None, summary: str, project: Path = Path()
+    exc: Exception,
+    report_md: Path | None,
+    summary: str,
+    project: Path = Path(),
+    output: int | None = None,
 ) -> list[str]:
     """Write the report of a failed run. Return the warnings. A second error never gets out."""
     try:
         data = render_error(exc)
         try:
-            return deliver(data, report_md, summary, project)
+            return deliver(data, report_md, summary, project, output)
         except errors.UsageError:  # the report file; the job summary can still show the error
-            return deliver(data, None, summary, project)
+            return deliver(data, None, summary, project, output)
     except Exception as bug:
         return [bug_warning(bug)]

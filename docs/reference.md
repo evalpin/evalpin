@@ -120,7 +120,8 @@ the wrong and the changed replies, the stale, missing, and changed recordings, a
   GitHub Actions sets the variable. If `check` cannot write this file, it prints a warning.
 - If the two files are the same, `check` appends the report one time.
 - If the report file is the file of the standard output, for example with `--report-md /dev/stdout >> log`,
-  the report comes after the output, and the text in the file stays. This is also true for `--report-json`.
+  the report comes after the output, and the text in the file stays. This is also true for `--report-json`
+  and for the job summary.
 - If `check` stops with an error, the report shows the error. An unknown flag, or a flag with no value, gives no
   report, and an old report stays. An unknown suite name gives a report with the error.
 - A report never replaces a file of the project: the config, a prompt or cases file of a suite, or a file in
