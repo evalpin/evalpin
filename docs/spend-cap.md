@@ -78,6 +78,9 @@ provider openai: host api.openai.com, key from providers.openai.api_key_env
 result: exit 0 OK (dry run, 4 calls, at most $0.08079 with no retry)
 ```
 
+A dry run compares the cost with the spend cap, but it does not test the call cap. For more than 1000 calls, set a higher
+`--max-calls`. If the call cap is too low, `record --all` makes no call and stops with exit 4.
+
 ## How evalpin calculates the highest cost
 
 evalpin has no tokenizer for each model. So it uses a number that is usually too high: it counts each byte of the
@@ -103,6 +106,8 @@ reports no token counts, `record` uses the worst case.
 - **Before the first call:** if the highest possible cost is above the spend cap, `record` makes no call.
 - **Before each next call:** `record` adds the worst case of this call to the cost until then. If the result is above
   the cap, it stops. The call cap also stops the run here.
+- **Before the first grade:** with a [judge](#cost-of-a-judge), `record` also compares the cost of all grades with the
+  money that is left.
 - The exit code is 4 in each case. The recordings that the run wrote stay, and the score file does not change.
 - Run `evalpin record` again to continue. It calls the model only for the cases that are left. The new run has a full
   cap again.

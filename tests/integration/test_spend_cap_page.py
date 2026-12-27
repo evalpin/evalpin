@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Final
 import pytest
 
 from evalpin import cli, ledger
-from evalpin.config import OpenAICompatibleProviderConfig, load_project
+from evalpin.config import DEFAULT_MAX_CALLS, OpenAICompatibleProviderConfig, load_project
 from evalpin.messages import Message
 
 if TYPE_CHECKING:
@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 
 ROOT: Final = Path(__file__).resolve().parents[2]
 TEXT: Final = (ROOT / "docs" / "spend-cap.md").read_text(encoding="utf-8")
+FLAT: Final = " ".join(TEXT.split())
 BLOCKS: Final[dict[str, str]] = dict(
     re.findall(r"<!-- ([a-z]+: \S+) -->\n```[a-z]+\n(.*?)```\n", TEXT, re.S)
 )
@@ -136,11 +137,13 @@ def test_the_calculation_of_one_call() -> None:
     messages = [Message("system", texts[0]), Message("user", texts[1])]
     size, limit = ledger.worst_case_input_tokens(messages), suite.params["max_completion_tokens"]
     assert isinstance(limit, int)
+    each, once = ledger.TOKENS_PER_MESSAGE, ledger.TOKENS_PER_REQUEST
+    assert f"adds {each} tokens for each message, and {once} tokens for the request" in FLAT
     parts = f"{len(texts[0])} + {len(texts[1])}"
     assert rows == [
         [
             f"Input: {parts} bytes, 2 messages, 1 request",
-            f"{parts} + 32 + 16 = {size}",
+            f"{parts} + {2 * each} + {once} = {size}",
             ledger.usd(price.input_per_mtok),
             ledger.usd(ledger.cost_usd(size, 0, price)),
         ],
@@ -168,7 +171,7 @@ def test_the_real_cost(
     cost: str,
     text: str,
 ) -> None:
-    assert text in " ".join(TEXT.split())
+    assert text in FLAT
     server.usage = usage
     assert cli.main(["record"]) == 0
     assert last_line(capsys) == f"result: exit 0 OK (4 of 4 recordings written, 4 calls, {cost})"
@@ -245,3 +248,13 @@ def test_with_a_judge_the_dry_run_is_an_estimate(
     server.limits.clear()
     assert cli.main(["record", "--max-cost", "1"]) == 0
     assert server.limits == [1000] * 4  # the grades only
+
+
+def test_a_dry_run_does_not_test_the_call_cap(server: Server) -> None:
+    row = re.search(r"^\| Call cap \|.*\| (\d+) \|$", TEXT, re.M)
+    assert row is not None
+    assert int(row[1]) == DEFAULT_MAX_CALLS
+    assert f"For more than {row[1]} calls, " in FLAT
+    assert cli.main(["record", "--all", "--dry-run", "--max-calls", "3"]) == 0
+    assert cli.main(["record", "--all", "--max-calls", "3"]) == 4
+    assert server.limits == []
