@@ -1,6 +1,6 @@
-"""Rules for the JSON files under ``.evalpin/``: recordings and the score file.
+"""Rules for JSON text that evalpin does not trust: recordings, the score file, and a judge.
 
-These files can come from a fork, so a value with two meanings is refused.
+The text can come from a fork or a model, so a value with two meanings is refused.
 """
 
 import re
@@ -9,6 +9,10 @@ from typing import Final
 from pydantic_core import PydanticCustomError
 
 LONE_SURROGATE: Final = re.compile("[\ud800-\udfff]")
+
+
+class DuplicateKeyError(ValueError):
+    """An object has the same key two times."""
 
 
 def require_int(value: object) -> object:
@@ -24,7 +28,7 @@ def no_duplicates(pairs: list[tuple[str, object]]) -> dict[str, object]:
     for key, value in pairs:
         if key in result:
             message = f"duplicate key {key!r}"
-            raise ValueError(message)
+            raise DuplicateKeyError(message)
         result[key] = value
     return result
 
