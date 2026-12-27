@@ -56,7 +56,7 @@ can have file paths and text of your cases, so read it before you publish it.
 | `--write-scores` | Off | Write the [score file](#score-file) from the recordings. Do not use it in a CI job. |
 | `--help` | None | Print the help and stop. |
 
-The plain text has these parts, in this order. The other forms have all parts, but not parts 1 and 6:
+The plain text has these parts, in this order. The terminal and the log of GitHub Actions do not have parts 1 and 6:
 
 1. The number of suites and cases, and the base branch.
 2. What makes the gate weaker than on the base branch. See [Gate weakened](#gate-weakened).
@@ -145,9 +145,10 @@ changed recordings, and the notices and warnings.
   `.evalpin/`. This is exit 2. If `check` cannot read the config, it does not know these files. Then the report
   replaces only an empty file or an earlier report. Another file does not change, and `check` prints a warning.
 - The lists of the output have a limit. The report has all wrong replies, all changed replies, each different
-  change of the stale recordings, and all changed recordings. A list of replies, grades, or recordings shows 20
-  items, and the others are below `<number> more`, which you can open. The table of the metrics, "Gate weakened",
-  and the notices show each line.
+  change of the stale recordings, and all changed recordings. A list of replies, grades,
+  or missing or changed recordings shows 20 items, and the others are below `<number> more`, which you can open. This
+  is also true for the differences between the score file and the recordings. The table of the metrics, "Gate
+  weakened", the changes of the stale recordings, and the notices show each line.
 - The report has a maximum size of 500 KiB. Above this size, a line such as
   `report truncated: 12 more changed recordings` shows how many items are missing.
 
@@ -288,7 +289,7 @@ the table are about the report, so they are only in the output, after the result
 | `warning: <suite>/<grader>: <number> grades come from a different model than on the base: was <name>, now <name>` | The scores are perhaps not comparable. |
 <<<<<<< HEAD
 | `warning: <suite>/<grader>: the number of cases changed: base <number>, now <number>` | The change added or removed cases. This alone can change the score. If [Gate weakened](#gate-weakened) shows removed cases of the suite, this line is not there. |
-| `notice: cases file changed: <path>` | The file is different from the base branch. Look for changed `expected` values and easy new cases, and for removed cases if the suite has no gate. |
+| `notice: cases file changed: <path>` | The file is different from the base branch. Look for changed `expected` values and easy new cases, and for removed cases if [Gate weakened](#gate-weakened) cannot show them: the suite has no gate, or the base branch has no score file. |
 ||||||| 97da0d4
 | `warning: <suite>/<grader>: the number of cases changed: base <number>, now <number>` | The change added or removed cases. This alone can change the score. If [Gate weakened](#gate-weakened) shows removed cases of the suite, this line is not there. |
 | `notice: cases file changed: <path>` | The file is different from the base branch. Look for removed cases and changed `expected` values. |
