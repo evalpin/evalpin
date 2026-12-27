@@ -127,6 +127,14 @@ jobs:
       - run: uv tool install .
       - run: evalpin --version
       - run: evalpin check --config examples/quickstart/evalpin.yaml
+      - name: Run check, and the git commands that it starts, with no network
+        # unshare needs root. The second sudo goes back to the normal user.
+        run: |
+          ip route get 192.0.2.1 # control: outside of the namespace, there is a route
+          sudo unshare --net sudo -u "$USER" env "PATH=$PATH" bash -euo pipefail -c '
+            if ip route get 192.0.2.1; then echo "error: there is a route to the network"; exit 1; fi
+            evalpin check --config examples/quickstart/evalpin.yaml --base-ref HEAD
+          '
       - run: evalpin init demo && evalpin check --config demo/evalpin.yaml
       - run: bash scripts/readme_commands.sh
 
