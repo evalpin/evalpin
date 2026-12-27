@@ -12,6 +12,7 @@ import errno
 import os
 import re
 import signal
+import stat
 import sys
 import threading
 from dataclasses import dataclass
@@ -33,6 +34,7 @@ _PROG_NAME = "evalpin"
 _INTERRUPTED_TEXT = "interrupted"
 _CONFIG = Path("evalpin.yaml")
 _COMMANDS = ("check", "record")
+_WINDOWS = os.name == "nt"
 
 app = typer.Typer(
     name=_PROG_NAME,
@@ -328,8 +330,7 @@ class _SafeStream:
         try:
             self._stream.flush()
         except OSError as exc:
-            self._keep(exc)
-            raise
+            raise self._keep(exc) from None
 
     def _send(self, end: int) -> None:
         text, self._line = self._line[:end], self._line[end:]
@@ -339,11 +340,20 @@ class _SafeStream:
             # A stream with no encoding, such as StringIO, takes every text.
             self._stream.write(_safe_text(text, self._stream.encoding or "utf-8"))
         except OSError as exc:
-            self._keep(exc)
-            raise
+            raise self._keep(exc) from None
 
-    def _keep(self, exc: OSError) -> None:
+    def _keep(self, exc: OSError) -> OSError:
+        """Store the error, and return it. A closed pipe is a ``BrokenPipeError`` on Windows too."""
+        if _WINDOWS and exc.errno == errno.EINVAL and self._is_pipe():
+            exc = BrokenPipeError(errno.EPIPE, os.strerror(errno.EPIPE))
         self.error = exc
+        return exc
+
+    def _is_pipe(self) -> bool:
+        try:
+            return stat.S_ISFIFO(os.fstat(self._stream.fileno()).st_mode)
+        except (AttributeError, OSError, ValueError):  # no file, or a closed file
+            return False
 
 
 def _safe_stream(stream: TextIO | None) -> _SafeStream | None:

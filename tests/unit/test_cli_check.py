@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import errno
 import io
+import os
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -92,3 +94,53 @@ def test_failed_gate_stays_a_failure_when_nobody_reads_stdout(
     monkeypatch.setattr(sys, "stdout", _NoReader())
     assert cli.main(["check"]) == 1
     sys.stdout.close()  # the null device
+
+
+class _FailingStdout(io.TextIOBase):
+    """A stdout with a real file number, and with one error for each write."""
+
+    def __init__(self, fd: int, code: int) -> None:
+        self._fd = fd
+        self._code = code
+
+    def fileno(self) -> int:
+        return self._fd
+
+    def write(self, s: str) -> int:
+        del s
+        raise OSError(self._code, os.strerror(self._code))
+
+
+@pytest.mark.parametrize(
+    ("windows", "pipe", "error", "same"),
+    [
+        (True, True, errno.EINVAL, True),  # Windows gives this error for a closed pipe
+        (True, True, errno.ENOSPC, False),
+        (True, False, errno.EINVAL, False),
+        (False, True, errno.EINVAL, False),
+    ],
+)
+@pytest.mark.parametrize("code", [0, 1, 3])
+def test_only_a_closed_pipe_of_windows_makes_einval_harmless(
+    windows: bool,
+    pipe: bool,
+    error: int,
+    same: bool,
+    code: int,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def run_check(*, emit: Callable[[str], None], **_kwargs: object) -> Findings:
+        emit("result")
+        return Findings(gate_failed=code == 1, stale=code == 3)
+
+    monkeypatch.setattr(evalpin.run_check, "run_check", run_check)
+    monkeypatch.setattr(cli, "_WINDOWS", windows)
+    ends = os.pipe() if pipe else (os.open(tmp_path / "out", os.O_WRONLY | os.O_CREAT),)
+    try:
+        monkeypatch.setattr(sys, "stdout", _FailingStdout(ends[-1], error))
+        assert cli.main(["check"]) == (code if same else 2)
+        sys.stdout.close()  # the null device
+    finally:
+        for fd in ends:
+            os.close(fd)
