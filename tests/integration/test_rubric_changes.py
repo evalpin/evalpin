@@ -21,6 +21,7 @@ from evalpin.errors import BaseRefError, register_secret
 from evalpin.messages import ProviderResponse
 from evalpin.recordings import make_recording, write_recording
 from evalpin.run_check import collect, evaluate, prepare, prepare_grades, run_check
+from evalpin.scoring import GatedMetric
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -357,7 +358,62 @@ def test_a_new_expected_text_and_a_new_reply_are_not_comparable(
     project.cases["q-1"] = Case(5, "Hi.")
     lines = project.lines()
     assert part(lines)[1] == "1 grade has nothing to compare"
-    assert "1 reply changed from origin/main: 1 same result" in lines
+    assert "1 reply changed from origin/main: 1 not compared" in lines
+
+
+EXACT = """      - id: same
+        type: contains
+"""
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "points", "move"),
+    [
+        ("Hello.", "Hi.", 2, "not compared"),  # it can be worse, and nothing shows it
+        ("Hello.", "yes", 5, "not compared"),  # better for `contains`, but not known for the judge
+        ("yes", "Hi.", 5, "now wrong"),  # one worse score is sufficient
+    ],
+)
+def test_with_a_new_judge_a_new_reply_is_not_compared(
+    repo: Callable[..., Repo], before: str, after: str, points: int, move: str
+) -> None:
+    config = CONFIG + EXACT
+    project = repo({"q-1": Case(5, before)}, expected="yes", config=config)
+    project.config = config.replace("model: judge-1", "model: judge-2")
+    project.cases["q-1"] = Case(points, after)
+    result = project.result()
+    assert [change.move.value for change in result.reply_changes] == [move]
+    texts = [plain_lines(result), log_lines(result), terminal_lines(result, 100)]
+    pages = ["\n".join(lines) for lines in texts] + [report.render(result).decode("utf-8")]
+    for text in pages:
+        assert f"1 {move}" in text
+        assert "same result" not in text
+
+
+@pytest.mark.parametrize(
+    ("points", "move"), [(3, "not compared"), (5, "not compared"), (1, "worse grade")]
+)
+@pytest.mark.parametrize("on_base", [False, True])
+def test_one_changed_judge_of_two_is_sufficient(
+    repo: Callable[..., Repo], points: int, move: str, on_base: bool
+) -> None:
+    """The first judge is the same. The second one is new on this branch, or it has new params."""
+    judge = CONFIG[CONFIG.index("      - id: tone") :].replace("id: tone", "id: style")
+    project = repo({"q-1": Case(3)}, config=CONFIG + judge if on_base else CONFIG)
+    project.config = CONFIG + judge.replace("temperature: 0", "temperature: 1")
+    project.cases["q-1"] = Case(points, "Hi.")
+    assert [x.move.value for x in project.result().reply_changes] == [move]
+
+
+def test_with_a_missing_grade_on_the_base_a_new_reply_is_not_compared(
+    repo: Callable[..., Repo],
+) -> None:
+    project = repo({"q-1": Case(5), "q-2": Case(3)})
+    (project.root / ".evalpin/recordings/qa/q-1.tone.json").unlink()
+    project.commit()
+    project.cases = {"q-1": Case(2, "Hi."), "q-2": Case(3, "Hi.")}
+    moves = {x.label: x.move.value for x in project.result().reply_changes}
+    assert moves == {"qa/q-1": "not compared", "qa/q-2": "same result"}
 
 
 def test_a_new_question_and_a_new_reply_are_compared(repo: Callable[..., Repo]) -> None:
@@ -618,6 +674,7 @@ def test_both_reports_have_the_changed_grades(repo: Callable[..., Repo]) -> None
                 "base_points": 2,
                 "points": 5,
                 "scale": 5,
+                "pass_at": None,
                 "reason": "Because.",
             },
             {
@@ -627,6 +684,7 @@ def test_both_reports_have_the_changed_grades(repo: Callable[..., Repo]) -> None
                 "base_points": 5,
                 "points": 4,
                 "scale": 5,
+                "pass_at": None,
                 "reason": "Short.",
             },
         ],
@@ -717,3 +775,203 @@ def test_with_only_max_the_highest_old_grade_of_the_same_request_counts(
     project.cases["q-1"].points = 1
     (change,) = project.result().grades.changes
     assert (change.before, change.after.points) == (5, 1)
+
+
+# ---------------------------------------------------------------- pass_at (#72)
+
+
+def pass_at(number: int | None, gate: str = "{min: 0.2}") -> str:
+    option = "" if number is None else f", pass_at: {number}"
+    return CONFIG.replace("scale: 5}", f"scale: 5{option}}}").replace("{min: 0.2}", gate)
+
+
+def grader_warnings(project: Repo) -> list[str]:
+    return [line for line in notes(project.lines()) if "grader changed" in line]
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "text"),
+    [
+        (4, 2, "was 4, now 2"),
+        (2, 4, "was 2, now 4"),
+        (None, 3, "was not set, now 3"),
+        (5, None, "was 5, now not set"),
+    ],
+)
+def test_a_new_pass_at_makes_nothing_stale_and_the_warning_has_both_values(
+    repo: Callable[..., Repo], old: int | None, new: int | None, text: str
+) -> None:
+    project = repo({"q-1": Case(5), "q-2": Case(3)}, config=pass_at(old, "{min: 0.2, max_drop: 0}"))
+    project.config = pass_at(new, "{min: 0.2, max_drop: 0}")
+    result = project.result()
+    assert (result.stale, result.missing, result.changed) == ((), (), ())
+    assert grader_warnings(project) == [
+        f"warning: qa/tone: grader changed (pass_at: {text}); the scores are not comparable; "
+        "`max_drop` is not checked"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("change", "part"),
+    [
+        (("temperature: 0", "temperature: 0.1"), "params"),
+        (("model: judge-1", "model: judge-2"), "model"),
+        (("polite.", "short."), "rubric or scale"),
+        (("api.example.com", "other.example.com"), "base_url"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("old", "new", "text"),
+    [
+        (4, 2, "; pass_at: was 4, now 2"),
+        (4, None, "; pass_at: was 4, now not set"),
+        (None, 3, "; pass_at: was not set, now 3"),
+        (4, 4, ""),
+        (None, None, ""),
+    ],
+)
+def test_a_different_change_of_the_judge_does_not_hide_a_new_pass_at(
+    repo: Callable[..., Repo],
+    change: tuple[str, str],
+    part: str,
+    old: int | None,
+    new: int | None,
+    text: str,
+) -> None:
+    project = repo({"q-1": Case(2), "q-2": Case(2)}, config=pass_at(old))
+    project.config = pass_at(new).replace(*change)
+    assert grader_warnings(project) == [
+        f"warning: qa/tone: grader changed ({part}{text}); the scores are not comparable"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "text"),
+    [
+        (4, 2, "; pass_at: was 4 of 5, now 2 of 10"),
+        (4, 4, "; pass_at: was 4 of 5, now 4 of 10"),  # the same number is a weaker limit
+        (4, None, "; pass_at: was 4 of 5, now not set"),
+        (None, None, ""),
+    ],
+)
+def test_with_a_new_scale_the_warning_has_both_limits(
+    repo: Callable[..., Repo], old: int | None, new: int | None, text: str
+) -> None:
+    project = repo({"q-1": Case(3)}, config=pass_at(old))
+    project.config = pass_at(new).replace("scale: 5", "scale: 10")
+    assert grader_warnings(project) == [
+        f"warning: qa/tone: grader changed (rubric or scale{text}); the scores are not comparable"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("new", "parts"),
+    [(2, " (pass_at: now 2, the old value is not known)"), (None, "")],
+)
+def test_with_no_grade_on_the_base_the_old_pass_at_is_not_known(
+    repo: Callable[..., Repo], new: int | None, parts: str
+) -> None:
+    project = repo({"q-1": Case(3)}, config=pass_at(4))
+    (project.root / ".evalpin/recordings/qa/q-1.tone.json").unlink()
+    project.commit()
+    project.config = pass_at(new).replace("judge-1", "judge-2")
+    assert grader_warnings(project) == [
+        f"warning: qa/tone: grader changed{parts}; the scores are not comparable"
+    ]
+
+
+def test_pass_at_decides_the_score_and_the_low_grades(repo: Callable[..., Repo]) -> None:
+    cases = {"q-1": Case(5), "q-2": Case(4), "q-3": Case(3), "q-4": Case(1, reason="Rude.")}
+    project = repo(cases, config=pass_at(4, "{min: 0.8}"))
+    result = project.result()
+    (item,) = result.metrics
+    assert isinstance(item, GatedMetric)
+    assert item.metric.score_e4 == 5000  # 1, 1, 0, 0
+    lines = plain_lines(result)
+    at = next(i for i, line in enumerate(lines) if "2 of 4 grades are below pass_at:" in line)
+    assert [line.strip() for line in lines[at + 1 : at + 3]] == [
+        'q-4  1/5 (pass_at 4)  "Rude."  got "Hello."',
+        'q-3  3/5 (pass_at 4)  "Because."  got "Hello."',
+    ]
+    page = report.render(result).decode("utf-8")
+    for text in ("\n".join(log_lines(result)), "\n".join(terminal_lines(result, 100)), page):
+        assert "3/5 (pass_at 4)" in text
+        assert "4/5" not in text
+
+
+def test_with_only_max_a_grade_that_passes_is_the_bad_one(repo: Callable[..., Repo]) -> None:
+    cases = {"q-1": Case(5), "q-2": Case(4), "q-3": Case(2)}
+    lines = repo(cases, config=pass_at(4, "{max: 0.5}")).lines()
+    at = next(i for i, line in enumerate(lines) if "2 of 3 grades are at pass_at or above:" in line)
+    assert [line.split()[0] for line in lines[at + 1 : at + 3]] == ["q-1", "q-2"]
+
+
+def test_a_new_reply_is_worse_only_if_the_score_is_worse(repo: Callable[..., Repo]) -> None:
+    before = {"q-1": 5, "q-2": 4, "q-3": 1, "q-4": 3}
+    after = {"q-1": 4, "q-2": 3, "q-3": 3, "q-4": 5}
+    project = repo({name: Case(n) for name, n in before.items()}, config=pass_at(4))
+    project.cases = {name: Case(n, reply="New.") for name, n in after.items()}
+    result = project.result()
+    assert {x.label: x.move.value for x in result.reply_changes} == {
+        "qa/q-1": "same result",
+        "qa/q-2": "worse grade",
+        "qa/q-3": "same result",
+        "qa/q-4": "better grade",
+    }
+    assert len(result.grades.changes) == 4  # a pull request can edit each of them
+
+
+def test_with_only_max_and_pass_at_a_new_reply_that_passes_is_worse(
+    repo: Callable[..., Repo],
+) -> None:
+    before = {"q-1": 2, "q-2": 5, "q-3": 4, "q-4": 1}
+    after = {"q-1": 5, "q-2": 2, "q-3": 5, "q-4": 3}
+    config = pass_at(4, "{max: 0.5}")
+    project = repo({name: Case(n) for name, n in before.items()}, config=config)
+    project.cases = {name: Case(n, reply="New.") for name, n in after.items()}
+    assert {x.label: x.move.value for x in project.result().reply_changes} == {
+        "qa/q-1": "worse grade",
+        "qa/q-2": "better grade",
+        "qa/q-3": "same result",
+        "qa/q-4": "same result",
+    }
+    text = "\n".join(project.lines())
+    assert "4 replies changed from origin/main: 1 worse grade, 2 same result, 1 better" in text
+    assert 'worse grade   qa/q-1  was "Hello."  now "New."' in text
+
+
+def test_an_edit_that_changes_the_score_is_first(repo: Callable[..., Repo]) -> None:
+    project = repo({"q-1": Case(1), "q-2": Case(3)}, config=pass_at(4))
+    project.cases["q-1"].points = 3
+    project.cases["q-2"].points = 4
+    lines = part(project.lines())
+    assert lines[-2:] == [
+        'higher  qa/q-2.tone  was 3/5  now 4/5 (pass_at 4)  same request  "Because."',
+        'higher  qa/q-1.tone  was 1/5  now 3/5 (pass_at 4)  same request  "Because."',
+    ]
+
+
+@pytest.mark.parametrize("number", [4, None])
+def test_the_json_report_has_pass_at(repo: Callable[..., Repo], number: int | None) -> None:
+    project = repo({"q-1": Case(3)}, config=pass_at(number))
+    project.cases["q-1"].points = 5
+    (change,) = json.loads(json_report.render(project.result()))["changed_grades"]["changes"]
+    assert (change["points"], change["scale"], change["pass_at"]) == (5, 5, number)
+
+
+def test_with_pass_at_one_step_is_one_case(repo: Callable[..., Repo]) -> None:
+    """Of 2 cases, one falls from 4 to 3, so the score falls by 0.5 and not by 1/8."""
+    project = repo({"q-1": Case(4), "q-2": Case(4)}, config=pass_at(4, "{max_drop: 0.2}"))
+    project.cases["q-1"] = Case(3, reply="New.")
+    text = "one case changes this score by up to 0.5000, which is more than max_drop 0.2000"
+    assert text in "\n".join(project.lines())
+
+
+def test_a_new_pass_at_and_new_replies_are_comparable(repo: Callable[..., Repo]) -> None:
+    """The judge is the same, so the points of the old and the new reply show what is worse."""
+    project = repo({"q-1": Case(5)}, config=pass_at(4))
+    project.config = pass_at(3)
+    project.cases["q-1"] = Case(2, reply="New.")
+    result = project.result()
+    assert [change.move.value for change in result.reply_changes] == ["worse grade"]
+    assert "changed together" not in "\n".join(plain_lines(result))

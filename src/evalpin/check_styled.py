@@ -77,6 +77,7 @@ _MARKS: Final = {"PASS": "✓", "FAIL": "✕", "NOT CHECKED": "!", "no gate": "�
 _MOVE_TONES: Final = {
     Move.WORSE: BAD,
     Move.WORSE_GRADE: BAD,
+    Move.NOT_COMPARED: OLD,
     Move.BETTER_GRADE: GOOD,
     Move.BETTER: GOOD,
 }

@@ -111,7 +111,7 @@ def resolve_base_ref(cli_value: str | None, environ: Mapping[str, str]) -> str |
 
 def missing_base_file_warning(path: str, ref: str) -> str:
     """Return the warning for a ref that has no score file at the path."""
-    return f"no base score file at {path} on {ref}; `max_drop` is not checked"
+    return f"no base score file at {path} on {ref}; `max_drop` and a weaker gate are not checked"
 
 
 def same_commit_notice(ref: str) -> str:

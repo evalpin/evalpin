@@ -22,7 +22,9 @@ from typing import TYPE_CHECKING, Annotated, TextIO, cast
 
 import typer
 from rich.console import Console
-from typer._click.exceptions import ClickException  # private: typer 0.29.3 does not export it
+
+# private: typer 0.29.3 does not export them
+from typer._click.exceptions import ClickException, NoSuchOption
 
 from evalpin import __version__, errors
 
@@ -34,6 +36,7 @@ _PROG_NAME = "evalpin"
 _INTERRUPTED_TEXT = "interrupted"
 _CONFIG = Path("evalpin.yaml")
 _COMMANDS = ("check", "record", "init")
+_VERBOSE = ("--verbose", "-v")
 _WINDOWS = os.name == "nt"
 
 app = typer.Typer(
@@ -135,9 +138,7 @@ def _root(
     ] = False,
     verbose: Annotated[
         bool,
-        typer.Option(
-            "--verbose", "-v", help="Print the traceback of an error. Secrets are hidden."
-        ),
+        typer.Option(*_VERBOSE, help="Print the traceback of an error. Secrets are hidden."),
     ] = False,
 ) -> None:
     """Root command. It only owns the global options."""
@@ -422,9 +423,12 @@ def _from_click_error(exc: ClickException, args: list[str]) -> errors.CliUsageEr
         command_path = f"{_PROG_NAME} {args[0]}"
     else:
         command_path = _PROG_NAME
-    return errors.CliUsageError(
-        _lower_first(exc.format_message()), fix=f"Run `{command_path} --help`."
-    )
+    fix = f"Run `{command_path} --help`."
+    if isinstance(exc, NoSuchOption) and exc.option_name in _VERBOSE:
+        # The help of a command does not show this flag, because it is a flag of evalpin.
+        after = command_path.removeprefix(_PROG_NAME)
+        fix = f"Write it before the command: `{_PROG_NAME} {exc.option_name}{after}`."
+    return errors.CliUsageError(_lower_first(exc.format_message()), fix=fix)
 
 
 def _report_traceback(exc: BaseException, run: _Run) -> None:

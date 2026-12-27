@@ -117,6 +117,7 @@ def _grade_change(item: GradeChange) -> _Json:
         "base_points": item.before,
         "points": item.after.points,
         "scale": item.after.scale,
+        "pass_at": item.after.pass_at,
         # Redact before the cut: a half of a key is still a secret.
         "reason": None if reason is None else errors.redact(reason)[:MAX_REASON],
     }

@@ -65,7 +65,7 @@ The output has these parts, in this order:
 4. A table with a row for each metric. The metrics that fail are the first rows. Each of them has a line for
    each rule that fails, and the first 5 wrong replies. For a [judge](#llm-rubric), these are the 5 worst grades.
    If `max_drop` fails and is smaller than the change of one case, or of one point of a judge, one more line says
-   so. "The 1/n rule" in [How evalpin works](how-it-works.md) shows how to correct it. A `max_drop` of 0 has no such line.
+   so. "The 1/n rule" in [Choose a gate](gates.md) shows how to correct it. A `max_drop` of 0 has no such line.
 5. The replies and the grades that changed from the base branch. See [Changed replies](#changed-replies) and
    [Changed grades](#changed-grades).
 6. The suites with no scores, because one of their recordings is stale or missing.
@@ -252,6 +252,7 @@ object for each grade with different points:
 | `suite`, `case_id`, `kind`, `grader_id` | As in `missing`. |
 | `compared_with` | `same_request` or `new_reply`. |
 | `base_points`, `points`, `scale` | The points on the base branch, the points now, and the best score. |
+| `pass_at` | The option `pass_at` of the grader, or `null`. |
 | `reason` | The first 200 characters of the reason of the judge, or `null`. |
 
 - A text in the report can come from a file of a pull request. Do not run it, and escape it before you show it.
@@ -273,10 +274,10 @@ the table are about the report, so they are only in the output, after the result
 |------|-------|
 | ``notice: no base ref; `max_drop` is not checked`` | There is no `--base-ref` and no `GITHUB_BASE_REF`. |
 | ``notice: base ref `<ref>` is the same commit as HEAD; only uncommitted changes are compared`` | For example, the run is on the base branch. |
-| ``warning: no base score file at <path> on <ref>; `max_drop` is not checked`` | The base branch does not use evalpin yet, or the project folder has a new name. |
+| ``warning: no base score file at <path> on <ref>; `max_drop` and a weaker gate are not checked`` | The base branch does not use evalpin yet, or the project folder has a new name. Then nothing shows a limit or a case that the pull request removed. |
 | ``warning: <suite>/<grader>: no base score; `max_drop` is not checked`` | The suite or the grader is new, or it has a new name. |
 | `warning: <suite>/<grader>: grader changed; the scores are not comparable` | The type or the options of the grader changed. `max_drop` does not apply. |
-| `warning: <suite>/<grader>: grader changed (<parts>); the scores are not comparable` | The same for a [judge](#llm-rubric), with the parts that are different, for example `model` or `rubric or scale`. |
+| `warning: <suite>/<grader>: grader changed (<parts>); the scores are not comparable` | The same for a [judge](#llm-rubric), with the parts that are different, for example `model` or `rubric or scale`, and a new [`pass_at`](#llm-rubric) with its old value. |
 | `warning: <suite>/<grader>: the grader and <number> replies changed together; no comparison shows if the replies are worse` | Change the judge and the prompt in two pull requests. |
 | `warning: <suite>/<grader>: the grades come from <number> models: <names>` | The model names are those of the provider. The `model` of the judge can be an alias, and the provider can move it. |
 | `warning: <suite>/<grader>: <number> grades come from a different model than on the base: was <name>, now <name>` | The scores are perhaps not comparable. |
@@ -285,7 +286,7 @@ the table are about the report, so they are only in the output, after the result
 | `notice: recordings changed from the base: <list>` | The number and the names of the modified and deleted recordings, and the number of added ones. The report has a section for them. |
 | `notice: the replies on the base are not known (<number>): <names>` | evalpin cannot read these recordings on the base branch, so it cannot compare the replies. |
 | `notice: the replies on the base are not known: <reason>` | `git` cannot read the recordings of the base branch. |
-| `notice: <suite>/<grader>: the replies on the base are not compared: <reason>` | The pattern of a [`regex`](#graders) grader went above a limit on these replies. This grader has no part in the comparison. The result does not change. |
+| `notice: <suite>/<grader>: the replies on the base are not compared: <reason>` | The pattern of a [`regex`](#graders) grader went above a limit on these replies. So these replies are `not compared`, or `now wrong` or `worse grade` if a different grader shows it. The result does not change. |
 | `notice: the grades on the base are not known: <reason>` | `git` cannot read the grades of the base branch. |
 | ``notice: <suite>/<grader>: the judge is a `fake` provider, and not a model`` | The suite uses a live provider, but the grades of this [`llm-rubric`](#llm-rubric) grader are scripted. |
 | `notice: removed: <name>` | The base score file has this suite or grader with no gate, and the config does not have it. With a gate, it is in the section [Gate weakened](#gate-weakened). |
@@ -323,11 +324,12 @@ orphan can hide a removed case.
 If the base branch has an orphan recording and also a missing recording, the section can say that a case is removed
 although no case is removed. It can also miss a removed case.
 
-With no base score file, `check` cannot compare the gates. A warning shows this. With `--suite`, `check` compares
+With no base score file, `check` cannot compare the gates and the cases. A warning shows this. With `--suite`, `check` compares
 the limits and the cases of the selected suites only.
 
-The section does not show each way to a better score. A changed grader has a warning, and a changed `expected`
-text or an easy new case only has the notice `cases file changed`.
+The section does not show each way to a better score. A changed grader, also one with a lower
+[`pass_at`](#llm-rubric), is in the warning `grader changed` and not in this section. A changed `expected` text or an
+easy new case only has the notice `cases file changed`.
 
 ### Changed replies
 
@@ -338,13 +340,15 @@ compares each reply with the reply on the base branch, and shows the texts that 
 |------|---------|
 | `now wrong` | A grader that is not a judge gives the new reply a worse score than the old reply. |
 | `worse grade` | A [judge](#llm-rubric) gave the new reply a worse grade, and no other grader gives a worse score. |
+| `not compared` | A grader cannot compare the two replies, and no other grader gives a worse score. The new reply can be worse. For example, the judge or the `expected` text changed too. |
 | `same result` | The text is different, but no score changed. |
 | `better grade` | A judge gave the new reply a better grade, and no other score changed. |
 | `now right` | A grader gives the new reply a better score, and no grader gives it a worse score. |
 
 The graders and the cases of this run score both replies. For a judge, `check` compares the two recorded grades.
 A higher score is better. But if `max` is the only limit in the gate of the grader, a lower score is better, also
-for a judge. The gate in the config of this run decides this, also for the replies of the base branch.
+for a judge. With `pass_at`, a grade is only worse or better if its score changes. The gate in the config of this
+run decides which score is better, also for the replies of the base branch.
 The words have no effect on the exit code. The output has the replies that are `now wrong` first. It does not
 show a reply again that is in the list of wrong replies of a failed metric.
 
@@ -627,6 +631,7 @@ suites:
         options:
           rubric: The reply shows each step of the calculation.
           scale: 5
+          pass_at: 4
         gate:
           min: 0.6
           max_drop: 0.1
@@ -891,9 +896,14 @@ and writes its answer to a recording. `check` reads the score from that recordin
 |--------|----------|------|
 | `rubric` | Yes | The text that tells the judge what a good reply is. It must not be empty. |
 | `scale` | No | The best score. The judge gives an integer from 1 to this number. 2 to 10. Default: 5. |
+| `pass_at` | No | The lowest grade that passes, from 2 to `scale`. With it, the score of a case is 1 or 0. Default: none. |
 
-The score of a case is `(n - 1) / (scale - 1)`. With the scale 5, the possible scores are 0, 0.25, 0.5, 0.75,
-and 1.
+For the grade n, the score of a case is `(n - 1) / (scale - 1)`. With the scale 5, the possible scores are 0,
+0.25, 0.5, 0.75, and 1.
+
+With `pass_at`, the score is 1 if the grade is `pass_at` or higher, and 0 if it is lower. With `scale: 5` and
+`pass_at: 4`, the grades 4 and 5 give 1, and the grades 1 to 3 give 0. So the score of the grader is the part of the
+replies that pass. The output shows the grade and the limit, for example `3/5 (pass_at 4)`.
 
 The judge gets the rubric, and these texts as JSON data:
 
@@ -932,6 +942,17 @@ A change of the rubric, the scale, or the judge makes all grades of the grader s
 [fingerprint](#grader-fingerprint) of the grader, so `max_drop` does not apply in that pull request. Change the
 grader and the prompt in two pull requests.
 
+The judge does not see `pass_at`. So a change of `pass_at` makes no recording stale, and it costs nothing: run
+`evalpin record` to write the new scores. But it changes the fingerprint, so `max_drop` does not apply in that pull
+request. The warning about the changed grader shows the old and the new value, also if a different part of the grader
+changed too: `grader changed (params; pass_at: was 4, now 2)`. With a new scale, it shows both limits as
+`was 4 of 5, now 4 of 10`. If a different part changed, evalpin finds the old value with one recorded grade on the
+base branch. If this grade is missing or does not fit, the warning says that the old value is not known. But if the pull
+request also removes `pass_at`, no text shows the removal then. This can make the gate weaker too: the grade 3 of 5 gives
+0 with `pass_at: 4`, and 0.5 without it.
+
+Update evalpin in CI before you use `pass_at`. A version that does not know it stops with exit 2.
+
 #### Gate of a judge
 
 We did not measure the noise of a judge, so this page recommends no value for `min` or `max_drop`. These facts help
@@ -940,6 +961,7 @@ you to find your own values:
 - **The size of a step.** If the grade of one case changes by 1 point, the score changes by `1 / (n * (scale - 1))`,
   where n is the number of cases. With 20 cases and the scale 5, this is 0.0125. If one case falls from the best
   grade to the worst, the score falls by 1/n, which is 0.05. So a `max_drop` below 0.0125 fails after 1 point.
+  With `pass_at`, the smallest step is 1/n.
 - **Only recorded grades count.** `check` gives the same score each time. `record` does not ask the judge again for
   a grade that is fresh.
 - **New grades can move the score with no better or worse reply.** You get new grades after a new reply, a
@@ -1382,6 +1404,7 @@ of the canonical JSON of this object:
 }
 ```
 
-`options` has all options of the grader, also the ones that the config does not set. For
+`options` has all options of the grader, also the ones that the config does not set. There is one exception:
+`pass_at` is only there if the config sets it. For
 [`llm-rubric`](#llm-rubric), it also has the provider, the model, and the `params` of the judge. The gate is not
 in the fingerprint.

@@ -50,6 +50,7 @@ class Move(StrEnum):
 
     WORSE = "now wrong"
     WORSE_GRADE = "worse grade"  # only of a judge, so "wrong" is not true
+    NOT_COMPARED = "not compared"  # the new score can be worse, and nothing shows it
     OTHER = "same result"
     BETTER_GRADE = "better grade"
     BETTER = "now right"
@@ -86,6 +87,11 @@ class JudgeGrade:
     points: int
     scale: int
     reason: str | None
+    pass_at: int | None = None
+
+    def steps(self, points: int) -> int:
+        """Return how many steps the score of these points is above the worst score."""
+        return points - 1 if self.pass_at is None else int(points >= self.pass_at)
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,8 +109,12 @@ class BadGrade:
 
     @property
     def distance(self) -> int:
-        """Return how many points the grade is from the best one."""
-        return self.grade.points - 1 if self.high else self.grade.scale - self.grade.points
+        """Return how many points the grade is from one with the best score."""
+        best = self.grade.scale if self.grade.pass_at is None else self.grade.pass_at
+        if not self.high:
+            return max(best - self.grade.points, 0)
+        lowest = 1 if self.grade.pass_at is None else best - 1
+        return max(self.grade.points - lowest, 0)
 
 
 class GradeCause(StrEnum):
@@ -130,9 +140,18 @@ class GradeChange:
         return self.after.points - self.before
 
     @property
+    def gain(self) -> int:
+        """Return the change of the score in steps: above 0 if it is better.
+
+        It is 0 if both grades are on the same side of ``pass_at``.
+        """
+        change = self.after.steps(self.after.points) - self.after.steps(self.before)
+        return -change if self.lower_is_better else change
+
+    @property
     def helps(self) -> bool:
         """Return whether the change makes the score of the metric better."""
-        return (self.delta < 0) is self.lower_is_better
+        return self.gain > 0
 
 
 class WeakerKind(StrEnum):
@@ -275,7 +294,7 @@ class CheckResult:
         return sorted(wrong, key=lambda case_id: case_id not in lost)
 
     def bad_grades_of(self, suite: SuiteResult, item: GatedMetric) -> list[BadGrade]:
-        """Return the grades of a judge that are not the best one, the worst first.
+        """Return the grades of a judge that have not the best score, the worst first.
 
         If the score is above ``max`` and the gate has other limits too, no single grade is bad.
         """

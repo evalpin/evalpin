@@ -1,17 +1,16 @@
 # How evalpin works
 
-This page explains the idea of evalpin, and what a green check proves. It also helps you to set a gate.
+This page explains the idea of evalpin, and what a green check proves.
 The [reference](reference.md) has the exact rules of the config, the files, and the exit codes. The
 [CI recipe](ci-recipe.md) has a job for GitHub Actions.
 If you did not use evalpin before, start with the [quickstart](../README.md#quickstart).
 
 > **Privacy warning.** A recording holds the full prompt and the full reply of the model as plain text.
 > You commit it, and your repository can be public. Do not put secrets or personal data in cases or
-> prompts. See [Privacy](#privacy).
+> prompts. See [Privacy](recordings.md#privacy).
 
 - [Terms](#terms)
 - [The loop](#the-loop)
-- [Why a recording is not an HTTP cassette](#why-a-recording-is-not-an-http-cassette)
 - [Trust model](#trust-model)
 - [Choose `min` and `max_drop`](#choose-min-and-max_drop)
 - [Privacy](#privacy)
@@ -75,30 +74,11 @@ flowchart LR
 If you forget step 2, the check fails. So nobody merges a changed prompt with old replies by mistake,
 while your branch rules require the check.
 
+The page [Recordings](recordings.md) explains when a recording is fresh, stale, or missing, and why it is not an HTTP
+cassette.
+
 `check` never calls the model. The same commit and the same base score always give the same result. A new
 reply comes only from a live run, and you see it before you commit it.
-
-## Why a recording is not an HTTP cassette
-
-A cassette tool stores the HTTP traffic of your program. Then it replays this traffic when your tests
-run the program again. A recording has a different purpose: it is evidence for one case of an evaluation.
-
-| | HTTP cassette | evalpin recording |
-|---|---|---|
-| Content | Requests and responses with their URLs, headers, and bodies | The [key material](reference.md#key-material), the text of the reply, and the token counts |
-| Unit | The traffic of a test | One file for each case, with the case id as its name, and one file for each grade |
-| Who makes the request | Your program, when the test runs | evalpin, from the config, the prompt template, and the case |
-| A new HTTP header or client version | Can change the file | Changes nothing |
-| A changed prompt | The tool finds it when your program sends the request | `check` finds it from the files and shows the difference |
-| No matching record | Depends on the tool and its mode. Some modes make a real call. | The check fails. `check` never makes a call. |
-| Result | Your test decides | A score, a gate, and a comparison with the base branch |
-
-This has a cost: evalpin does not test the code that calls the model in your program. If your program
-changes the prompt after the template, evalpin cannot see that. Use a cassette tool for the HTTP code, and
-evalpin for the prompt and the model.
-
-The same limit applies to retrieval. If your prompt contains retrieved text, write this text into the
-`vars` of the cases with a script. Then a change of the retrieval makes the recordings stale.
 
 ## Trust model
 
@@ -226,79 +206,10 @@ also tells you how to verify a release.
 
 ## Choose `min` and `max_drop`
 
-The two rules find different problems:
-
-- `min` is a fixed limit. It needs no base branch.
-- `max_drop` limits one pull request. It finds a sudden drop, also when the score is far above `min`.
-
-Use both. Ten pull requests can each make a small drop that `max_drop` permits. Only `min` stops them.
-
-A third rule, `max`, is for a grader that finds something bad. For example, a `regex` grader with `max: 0` fails
-if one reply contains a forbidden text.
-
-### The 1/n rule
-
-`exact`, `contains`, and `regex` give 0 or 1 for each case. In a suite with n cases, one changed case moves the score
-by 1/n. So a `max_drop` below 1/n fails when only one case becomes wrong. If the gate fails with such a
-`max_drop`, `check` says it.
-
-With a `scale` above 2, a judge has more than two possible scores, so its steps are smaller. The reference has
-[the size of a step](reference.md#gate-of-a-judge).
-
-To permit k wrong cases more than the base branch, set `max_drop` to k/n. Round it up to 4 decimal
-places. A drop that is equal to `max_drop` passes.
-
-### Example with 20 cases
-
-One case is 1/20 = 0.05. On the base branch, 18 of 20 replies are correct, so the base score is 0.9000.
-You want to permit one new wrong reply in a pull request, and never less than 16 correct replies. So you
-set these values:
-
-```yaml
-gate:
-  min: 0.8
-  max_drop: 0.05
-```
-
-<!-- example: gate -->
-| Correct replies | Score | Drop | `max_drop: 0.05` | `min: 0.8` | Exit code |
-|-----------------|-------|------|------------------|------------|-----------|
-| 18 of 20 | 0.9000 | 0.0000 | Pass | Pass | 0 |
-| 17 of 20 | 0.8500 | 0.0500 | Pass | Pass | 0 |
-| 16 of 20 | 0.8000 | 0.1000 | Fail | Pass | 1 |
-| 15 of 20 | 0.7500 | 0.1500 | Fail | Fail | 1 |
-
-Now a pull request with 17 correct replies merges. The base score is then 0.8500, and the next pull request
-can go down to 16 correct replies. After that, `min` stops each further drop.
-
-With 7 cases, 1/7 is 0.142857. Round it up, and set `max_drop: 0.1429`.
-
-### Number of cases and noise
-
-- With 4 cases, one reply is 0.25 of the score. That is too coarse for `max_drop`. Use 20 cases or more.
-- A score has 4 decimal places, and a half is rounded up. With 20,000 cases or more, one wrong reply can
-  give the score 1.0000, and `min: 1.0` passes. Use more than one suite for so many cases.
-- `check` is deterministic. The same recordings always give the same score, also with a judge.
-- The model is not deterministic. A new recording of the same request can give a different reply, also with
-  `temperature: 0`. This noise enters the score when you run `record`.
-- A judge is also not deterministic. A new recording of a grade can give different points to the same reply. We did
-  not measure this noise.
-- To measure the noise, run `evalpin record --all --suite NAME`. It makes each call of the suite again, also the
-  calls to a judge. Do this two or three times, and compare the scores. This costs money. If k cases change, a
-  `max_drop` below k/n can fail with no real cause.
-- Do not raise `max_drop` only to make a check pass. Read the replies that changed first.
+`min` is a fixed limit. `max_drop` limits how much one pull request can lower the score. The page
+[Choose a gate](gates.md) shows how to choose them, with an example of 20 cases.
 
 ## Privacy
 
-- A recording holds the messages, the parameters, the URL of the provider, and the reply. The cases and the
-  prompts are also in the repository.
-- If a suite has a judge, the provider of the judge gets the last `user` message, the `expected` text, and the reply
-  of each case. This can be a second company.
-- Do not put secrets, customer data, or personal data in cases or prompts. Use invented data.
-- `record` does not write a file that contains your API key. It does not look for other secrets or for
-  personal data.
-- For a stale recording, `check` prints parts of the old and the new prompt. The CI log of a public
-  repository is public too.
-- If you delete a file, its content stays in the git history. If you committed a secret, replace the secret
-  at its source.
-- Before you publish the replies of a model, read the terms of your provider.
+A recording holds your prompts and the replies of the model as plain text, and you commit it. Do not put secrets or
+personal data in cases or prompts. The page [Recordings](recordings.md#privacy) has all the rules.

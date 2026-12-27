@@ -1079,6 +1079,12 @@ def test_rubric_grader_with_its_defaults(tmp_path: Path) -> None:
         ("polite?'}", "polite?', scale: 1}", "options.scale"),
         ("polite?'}", "polite?', scale: 11}", "options.scale"),
         ("polite?'}", "polite?', scale: true}", "options.scale"),
+        ("polite?'}", "polite?', pass_at: 1}", "options.pass_at"),
+        ("polite?'}", "polite?', pass_at: 6}", "options.pass_at"),  # the scale is 5
+        ("polite?'}", "polite?', scale: 3, pass_at: 4}", "options.pass_at"),
+        ("polite?'}", "polite?', scale: 10, pass_at: 11}", "options.pass_at"),
+        ("polite?'}", "polite?', pass_at: true}", "options.pass_at"),
+        ("polite?'}", "polite?', pass_at: 4.0}", "options.pass_at"),
         ("id: tone", "id: g1", "id"),
         ("id: tone", "id: con", "id"),
         ("id: tone", "id: a.b", "id"),
@@ -1090,3 +1096,19 @@ def test_the_rules_of_a_judge(tmp_path: Path, old: str, new: str, path: str) -> 
     text = MINIMAL + JUDGE.replace(old, new)
     issue = single_issue(load_error(write_project(tmp_path, text)))
     assert issue.path == f"suites[0].graders[1].{path}"
+
+
+def test_pass_at_above_the_scale_has_a_clear_message(tmp_path: Path) -> None:
+    text = MINIMAL + JUDGE.replace("polite?'}", "polite?', scale: 3, pass_at: 4}")
+    issue = single_issue(load_error(write_project(tmp_path, text)))
+    assert issue.problem == (
+        "`pass_at` is above `scale`, so no grade can pass. Correct one of them."
+    )
+
+
+def test_pass_at_can_be_equal_to_the_scale_and_has_no_default(tmp_path: Path) -> None:
+    for options, expected in ((", scale: 3, pass_at: 3}", 3), ("}", None)):
+        text = MINIMAL + JUDGE.replace("polite?'}", "polite?'" + options)
+        grader = load_project(write_project(tmp_path, text)).loaded.config.suites[0].graders[1]
+        assert grader.type == "llm-rubric"
+        assert grader.options.pass_at == expected

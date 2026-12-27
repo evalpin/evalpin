@@ -37,13 +37,16 @@ _FIELDS: Final = {
 class Comparison:
     """The result for all suites.
 
-    ``new_replies`` maps ``<suite>/<case>`` to the change in points of each grader whose reply is
-    new. It is above 0 if the new reply is better. ``changed_parts`` maps ``<suite>/<grader>`` to what is different in the grader.
+    ``new_replies`` maps ``<suite>/<case>`` to the change of the score of each grader whose reply is
+    new, in steps. It is above 0 if the new reply is better. A grade with nothing to compare is not
+    in it. ``changed_parts`` maps ``<suite>/<grader>`` to what is different in the grader,
+    and ``old_judges`` has the key material of one of its grades on the base.
     """
 
     review: GradeReview = field(default_factory=GradeReview)
     new_replies: Mapping[str, Mapping[str, int]] = field(default_factory=dict)
     changed_parts: Mapping[str, str] = field(default_factory=dict)
+    old_judges: Mapping[str, Mapping[str, JsonValue]] = field(default_factory=dict)
     warnings: tuple[str, ...] = ()
     problem: str | None = None
 
@@ -64,7 +67,8 @@ def judge_grade(item: "EvaluatedGrade") -> JudgeGrade | None:
     """Return the grade for the output, or ``None`` if there is no valid one."""
     if item.grade is None:
         return None
-    return JudgeGrade(item.grade.points, item.prepared.grader.scale, item.grade.reason)
+    grader = item.prepared.grader
+    return JudgeGrade(item.grade.points, grader.scale, item.grade.reason, grader.pass_at)
 
 
 def compare(
@@ -103,30 +107,32 @@ def compare(
         model = _model(item)
         if model is not None and match.model is not None and model != match.model:
             models.setdefault(metric, []).append((match.model, model))
-        if match.points == after.points:
-            continue
         change = GradeChange(
             prepared.label, match.cause, match.points, after, _lower_is_better(prepared)
         )
-        changes.append(change)
         if match.cause is GradeCause.NEW_REPLY:
-            size = abs(change.delta)
-            new_replies.setdefault(prepared.case.label, {})[grader] = (
-                size if change.helps else -size
-            )
+            new_replies.setdefault(prepared.case.label, {})[grader] = change.gain
+        if change.delta:
+            changes.append(change)
     warnings += [
         f"{metric}: {count(len(pairs), 'grade comes', 'grades come')} from a different model than "
         f"on the base: was {quoted(pairs[0][0])}, now {quoted(pairs[0][1])}"
         for metric, pairs in models.items()
     ]
+    old_judges = {
+        metric: old
+        for metric, of in judges.items()
+        if (old := _old_material(of, bases[of[0].case.suite.name])) is not None
+    }
     return Comparison(
         GradeReview(tuple(sorted(changes, key=_order)), len(items), not_compared),
         new_replies,
         {
             metric: text
-            for metric, of in judges.items()
-            if (text := _changed_parts(of, bases[of[0].case.suite.name]))
+            for metric, old in old_judges.items()
+            if (text := _changed_parts(old, judges[metric][0].material))
         },
+        old_judges,
         tuple(warnings),
     )
 
@@ -237,17 +243,21 @@ def _data(material: Mapping[str, JsonValue]) -> dict[str, JsonValue]:
     return data if isinstance(data, dict) else {}
 
 
-def _changed_parts(grades: Sequence["PreparedGrade"], files: _BaseFiles) -> str:
-    """Return the names of what is different in the grader, for example ``model, params``.
+def _old_material(
+    grades: Sequence["PreparedGrade"], files: _BaseFiles
+) -> Mapping[str, JsonValue] | None:
+    """Return the key material of a grade that the grader has on the base.
 
     The file of a case that is still there comes first. Another file can be of an older judge.
     """
     end = f".{grades[0].config.id}"
     names = [item.name for item in grades] + [name for name in files if name.endswith(end)]
-    old = next((files[name].key_material for name in names if name in files), None)
-    if old is None:
-        return ""
-    before, after = _grader_part(old), _grader_part(grades[0].material)
+    return next((files[name].key_material for name in names if name in files), None)
+
+
+def _changed_parts(old: Mapping[str, JsonValue], new: Mapping[str, JsonValue]) -> str:
+    """Return the names of what is different in the grader, for example ``model, params``."""
+    before, after = _grader_part(old), _grader_part(new)
     try:
         names = [
             _FIELDS.get(key, key)

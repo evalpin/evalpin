@@ -91,7 +91,7 @@ class MetricScore:
     """The score of one grader in one suite.
 
     ``case_steps`` is the number of steps from the worst to the best score of a case: 1 for a
-    grader that gives 0 or 1, and ``scale - 1`` for a judge.
+    grader that gives 0 or 1, and ``scale - 1`` for a judge with no ``pass_at``.
     """
 
     suite: str
@@ -165,7 +165,9 @@ def metric_score(
         ),
         gate=gate_units(gate),
         case_scores=tuple(case_scores),
-        case_steps=grader.scale - 1 if isinstance(grader, LlmRubricGrader) else 1,
+        case_steps=grader.scale - 1
+        if isinstance(grader, LlmRubricGrader) and grader.pass_at is None
+        else 1,
     )
 
 
