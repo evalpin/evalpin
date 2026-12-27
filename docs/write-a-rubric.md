@@ -5,8 +5,8 @@ the text that tells the judge what a good reply is. This page shows how to write
 
 > Version 0.1.0 of evalpin does not have this grader. The page describes the `main` branch.
 
-Use [`exact` or `contains`](reference.md#graders) if one of them can find a wrong reply. They cost nothing, and they are
-always the same. Use a judge for a property that no fixed text shows, for example "the reply answers the question".
+Use [`exact`, `contains`, or `regex`](reference.md#graders) if one of them can find a wrong reply. They cost nothing,
+and they are always the same. Use a judge for a property that no fixed text shows, for example "the reply answers the question".
 
 The example on this page needs no API key. Its two providers are `fake`, so the replies and the grades are scripted.
 
