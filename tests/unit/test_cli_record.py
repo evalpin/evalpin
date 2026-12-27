@@ -80,7 +80,7 @@ def test_record_writes_the_recordings_and_prints_to_stdout(
     assert capsys.readouterr().out == (
         "evalpin record  0 calls, 4 recordings are fresh\n\n"
         "score  s1/g  1.0000\nscore  s2/g  1.0000\n\n"
-        "result: exit 0 OK (0 of 0 recordings written, 0 calls, $0.00)\n"
+        "result: exit 0 OK (4 recordings are fresh, 0 calls, $0.00)\n"
     )
 
 

@@ -302,10 +302,12 @@ def test_missing_config_file(tmp_path: Path) -> None:
     issue = single_issue(error)
     assert issue.file == cfg_path.as_posix()
     assert issue.path == ""
-    assert issue.problem == "the file does not exist. Check the path of the config file."
-    assert error.lines() == [
-        f"error: {cfg_path.as_posix()}: the file does not exist. Check the path of the config file."
-    ]
+    problem = (
+        "the file does not exist. Check the path of the config file, "
+        "or make an example project with `evalpin init`."
+    )
+    assert issue.problem == problem
+    assert error.lines() == [f"error: {cfg_path.as_posix()}: {problem}"]
 
 
 def test_config_path_that_is_a_directory(tmp_path: Path) -> None:
@@ -325,7 +327,7 @@ def test_config_path_under_a_file(tmp_path: Path) -> None:
     parent.write_text("x\n", encoding="utf-8")
     issue = single_issue(load_error(parent / "evalpin.yaml"))
     assert issue.path == ""
-    assert issue.problem == "the file does not exist. Check the path of the config file."
+    assert issue.problem.startswith("the file does not exist. Check the path of the config file, ")
 
 
 def test_config_file_that_cannot_be_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -531,6 +533,31 @@ def test_good_suite_name_at_maximum_length(tmp_path: Path) -> None:
     name = "a" * 40
     loaded = load_config(write_project(tmp_path, mutated("name: smoke", f"name: {name}")))
     assert loaded.config.suites[0].name == name
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "path", "characters"),
+    [
+        ("name: smoke", "name: Smoke", "suites[0].name", 'a to z, 0 to 9, and "-"'),
+        ("id: g1", "id: G1", "suites[0].graders[0].id", 'a to z, 0 to 9, and "-"'),
+        ("  demo:\n", "  Demo:\n", "providers.Demo", 'a to z, 0 to 9, "_", and "-"'),
+    ],
+)
+def test_a_wrong_name_gives_the_rule_in_words(
+    tmp_path: Path, old: str, new: str, path: str, characters: str
+) -> None:
+    issue = single_issue(load_error(write_project(tmp_path, mutated(old, new))))
+    assert (issue.path, issue.problem) == (
+        path,
+        f"Use only {characters} (no capital letters), 40 characters at most. Start with a letter.",
+    )
+
+
+def test_an_empty_model_of_a_judge_gives_no_pattern(tmp_path: Path) -> None:
+    judge = "id: g1\n        provider: demo\n        model: ''\n        options: {rubric: ' ', scale: 5}"
+    text = mutated("id: g1", judge).replace("type: exact", "type: llm-rubric")
+    error = load_error(write_project(tmp_path, text))
+    assert [issue.problem for issue in error.issues] == ["the text is empty. Write a text."] * 2
 
 
 @pytest.mark.parametrize("grader_id", ["Bad", "x_y", "9x", "a" * 41])
