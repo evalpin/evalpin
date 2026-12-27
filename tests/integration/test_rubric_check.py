@@ -275,6 +275,20 @@ def reports(config: Path) -> tuple[int, str, dict[str, Any]]:
     return code, markdown.read_text(encoding="utf-8"), json.loads(data.read_text(encoding="utf-8"))
 
 
+def test_a_judge_has_the_step_of_one_point(
+    committed: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Two cases and the scale 5: one point is 1/(2 * 4) = 0.125, and ``max_drop`` is 0.1."""
+    line = "       one point changes this score by 0.1250, which is more than max_drop 0.1000"
+    record(committed, [score(5), score(4)])
+    capsys.readouterr()
+    assert main(["check", "--config", str(committed), "--base-ref", "HEAD"]) == 1
+    assert line in capsys.readouterr().out.splitlines()
+    record(committed, [score(5), score(5)])
+    assert main(["check", "--config", str(committed), "--base-ref", "HEAD"]) == 0
+    assert "one point" not in capsys.readouterr().out
+
+
 def test_both_reports_compare_the_grades_with_the_base(committed: Path) -> None:
     record(committed, [score(5), score(3)])  # 0.75, and 1 on the base
     code, markdown, data = reports(committed)

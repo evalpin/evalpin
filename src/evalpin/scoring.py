@@ -81,7 +81,11 @@ class GateUnits:
 
 @dataclass(frozen=True, slots=True)
 class MetricScore:
-    """The score of one grader in one suite."""
+    """The score of one grader in one suite.
+
+    ``case_steps`` is the number of steps from the worst to the best score of a case: 1 for a
+    grader that gives 0 or 1, and ``scale - 1`` for a judge.
+    """
 
     suite: str
     grader_id: str
@@ -90,6 +94,7 @@ class MetricScore:
     grader_fingerprint: str
     gate: GateUnits | None
     case_scores: tuple[tuple[str, Fraction], ...]
+    case_steps: int = 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,6 +145,7 @@ def metric_score(
         ),
         gate=gate_units(gate),
         case_scores=tuple(case_scores),
+        case_steps=grader.scale - 1 if isinstance(grader, LlmRubricGrader) else 1,
     )
 
 
@@ -192,6 +198,17 @@ class GatedMetric:
         if self.base_e4 is None or self.not_compared is not None:
             return False
         return max_drop_gate_fails(self.metric.score_e4, self.base_e4, self.metric.gate)
+
+    @property
+    def step_over_max_drop_e4(self) -> int | None:
+        """Return one step of one case, rounded up, if ``max_drop`` failed and permits no step.
+
+        A ``max_drop`` of 0 is a clear choice, so it gives ``None``.
+        """
+        gate, steps = self.metric.gate, self.metric.case_count * self.metric.case_steps
+        if not self.over_max_drop or gate is None or not gate.max_drop_e4:
+            return None
+        return -(-UNITS_PER_ONE // steps) if gate.max_drop_e4 * steps < UNITS_PER_ONE else None
 
     @property
     def max_drop_skipped(self) -> bool:

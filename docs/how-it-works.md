@@ -226,7 +226,8 @@ Use both. Ten pull requests can each make a small drop that `max_drop` permits. 
 ### The 1/n rule
 
 `exact` and `contains` give 0 or 1 for each case. In a suite with n cases, one changed case moves the score
-by 1/n. So a `max_drop` below 1/n fails when only one case becomes wrong.
+by 1/n. So a `max_drop` below 1/n fails when only one case becomes wrong. If the gate fails with such a
+`max_drop`, `check` says it.
 
 To permit k wrong cases more than the base branch, set `max_drop` to k/n. Round it up to 4 decimal
 places. A drop that is equal to `max_drop` passes.

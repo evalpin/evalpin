@@ -193,7 +193,10 @@ def _numbers(item: GatedMetric, *, with_base: bool) -> str:
 
 
 def failed_rules(item: GatedMetric, base_ref: str | None) -> list[str]:
-    """Return a line for each rule that fails, and for a ``max_drop`` that nothing checks."""
+    """Return a line for each rule that fails, and for a ``max_drop`` that nothing checks.
+
+    A failed ``max_drop`` that permits no change of one case gets a line that says so.
+    """
     metric, gate = item.metric, item.metric.gate
     if gate is None:
         return []
@@ -204,6 +207,12 @@ def failed_rules(item: GatedMetric, base_ref: str | None) -> list[str]:
         reasons.append(
             f"over max_drop: dropped {format_units(-item.delta_e4)} from {base_ref}, "
             f"the limit is {units_or_dash(gate.max_drop_e4)}"
+        )
+    if item.step_over_max_drop_e4 is not None:
+        what = "one case" if metric.case_steps == 1 else "one point"
+        reasons.append(
+            f"{what} changes this score by {format_units(item.step_over_max_drop_e4)}, "
+            f"which is more than max_drop {units_or_dash(gate.max_drop_e4)}"
         )
     if item.max_drop_skipped and item.not_compared is not None:
         why = _NOT_COMPARED[item.not_compared]
