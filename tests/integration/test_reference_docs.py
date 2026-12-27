@@ -19,6 +19,7 @@ import pytest
 from pydantic import BaseModel
 
 from evalpin import cli, config, json_report, recordings, render, scorefile
+from evalpin.check_result import CheckResult, GradeCause, GradeChange, GradeReview, JudgeGrade
 from evalpin.errors import INTERRUPTED_EXIT_CODE, BaseRefError, ConfigError, ExitCode
 from evalpin.graders import GRADERS, LlmRubricGrader, build_grader
 from evalpin.keys import build_key_material, canonical_bytes, grader_fingerprint, request_key
@@ -309,6 +310,11 @@ def test_the_json_report_has_the_keys_of_the_page(tmp_path: Path) -> None:
     document = json.loads(out.read_bytes())
     assert set(document) == keys("all", "result")
     case_keys = {"suite", "case_id", "kind", "grader_id"}
+    change = GradeChange("qa/a.tone", GradeCause.NEW_REPLY, 1, JudgeGrade(2, 5, None))
+    result = CheckResult((), "main", (), (), (), (), (), None, grades=GradeReview((change,), 1))
+    changed = json.loads(json_report.render(result))["changed_grades"]
+    assert set(changed) == {"count", "not_compared", "changes"}
+    assert set(changed["changes"][0]) == case_keys | keys("grade")
     assert set(document["stale"][0]) == case_keys | keys("stale")
     path.write_text("version: 2\n", encoding="utf-8")
     assert cli.main(argv) == 2
@@ -366,6 +372,37 @@ def test_each_notice_is_on_the_page_and_each_row_is_real(
     reply.write_text(reply.read_text(encoding="utf-8").replace('"stop"', '"length"'))
     check()
 
+    project, path = path, root / "judge" / "evalpin.yaml"
+    path.parent.mkdir()
+    judged = (
+        "version: 1\nproviders:\n  bot: {type: fake, default_reply: Hello}\n"
+        "  judge: {type: fake, default_reply: '{\"score\": 3}'}\nsuites:\n  - name: qa\n"
+        "    provider: bot\n    model: m\n    prompt: p.yaml\n    cases: c.jsonl\n    graders:\n"
+        "      - {id: tone, type: llm-rubric, provider: judge, model: j-1, options: {rubric: Polite.}}\n"
+    )
+    path.write_text(judged, encoding="utf-8")
+    (path.parent / "p.yaml").write_text("messages: [{role: user, content: '{{ q }}'}]\n", "utf-8")
+    rows = [json.dumps({"id": name, "vars": {"q": name}}) + "\n" for name in ("a", "b")]
+    (path.parent / "c.jsonl").write_text("".join(rows), encoding="utf-8")
+    grades = [path.parent / f".evalpin/recordings/qa/{name}.tone.json" for name in ("a", "b")]
+
+    def set_models(*models: str) -> None:
+        for file, model in zip(grades, models, strict=True):
+            data = json.loads(file.read_text(encoding="utf-8"))
+            data["response"]["model"] = model
+            file.write_text(json.dumps(data), encoding="utf-8")
+
+    assert cli.main(["record", "--config", str(path)]) == 0
+    set_models("old", "old")
+    git("add", "judge")  # the other project keeps its changes
+    git("commit", "-q", "-m", "judge")
+    set_models("new-1", "new-2")
+    check()  # two models, and not the one of the base
+    path.write_text(judged.replace("Hello", "Hi").replace("j-1", "j-2"), encoding="utf-8")
+    assert cli.main(["record", "--config", str(path)]) == 0
+    check()  # the judge and the replies changed together
+    path = project
+
     def broken(*_args: object) -> NoReturn:
         raise PermissionError(13, "Permission denied")
 
@@ -375,6 +412,10 @@ def test_each_notice_is_on_the_page_and_each_row_is_real(
     monkeypatch.setattr("evalpin.baseref.read_base_files", lambda *_args: {})
     check()
     monkeypatch.setattr("evalpin.baseref.read_base_files", no_git)
+    monkeypatch.setattr("evalpin.baseref.read_base_folder", no_git)
+    path = root / "judge" / "evalpin.yaml"
+    check()  # the grades on the base are not known
+    path = project
     monkeypatch.setattr("evalpin.run_check.find_orphans", broken)
     monkeypatch.setattr("evalpin.report.render", broken)
     check(summary="summary.md")

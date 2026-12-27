@@ -73,8 +73,8 @@ class LlmRubricGrader:
     ) -> None:
         """Take the rubric, and the provider, the model and the params of the judge."""
         self.grader_id = grader_id
+        self.scale = scale
         self._rubric = rubric
-        self._scale = scale
         self._provider = provider
         self._model = model
         self._params = params
@@ -82,7 +82,7 @@ class LlmRubricGrader:
     def messages(self, case: Case, request: Sequence[Message], reply: str) -> tuple[Message, ...]:
         """Return the messages to the judge. ``request`` has the messages that gave the reply."""
         # The rubric comes last, so a "{scale}" in its text stays as it is.
-        system = TEMPLATE.replace("{scale}", str(self._scale)).replace("{rubric}", self._rubric)
+        system = TEMPLATE.replace("{scale}", str(self.scale)).replace("{rubric}", self._rubric)
         data: dict[str, JsonValue] = {}
         questions = [message.content for message in request if message.role == "user"]
         if questions:
@@ -101,7 +101,7 @@ class LlmRubricGrader:
         """Return all that decides a grade and is the same for each case, also the judge."""
         judge = self.key_material(())
         del judge["messages"], judge["key_version"]
-        return {**judge, "rubric": self._rubric, "scale": self._scale}
+        return {**judge, "rubric": self._rubric, "scale": self.scale}
 
     def grade(self, answer: str, reply: str) -> Grade:
         """Read the answer of the judge. Raise ``InvalidGradeError`` if it has no valid score.
@@ -123,7 +123,7 @@ class LlmRubricGrader:
             raise InvalidGradeError(problem) from None
         if not isinstance(found, dict):
             raise InvalidGradeError("the answer is not a JSON object")
-        points, scale = found.get("score"), self._scale
+        points, scale = found.get("score"), self.scale
         # Not isinstance: True is an int too.
         if type(points) is not int or not 1 <= points <= scale:
             raise InvalidGradeError(f'"score" is not an integer from 1 to {scale}')
