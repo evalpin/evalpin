@@ -64,17 +64,19 @@ class ReportFiles:
         """
         markdown, json, warnings = self.markdown, self.json, list[str]()
         if not self.inputs_known:
-            appends = markdown is not None and self.summary and _same_file(markdown, self.summary)
-            if markdown is not None and not appends and not _may_replace(markdown):
+            if markdown is not None and not self._can_write(markdown):
                 warnings.append(_kept(markdown))
                 markdown = None
-            if json is not None and not _may_replace(json):
+            if json is not None and not self._can_write(json):
                 warnings.append(_kept(json))
                 json = None
         warnings += report.deliver_error(exc, markdown, self.summary, self.config.parent)
         if json is not None:
             warnings += json_report.deliver_error(exc, json, self.config.parent)
         return warnings
+
+    def _can_write(self, path: Path) -> bool:
+        return report.keeps_text(path, self.summary) or _may_replace(path)
 
     def _drop(self, is_wrong: Callable[[Path], bool]) -> str:
         """Forget each path that is wrong, and return the flag of the first one."""

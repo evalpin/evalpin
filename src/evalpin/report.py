@@ -13,9 +13,10 @@ import contextlib
 import os
 import re
 import stat
+import sys
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import Final
+from typing import Final, TextIO
 
 from evalpin import errors, paths
 from evalpin.baseref import ChangedRecording
@@ -316,8 +317,23 @@ def _is_file(fd: int, path: str) -> bool:
         return False
 
 
+def _output_with(info: os.stat_result) -> TextIO | None:
+    """Return the standard output if it goes to the file of ``info``, else None."""
+    out = sys.__stdout__  # None if the caller closed it
+    if out is None or not stat.S_ISREG(info.st_mode):
+        return None
+    try:
+        return out if os.path.samestat(info, os.fstat(out.fileno())) else None
+    except (OSError, ValueError):  # it has no descriptor
+        return None
+
+
 def write_file(data: bytes, path: Path, project: Path, summary: str = "") -> bool:
     """Write a report file. Return True if it is the job summary, and then append to it.
+
+    If it is the file of the standard output (``check --report-md /dev/stdout >> log``), its text
+    stays. The report goes through the descriptor of the output, because ``fd`` has its own
+    position: the next line of the output would then replace a part of the report.
 
     A file that cannot be written is exit 2, because the user asked for it.
     """
@@ -325,7 +341,11 @@ def write_file(data: bytes, path: Path, project: Path, summary: str = "") -> boo
     try:
         with _opened(path, project) as fd:
             same = _is_file(fd, summary)
-            (_append if same else _replace)(fd, data)
+            if (output := _output_with(os.fstat(fd))) is not None:
+                output.flush()
+                paths.write_output(output.fileno(), data)
+            else:
+                (_append if same else _replace)(fd, data)
             return same
     except OSError as exc:
         if isinstance(exc, paths.RefusedOutputError):
@@ -335,6 +355,17 @@ def write_file(data: bytes, path: Path, project: Path, summary: str = "") -> boo
             why=one_line(exc.strerror or type(exc).__name__),
             fix=fix,
         ) from None
+
+
+def keeps_text(path: Path, summary: str) -> bool:
+    """Return whether a report at ``path`` replaces no text of the file."""
+    try:
+        info = path.stat()
+        if summary and os.path.samestat(info, Path(summary).stat()):
+            return True
+    except (OSError, ValueError):  # one of them does not exist
+        return False
+    return _output_with(info) is not None
 
 
 def deliver(data: bytes, report_md: Path | None, summary: str, project: Path = Path()) -> list[str]:
