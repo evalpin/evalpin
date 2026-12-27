@@ -1211,6 +1211,9 @@ The file [`tests/vectors/request_key_v1.json`](../tests/vectors/request_key_v1.j
 key material with the canonical JSON and the key. The expected values come from the rules below, not
 from evalpin code. The file also has examples that evalpin refuses.
 
+The script [`scripts/make_key_vectors.py`](../scripts/make_key_vectors.py) makes this file again from the rules. It
+uses only the standard library of Python and no evalpin code, so you can read it as a second implementation.
+
 ### Key material
 
 | Field | Type | Content |
@@ -1227,7 +1230,7 @@ from evalpin code. The file also has examples that evalpin refuses.
 | `fake` | Object | Only for `fake`: `default_reply` and `rules`. Each rule has `match` and `reply`. |
 
 The normalized `base_url` has the scheme and the host in lower case. It has no default port (80 for
-`http`, 443 for `https`) and no `/` at the end.
+`http`, 443 for `https`) and no `/` at the end. An IPv6 address keeps its brackets, as in `http://[::1]:8080/v1`.
 
 These values are not in the key material, so a change of them makes no recording stale:
 
