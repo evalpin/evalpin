@@ -1,4 +1,4 @@
-# Security checks (05 section 6.1, D-060). Required checks: zizmor, pip-audit, secret-scan.
+# Security checks. Required checks: zizmor, pip-audit, secret-scan.
 # The weekly run audits the full uv.lock, because Dependabot alerts do not read uv.lock.
 name: security
 

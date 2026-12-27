@@ -83,7 +83,7 @@ def test_registered_value_error_does_not_change_the_exit_code(
 
 
 def test_short_version_flag_is_a_usage_error(capsys: pytest.CaptureFixture[str]) -> None:
-    # 02 section 5.1 names only --version
+    # There is only --version
     assert cli.main(["-V"]) == 2
     captured = capsys.readouterr()
     assert captured.out == ""

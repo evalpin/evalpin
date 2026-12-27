@@ -1,4 +1,4 @@
-"""No text of a real process shows a registered secret (03 section 9.2)."""
+"""No text of a real process shows a registered secret."""
 
 from __future__ import annotations
 
