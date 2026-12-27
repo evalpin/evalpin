@@ -1,0 +1,187 @@
+# Write a rubric
+
+The grader [`llm-rubric`](reference.md#llm-rubric) asks a second model, the judge, to grade each reply. The rubric is
+the text that tells the judge what a good reply is. This page shows how to write one and how to test it.
+
+> Version 0.1.0 of evalpin does not have this grader. The page describes the `main` branch.
+
+Use [`exact`, `contains`, or `regex`](reference.md#graders) if one of them can find a wrong reply. They cost nothing,
+and they are always the same. Use a judge for a property that no fixed text shows, for example "the reply answers the question".
+
+The example on this page needs no API key. Its two providers are `fake`, so the replies and the grades are scripted.
+
+## 1. Decide what the judge can see
+
+The judge sees only the last `user` message, the reply, and the `expected` text of the case. It does not see:
+
+- the system prompt. If the reply must obey a rule from there, write the rule in the rubric.
+- the messages before the last one
+- your documents or your database. If the judge must know a fact, write it in `expected` of the case.
+
+## 2. Write the text
+
+- **Grade one property.** Use two graders for two properties. Then the output shows which one became worse.
+- **Describe each score.** Use a small `scale`, and write one line for each number. If you cannot describe the
+  difference between a 3 and a 4, the judge must guess it.
+- **For a yes or no question, use `scale: 2`.** Then 1 is "no" with the score 0, and 2 is "yes" with the score 1. The
+  score of the grader is the part of the replies that are good, and [the 1/n rule](how-it-works.md#the-1n-rule) applies.
+- **Describe what a person can see in the reply.** Do not use a word such as "good" or "helpful" alone.
+- **Say what has no effect,** for example the length or the style.
+- **Do not ask for a format of the answer.** evalpin tells the judge to give a JSON object with a score and a reason.
+
+| Not clear | Clear |
+|-----------|-------|
+| The reply is helpful. | The reply tells the customer what to do next. |
+| The reply is correct and polite. | Two graders: one compares the facts with `expected`, and one grades the tone. |
+| Give 1 to 5 points for the tone. | 3: friendly in each sentence. 2: neutral. 1: one sentence blames the customer. |
+
+## 3. Make the files
+
+Make an empty folder with these three files. This is `evalpin.yaml`:
+
+<!-- file: evalpin.yaml -->
+```yaml
+version: 1
+
+providers:
+  shop-bot:
+    type: fake
+    rules:
+      - match: send the shoes back
+        reply: Yes, for 30 days. Open "My orders" and select "Return".
+      - match: invoice
+        reply: The invoice is in your account.
+    default_reply: Thank you for your message.
+  judge:
+    type: fake
+    rules:
+      - match: Open \"My orders\"
+        reply: '{"score": 3, "reason": "It answers, and it names the next step."}'
+      - match: The invoice is in your account.
+        reply: '{"score": 2, "reason": "It answers, but it names no next step."}'
+    default_reply: '{"score": 1, "reason": "It does not answer the question."}'
+
+suites:
+  - name: support
+    provider: shop-bot
+    model: fake-1
+    prompt: prompt.yaml
+    cases: cases.jsonl
+    graders:
+      - id: next-step
+        type: llm-rubric
+        provider: judge
+        model: fake-judge-1
+        options:
+          scale: 3
+          rubric: |
+            The reply tells the customer what to do next.
+            3: It answers the question in "input", and it names the next step.
+            2: It answers the question, but it names no next step.
+            1: It does not answer the question.
+            The length of the reply has no effect on the score.
+        gate:
+          min: 0.8
+```
+
+This is `prompt.yaml`:
+
+<!-- file: prompt.yaml -->
+```yaml
+messages:
+  - role: system
+    content: You help the customers of a shoe shop.
+  - role: user
+    content: "{{ question }}"
+```
+
+This is `cases.jsonl`:
+
+<!-- file: cases.jsonl -->
+```json
+{"id": "return", "vars": {"question": "Can I send the shoes back?"}}
+{"id": "invoice", "vars": {"question": "Where is my invoice?"}}
+{"id": "late", "vars": {"question": "My order is late. What can I do?"}}
+```
+
+## 4. Record, and read each grade
+
+<!-- commands: first -->
+```bash
+evalpin record               # exit 0
+evalpin check                # exit 1
+```
+
+`record` gets the three replies, and then it asks the judge for three grades. `check` fails here on purpose, because
+the gate wants 0.8. It shows a maximum of 5 grades, with the lowest ones first. In a terminal, the same lines have
+colors and a different layout:
+
+<!-- output: check -->
+```text
+FAIL   support/next-step  0.5000  0.8000  0.8000  -
+       below min: 0.5000 < 0.8000
+       2 of 3 grades are below the best score:
+         late     1/3  "It does not answer the question."  got "Thank you for your message."
+         invoice  2/3  "It answers, but it names no next step."  got "The invoice is in your account."
+```
+
+The complete answer of the judge for the case `late` is in `.evalpin/recordings/support/late.next-step.json`, in
+the field `response.text`.
+
+## 5. Compare the judge with a person
+
+A judge can be wrong, so do this before you trust its score:
+
+1. Select 20 replies or more. Include replies that you know are bad.
+2. Grade them yourself with the rubric, before you read the grades of the judge.
+3. Compare the two. For each difference, find the cause: the rubric is not clear, a fact is missing in `expected`, or
+   the judge is wrong.
+4. Correct the rubric, and do steps 2 and 3 again.
+
+If the judge is frequently wrong with a clear rubric, use a different model for the judge.
+
+## 6. Change the rubric
+
+Add this line to the rubric of the example, above the line about the length:
+
+<!-- line: rubric -->
+```yaml
+            A greeting is not an answer.
+```
+
+Each grade was for the old rubric. So `check` stops until you record the grades again:
+
+<!-- commands: second -->
+```bash
+evalpin check                # exit 3
+evalpin record               # exit 0
+```
+
+<!-- output: stale -->
+```text
+STALE  all 3 grades of support/next-step: request changed (- in the recording, + now)
+       messages[0].content changed
+       + A greeting is not an answer.
+```
+
+`record` keeps the replies, because only the judge changed. It makes only the three grades again.
+
+Do not change the rubric and the prompt in the same pull request. After a change of the rubric, the old and the new
+score are not comparable, and `max_drop` does not apply. Then the score of the judge does not show if the new
+replies are worse.
+
+## 7. Use a real model as the judge
+
+Replace the provider `judge` with a real one, and write a spend cap in [`live`](reference.md#live). The page
+[Reference](reference.md#providers) has the keys of a provider and the rules for the API key.
+
+- Use a different model for the judge than for the replies if you can. A model can prefer its own text.
+- Set the output limit in the `params` of the judge: `max_completion_tokens`, or
+  [`max_tokens`](reference.md#params) if your provider knows only this name. The judge writes only a number and one
+  sentence, but a model that thinks before it answers needs much more.
+- The provider of the judge gets the last `user` message, the `expected` text, and the reply of each case.
+- We tested `llm-rubric` with scripted replies and with a local server, and not with a real model. Read the first
+  grades of your judge with care.
+
+Then select [the values of the gate](reference.md#gate-of-a-judge). Do not use a judge as the only gate: a text in a
+case or in a reply [can convince it](reference.md#llm-rubric) to give a high grade.

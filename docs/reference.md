@@ -48,6 +48,7 @@ Write the full name of a flag. A short form such as `--conf` is an error (exit 2
 | `--base-ref REF` | `origin/$GITHUB_BASE_REF`, if this variable is set | The branch, tag, or commit to compare with. See [Gate](#gate). |
 | `--report-md PATH` | No file | Write the [report](#report) to this file. The path is relative to the current folder. |
 | `--report-json PATH` | No file | Write the [JSON report](#json-report) to this file. The path is relative to the current folder. |
+| `--write-scores` | Off | Write the [score file](#score-file) from the recordings. Do not use it in a CI job. |
 | `--help` | None | Print the help and stop. |
 
 The output has these parts, in this order:
@@ -57,6 +58,8 @@ The output has these parts, in this order:
    file and the recordings. If a gate failed, part 3 comes before this part.
 3. A table with a row for each metric. The metrics that fail are the first rows. Each of them has a line for
    each rule that fails, and the first 5 wrong replies. For a [judge](#llm-rubric), these are the 5 lowest grades.
+   If `max_drop` fails and is smaller than the change of one case, or of one point of a judge, one more line says
+   so. "The 1/n rule" in [How evalpin works](how-it-works.md) shows how to correct it. A `max_drop` of 0 has no such line.
 4. The replies and the grades that changed from the base branch. See [Changed replies](#changed-replies) and
    [Changed grades](#changed-grades).
 5. The suites with no scores, because one of their recordings is stale or missing.
@@ -268,6 +271,8 @@ the table are about the report, so they are only in the output, after the result
 | `notice: removed: <name>` | The base score file has this suite or grader, and the config does not. |
 | `notice: <number> of <number> suites checked; not checked (<number>): <names>` | You used `--suite`. |
 | ``notice: replies with a `finish_reason` that is not `stop` (<number>): <names>`` | For example, the output limit cut the reply. |
+| `notice: the score file keeps the old scores, because a recording is stale or missing (<number>): <names>` | You used `--write-scores`, and these suites have no new scores. Run `evalpin record`. |
+| `notice: the new scores differ from .evalpin/scores.json. The last step of this run writes the file.` | You used `--write-scores`, and the scores, the graders, or the gates changed. Commit the file after the run. If the run stops with exit 2, the file does not change. |
 | `notice: orphan recordings (<number>): <paths>` | No case uses these recordings. See [Orphan recordings](#orphan-recordings). |
 | `notice: the orphan recordings are not known; a folder cannot be read: <reason>` | For example, you do not have the permission to read a folder in `.evalpin/`. |
 | `warning: cannot write the job summary (GITHUB_STEP_SUMMARY): <reason>` | The result stays the same. |
@@ -420,7 +425,7 @@ example has 4 cases, their recordings, and a score file. Its provider is `fake`,
 | A path from the config, such as `cases/math.jsonl` | The cases of a suite | You |
 | `.evalpin/recordings/<suite>/<case id>.json` | One recorded model reply | `evalpin record` |
 | `.evalpin/recordings/<suite>/<case id>.<grader id>.json` | One recorded answer of a [judge](#llm-rubric) | `evalpin record` |
-| `.evalpin/scores.json` | The scores of all suites | `evalpin record` |
+| `.evalpin/scores.json` | The scores of all suites | `evalpin record` and `evalpin check --write-scores` |
 
 Commit all these files. The config directory is the directory of `evalpin.yaml`. The folder
 `.evalpin/` is always in the config directory. Use one folder for each config, because two configs in one
@@ -448,6 +453,9 @@ These sizes have a limit:
 | A recording with an empty reply: the messages and `params` of one case | 7 MiB | `record` exits with 2 before the first call. |
 | The same for a call to a [judge](#llm-rubric), whose messages contain the reply | 7 MiB | `record` exits with 2 before the first call to a judge. |
 | A [recording](#recording) | 16 MiB | The recording is stale (`unreadable`). |
+
+The config file, a prompt template file, and one line of a cases file can have at most 64 nested levels of
+lists and mappings. The file, or the line, is the first level. More levels are an error (exit 2).
 
 ## Config file
 
@@ -520,8 +528,7 @@ suites:
     provider: openai
     model: your-model
     params:
-      temperature: 0
-      max_tokens: 300
+      max_completion_tokens: 2000
     prompt: prompts/math.yaml
     cases: cases/math.jsonl
     graders:
@@ -555,7 +562,7 @@ suites:
         provider: openai
         model: your-judge
         params:
-          max_tokens: 200
+          max_completion_tokens: 2000
         options:
           rubric: The reply shows each step of the calculation.
           scale: 5
@@ -682,7 +689,7 @@ Before the first call, `record` adds the worst-case costs of all calls. If the s
 it makes no call (exit 4). Before each call, it adds the worst case of that call to the cost until
 then. If the result is above the cap, it stops (exit 4).
 
-The spend cap needs a provider that obeys the output limit. If a provider ignores `max_tokens`, one
+The spend cap needs a provider that obeys the output limit. If a provider ignores the limit, one
 call can cost more than the cap.
 
 #### Retries
@@ -723,6 +730,14 @@ it does for the [request key](#canonical-json).
   `service_tier`, `web_search_options`, `prediction`, `audio`, `modalities`.
 - `temperature` and `top_p` are numbers. `max_tokens`, `max_completion_tokens`, and `seed` are
   integers.
+- `max_tokens` and `max_completion_tokens` are two names for the output limit. Your provider decides which one it
+  accepts. OpenAI [says](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create/)
+  that `max_tokens` is deprecated, and that some of its models that think before they answer refuse it. A
+  different provider can know only `max_tokens`. Look in the docs of your provider before the first call: a provider
+  can ignore a name that it does not know, and then the spend cap does not hold.
+- With `max_completion_tokens`, the limit of OpenAI includes the tokens that a model uses to think. If the limit is too
+  low, the reply can be empty, and you pay for the call.
+- Some models that think refuse `temperature` and `top_p` (HTTP 400). Then remove them.
 - An integer is not more than 9007199254740991 (2^53 - 1), and not less than the negative of it.
 - evalpin does not check other parameters. If the provider bills one of them separately, the spend
   cap does not include that cost.
@@ -792,6 +807,7 @@ limit there, `check` prints a notice. The result does not change.
 
 **`llm-rubric`** asks a second model, the judge, to grade each reply with your rubric. `record` calls the judge
 and writes its answer to a recording. `check` reads the score from that recording, and it calls no model.
+[Write a rubric](write-a-rubric.md) shows how to make one, with an example.
 
 <!-- fields: LlmRubricGraderConfig -->
 | Key | Required | Rule |
@@ -832,7 +848,7 @@ Each other answer has no valid score, for example a refusal, or a text that the 
 - `record` writes the answer, continues with the other grades, and stops with exit 5 at the end. It does not write
   the score file. After 3 such answers of one judge, one after the other, it stops at once.
 - A new run asks the judge again, and you pay again. It makes these grades last. If the answer stays the same,
-  increase `max_tokens`, change the rubric, or remove the case.
+  increase the output limit in its `params`, change the rubric, or remove the case.
 - The provider can refuse the request for one grade with HTTP 400, for example because of a filter. This costs
   nothing and gives no recording. `record` shows a warning, continues with the next grade, and stops with exit 5 at
   the end. After each other error of the provider, the run stops as [for a reply](#retries).
@@ -1116,14 +1132,20 @@ All numbers in this file are integers. The keys are sorted, and the indent is 2 
 
 - `check` calculates the scores again and compares them with the file. A difference in a suite, a
   metric, or a field of a metric is exit 3. A score file that is missing is also exit 3.
+- `check --write-scores` writes the calculated scores to the file, and it does not compare them with the
+  old ones. Use it after a change of a grader or a gate. It makes no call and needs no API key. The gate
+  applies as usual, and a gate that fails does not stop the write. A run with exit 2 does not change the
+  file.
+- Do not use `--write-scores` in a CI job. The job then does not find a score file that is wrong.
 - `check` does not compare a suite that has a stale or missing recording, because it has no scores.
-- `record` writes the file only when one of the compared fields changes. If not, the bytes stay the
+  `--write-scores` keeps the old scores of this suite.
+- evalpin writes the file only when one of the compared fields changes. If not, the bytes stay the
   same, with the old `evalpin_version`.
-- `record --suite` keeps the entries of the other suites. An entry goes when its suite is not in the
+- With `--suite`, the entries of the other suites stay. An entry goes when its suite is not in the
   config.
-- A file that is not valid, or that has another `format_version`, is exit 2 in `check`. `record` for
-  all suites replaces a file that is not valid. It never replaces a file with another
-  `format_version`.
+- A file that is not valid, or that has another `format_version`, is exit 2 in `check`. `record` and
+  `check --write-scores` replace a file that is not valid if they have scores for all suites. They never
+  replace a file with another `format_version`.
 
 ## Exit codes
 
@@ -1132,9 +1154,9 @@ All numbers in this file are integers. The keys are sorted, and the indent is 2 
 | 0 | `OK` | `check`, `record` | `check` found no problem, or `record` finished. `record` does not apply the gate. |
 | 1 | `GATE_FAILED` | `check` | A score is below `min`, or it dropped by more than `max_drop`. |
 | 2 | `USAGE_ERROR` | `check`, `record` | You can correct the problem. See the list below. |
-| 3 | `STALE` | `check` | A recording is stale or missing, or the score file does not match the recordings. Run `evalpin record` and commit the result. |
+| 3 | `STALE` | `check` | A recording is stale or missing, or the score file does not match the recordings. Do the step after `next:` in the output, and commit the result. |
 | 4 | `BUDGET_EXCEEDED` | `record` | The worst-case cost is above the spend cap, or the run reached the spend cap or the call cap. With `--all`: the call cap is below the number of cases and grades. |
-| 5 | `PROVIDER_ERROR` | `record` | A call failed, also after its [retries](#retries), or evalpin cannot store the reply. A reply cannot be stored if it has a lone surrogate (one half of a character). A low `max_tokens` can cause this. |
+| 5 | `PROVIDER_ERROR` | `record` | A call failed, also after its [retries](#retries), or evalpin cannot store the reply. A reply cannot be stored if it has a lone surrogate (one half of a character). A low output limit can cause this. |
 | 70 | `INTERNAL_ERROR` | `check`, `record` | evalpin has a bug. The message shows where to report it. |
 | 130 | None | `check`, `record` | You stopped the run with Ctrl-C. |
 
@@ -1213,7 +1235,7 @@ These values are not in the key material, so a change of them makes no recording
 - The provider id, the suite name, and the case id. The last two are in the path of the recording, so a
   new name gives a missing recording.
 - `expected`, the graders, and the gates. A change of one of them can change the score file. Then run
-  `evalpin record`. It makes no call. But a call to a [judge](#llm-rubric) contains the rubric and `expected` in its
+  `evalpin check --write-scores`. It makes no call. But a call to a [judge](#llm-rubric) contains the rubric and `expected` in its
   messages, so a change of one of these makes the grade stale.
 - The version of evalpin and the time.
 
