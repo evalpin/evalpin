@@ -34,7 +34,8 @@ audit_all() {
     uvx --quiet --from "$PIP_AUDIT_SPEC" pip-audit --requirement "$file" --no-deps --disable-pip \
       --progress-spinner off --desc on || code=$?
   done
-  echo "pip-audit: audited $(cat "$work"/part* | wc -l) of $(wc -l <"$work/lock.txt") packages in uv.lock."
+  # $(( )) removes the spaces that wc prints on macOS.
+  echo "pip-audit: audited $(($(cat "$work"/part* | wc -l))) of $(($(wc -l <"$work/lock.txt"))) packages in uv.lock."
   return "$code"
 }
 
