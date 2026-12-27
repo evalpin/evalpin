@@ -70,6 +70,7 @@ def read_bytes_nofollow(path: Path, limit: int | None = None) -> bytes:
         | getattr(os, "O_NOFOLLOW", 0)
         | getattr(os, "O_NONBLOCK", 0)
         | getattr(os, "O_CLOEXEC", 0)
+        | getattr(os, "O_BINARY", 0)  # Windows
     )
     try:
         fd = os.open(path, flags)
@@ -133,7 +134,9 @@ def atomic_write_bytes(path: Path, data: bytes) -> None:
     temp = path.parent / f".{path.name}.{secrets.token_hex(8)}.tmp"
     fd: int | None = None
     try:
-        fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+        # Without O_BINARY, Windows writes "\r\n" for each line end.
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+        fd = os.open(temp, flags, 0o666)
         _write_all(fd, data)
         os.fsync(fd)
         closing, fd = fd, None
@@ -247,6 +250,31 @@ def link_in_checkout(folder: Path) -> Path | None:
         "loop of symbolic links",
         fix="Use a path with no link.",
     )
+
+
+def leaves_checkout(path: Path) -> bool:
+    """Return True if a link in a git checkout leads the path to a place outside this checkout.
+
+    A pull request can add such a link, to the file or to a folder above it. A link that is not in
+    a checkout belongs to the user. The nearest checkout counts: a home folder can be one too.
+    """
+    path = path.absolute()
+    current = Path(path.anchor)
+    try:
+        for part in path.parts[1:]:
+            step = current.parent if part == ".." else current / part
+            if step.is_symlink():
+                target = step.resolve()
+                if any(
+                    _is_pull_request_folder(folder, ()) and not target.is_relative_to(folder)
+                    for folder in (current, *current.parents)
+                ):
+                    return True
+                step = target
+            current = step
+    except (OSError, RuntimeError):  # for example a loop: the read of the file gives the error
+        return False
+    return False
 
 
 def _open_part(folder_fd: int, name: str, flags: int, shown: Path) -> int:

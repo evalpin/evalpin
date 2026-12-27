@@ -13,6 +13,7 @@ import evalpin.providers
 from evalpin.errors import (
     BudgetExceeded,
     CliUsageError,
+    ConfigError,
     EvalpinError,
     KeyMaterialError,
     LiveRulesError,
@@ -228,6 +229,7 @@ def test_call_cap_stops_and_the_next_run_continues(tmp_path: Path) -> None:
         go(config, lines, max_calls=3)
     assert exc_info.value.exit_code == 4
     assert exc_info.value.why == "the run made 3 of 3 calls"
+    assert exc_info.value.fix == "Run record again to continue. Use --max-calls to raise the cap."
     assert len(files_in(tmp_path)) == 3
     assert lines[-3:] == [
         "total  3 of 10 recordings  3 in, 3 out  $0.00",
@@ -351,7 +353,7 @@ def test_a_cap_adds_a_line_with_the_possible_cost(tmp_path: Path) -> None:
     go(config, lines, max_cost=Decimal("0.05"))
     assert lines[:3] == [
         "evalpin record  2 calls",
-        "highest possible cost $0.00, spend cap $0.05",
+        "highest possible cost $0.00 with no retry, spend cap $0.05",
         "",
     ]
 
@@ -485,11 +487,12 @@ def test_key_material_error_becomes_an_evalpin_error(
     def bad(_material: object) -> str:
         raise KeyMaterialError("nan is not allowed")
 
-    monkeypatch.setattr("evalpin.run_record.request_key", bad)
+    monkeypatch.setattr("evalpin.run_check.request_key", bad)
     with pytest.raises(KeyMaterialError) as exc_info:
         go(config, [])
     assert exc_info.value.exit_code == 2
-    assert exc_info.value.what == "s1/c1: the request cannot be used as key material"
+    assert exc_info.value.where == "s1/c1"  # the same text as in check
+    assert exc_info.value.what == "the request has no valid key"
     assert exc_info.value.why == "nan is not allowed"
     assert files_in(tmp_path) == []
 
@@ -585,6 +588,17 @@ def test_a_template_error_has_exit_code_2(tmp_path: Path) -> None:
     with pytest.raises(Exception) as exc_info:  # noqa: PT011
         go(config, [])
     assert getattr(exc_info.value, "exit_code", None) == 2
+
+
+def test_the_template_errors_of_all_suites_come_in_one_run(tmp_path: Path) -> None:
+    config = make_project(tmp_path, suites=(("s1", 1), ("s2", 1)))
+    for name in ("s1", "s2"):
+        _write(
+            tmp_path, f"prompts/{name}.yaml", "messages:\n  - {role: user, content: '{{ no }}'}\n"
+        )
+    with pytest.raises(ConfigError) as exc_info:
+        go(config, [])
+    assert [issue.file for issue in exc_info.value.issues] == ["prompts/s1.yaml", "prompts/s2.yaml"]
 
 
 def test_a_duplicate_case_id_has_exit_code_2(tmp_path: Path) -> None:

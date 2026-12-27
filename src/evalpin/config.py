@@ -31,6 +31,7 @@ from pydantic import (
 from pydantic_core import ErrorDetails, PydanticCustomError
 
 from evalpin.errors import CliUsageError, ConfigError, ConfigIssue
+from evalpin.paths import leaves_checkout
 from evalpin.urls import base_url_problem, is_loopback_host, scheme_and_host
 
 CONFIG_VERSION: Final = 1
@@ -39,6 +40,7 @@ SUITE_NAME_PATTERN: Final = r"^[a-z][a-z0-9-]{0,39}$"
 GRADER_ID_PATTERN: Final = r"^[a-z][a-z0-9-]{0,39}$"
 DEFAULT_FAKE_REPLY: Final = "fake reply"
 DEFAULT_MAX_CALLS: Final = 1000
+DEFAULT_RETRIES: Final = 3
 DEFAULT_TIMEOUT_S: Final = 60
 # A socket counts its timeout in milliseconds in 32 bits. A larger value is an OverflowError.
 MAX_TIMEOUT_S: Final = 2_147_483
@@ -110,6 +112,7 @@ class LiveConfig(_Model):
 
     max_cost_usd: Money | None = Field(default=None, gt=0, allow_inf_nan=False)
     max_calls: int = Field(default=DEFAULT_MAX_CALLS, ge=1)
+    retries: int = Field(default=DEFAULT_RETRIES, ge=0, le=10)
     timeout_s: float = Field(default=DEFAULT_TIMEOUT_S, gt=0, le=MAX_TIMEOUT_S, allow_inf_nan=False)
 
 
@@ -673,6 +676,12 @@ def _schema_issue(display: str, err: ErrorDetails) -> ConfigIssue:
 def _load_checked(path: Path) -> tuple[LoadedConfig, list[ConfigIssue], list[_SuiteCheck]]:
     """Parse the config and run every rule. YAML and schema errors raise at once."""
     display = one_line(str(path))
+    if leaves_checkout(path):
+        # Before the read: an error for a wrong file can show a part of it.
+        message = (
+            "the path has a symbolic link that leaves the git checkout. Use a file in the checkout."
+        )
+        raise ConfigError([_issue(display, "", message)])
     data = load_yaml(read_text(path, display), display)
     if not isinstance(data, dict):
         message = 'the config must be a YAML mapping with the key "version".'

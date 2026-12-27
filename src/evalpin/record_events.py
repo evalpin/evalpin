@@ -8,6 +8,20 @@ from evalpin.messages import Usage
 from evalpin.scoring import MetricScore
 
 
+def again_text(replace_all: bool) -> str:
+    """Return what to do after a run that stopped.
+
+    With ``--all`` a new run cannot know which fresh recordings are new. So both ways are there: the
+    first one is cheaper, and it is sufficient if all recordings were stale.
+    """
+    if replace_all:
+        return (
+            "Run record to continue with the stale and missing cases, "
+            "or record --all to start again."
+        )
+    return "Run record again to continue."
+
+
 @dataclass(frozen=True, slots=True)
 class LiveProvider:
     """A provider that gets a key. ``key_field`` is the field of the config, never its value."""
@@ -19,13 +33,18 @@ class LiveProvider:
 
 @dataclass(frozen=True, slots=True)
 class Planned:
-    """The calls of the run, before the first one. ``cases`` has the suite and the id of each."""
+    """The calls of the run, before the first one. ``cases`` has the suite and the id of each.
+
+    ``replace_all``: a new run starts from the first case and does not continue.
+    """
 
     cases: Sequence[tuple[str, str]]
     fresh: int
     providers: Sequence[LiveProvider]
     worst_case_usd: Decimal
     cap_usd: Decimal | None
+    replace_all: bool = False
+    dry_run: bool = False  # the run stops here
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,6 +62,20 @@ class CallDone:
     suite: str
     case_id: str
     usage: Usage | None
+    cost_usd: Decimal
+    spent_usd: Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class CallRetried:
+    """One attempt failed, and the next one comes after a wait. ``retry`` is its number."""
+
+    suite: str
+    case_id: str
+    status: int
+    retry: int
+    retries: int
+    wait_s: int
     cost_usd: Decimal
     spent_usd: Decimal
 
@@ -77,4 +110,6 @@ class Scored:
     changed: bool
 
 
-type RecordEvent = Planned | CallStarted | CallDone | CallFailed | Warned | CallsEnded | Scored
+type RecordEvent = (
+    Planned | CallStarted | CallDone | CallRetried | CallFailed | Warned | CallsEnded | Scored
+)

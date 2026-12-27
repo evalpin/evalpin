@@ -22,16 +22,7 @@ from evalpin.check_result import (
     StaleRecording,
     SuiteResult,
 )
-from evalpin.check_text import (
-    case_names,
-    move_counts,
-    next_step,
-    path_list,
-    plain_lines,
-    quoted,
-    result_text,
-    stale_groups,
-)
+from evalpin.check_text import path_list, plain_lines
 from evalpin.config import (
     Case,
     Project,
@@ -68,11 +59,12 @@ from evalpin.scoring import (
     GatedMetric,
     MetricScore,
     NotCompared,
+    UnscoredMetric,
     apply_gate,
     gate_units,
     score_metric,
 )
-from evalpin.stale import Change, change_lines, find_changes
+from evalpin.stale import Change, find_changes
 
 RECORD_HINT = "Run `evalpin record`, then commit the files in .evalpin/."
 
@@ -170,17 +162,18 @@ def evaluate(project: Project) -> Evaluation:
         EvaluatedCase(prepared, classify(prepared.path, prepared.request_key))
         for prepared in prepare(project)
     )
+    outputs: dict[str, dict[str, str]] = {files.suite.name: {} for files in project.suites}
+    for item in evaluated:
+        if isinstance(item.status, Fresh):
+            texts = outputs[item.prepared.suite.name]
+            texts[item.prepared.case.id] = item.status.recording.response.text
     metrics: list[MetricScore] = []
     for files in project.suites:
         name = files.suite.name
-        outputs: dict[str, str] = {}
-        for item in evaluated:
-            if item.prepared.suite.name == name and isinstance(item.status, Fresh):
-                outputs[item.prepared.case.id] = item.status.recording.response.text
-        if len(outputs) != len(files.cases):
+        if len(outputs[name]) != len(files.cases):
             continue
         metrics.extend(
-            score_metric(name, build_grader(grader), files.cases, outputs, gate=grader.gate)
+            score_metric(name, build_grader(grader), files.cases, outputs[name], gate=grader.gate)
             for grader in files.suite.graders
         )
     return Evaluation(cases=evaluated, metrics=tuple(metrics))
@@ -344,7 +337,7 @@ def _suite_results(
             len(files.cases),
             tuple(
                 scored.get((files.suite.name, grader.id))
-                or report.UnscoredMetric(files.suite.name, grader.id, gate_units(grader.gate))
+                or UnscoredMetric(files.suite.name, grader.id, gate_units(grader.gate))
                 for grader in files.suite.graders
             ),
             replies[files.suite.name],
@@ -579,43 +572,6 @@ def collect(project: Project, suites: Sequence[str], ref: str | None) -> CheckRe
     )
 
 
-def _report(result: CheckResult) -> report.Report:
-    """Return what the report shows. It has each different change and each changed reply."""
-    sizes = {suite.name: suite.case_count for suite in result.suites}
-    return report.Report(
-        result=result_text(result),
-        next_step=next_step(result),
-        metrics=result.metrics,
-        wrong=[
-            report.WrongItem(
-                item.label,
-                None if item.reply.expected is None else quoted(item.reply.expected),
-                quoted(item.reply.text),
-                str(Move.WORSE) if item.now_wrong else "",
-            )
-            for item in result.wrong_replies
-        ],
-        replies=[
-            report.ReplyItem(item.label, str(item.move), quoted(item.before), quoted(item.after))
-            for item in result.reply_changes
-        ],
-        reply_counts=move_counts(result),
-        stale=[
-            report.StaleItem(
-                case_names(group.labels, sizes, limit=len(group.labels)),
-                len(group.labels),
-                group.reason,
-                change_lines(group.changes),
-            )
-            for group in stale_groups(result.stale, max_blocks=None)
-        ],
-        missing=result.missing,
-        differences=result.differences,
-        changed=result.changed,
-        notes=[note.line for note in result.sorted_notes],
-    )
-
-
 def _check(
     config: Path,
     suites: Sequence[str],
@@ -633,7 +589,7 @@ def _check(
         return result.findings
     # After the console lines, so that a problem with the report does not hide the result.
     try:
-        data = report.render(_report(result))
+        data = report.render(result)
         warnings = report.deliver(data, report_md, summary, project.loaded.root)
     except UsageError:  # the report file cannot be written
         raise
