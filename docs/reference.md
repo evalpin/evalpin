@@ -320,6 +320,8 @@ The limits and the number of cases on the base branch come from its [score file]
 the base branch. The base branch can have [orphan recordings](#orphan-recordings). If a pull request then also
 changes the path of the cases file, the list can have the name of an orphan, and a new case with the id of an
 orphan can hide a removed case.
+If the base branch has an orphan recording and also a missing recording, the section can say that a case is removed
+although no case is removed.
 
 With no base score file, `check` cannot compare the gates. A warning shows this. With `--suite`, `check` compares
 the limits and the cases of the selected suites only.
