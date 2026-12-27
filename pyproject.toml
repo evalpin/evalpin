@@ -203,6 +203,7 @@ pytest_add_cli_args_test_selection = [
   "tests/integration/test_check_report.py",
   "tests/integration/test_gate_weakened.py",
   "tests/integration/test_max_gate.py",
+  "tests/integration/test_record_prune.py",
   "tests/integration/test_regex_check.py",
   "tests/integration/test_rubric_changes.py",
   "tests/integration/test_rubric_check.py",
