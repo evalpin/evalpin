@@ -451,6 +451,9 @@ These sizes have a limit:
 | The same for a call to a [judge](#llm-rubric), whose messages contain the reply | 7 MiB | `record` exits with 2 before the first call to a judge. |
 | A [recording](#recording) | 16 MiB | The recording is stale (`unreadable`). |
 
+The config file, a prompt template file, and one line of a cases file can have at most 64 nested levels of
+lists and mappings. The file, or the line, is the first level. More levels are an error (exit 2).
+
 ## Config file
 
 In a git checkout, a symbolic link in the path of the config file must not leave the checkout. Such a link is
@@ -794,6 +797,7 @@ limit there, `check` prints a notice. The result does not change.
 
 **`llm-rubric`** asks a second model, the judge, to grade each reply with your rubric. `record` calls the judge
 and writes its answer to a recording. `check` reads the score from that recording, and it calls no model.
+[Write a rubric](write-a-rubric.md) shows how to make one, with an example.
 
 <!-- fields: LlmRubricGraderConfig -->
 | Key | Required | Rule |
