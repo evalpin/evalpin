@@ -328,8 +328,8 @@ def write_file(data: bytes, path: Path, project: Path, summary: str = "") -> boo
             (_append if same else _replace)(fd, data)
             return same
     except OSError as exc:
-        if isinstance(exc, paths.OutputLinkError):
-            fix = "Delete the link, or use a path with no link."
+        if isinstance(exc, paths.RefusedOutputError):
+            fix = exc.fix
         raise errors.UsageError(
             f"cannot write the report {one_line(str(path))}",
             why=one_line(exc.strerror or type(exc).__name__),
