@@ -80,6 +80,7 @@ def project(
         (BAD, "{max: 0}", 1, "result: exit 1 GATE_FAILED (1 above max)"),
         (BAD, "{max: 1}", 0, "result: exit 0 OK"),  # an equal score passes
         (BAD, "{max: 0.9999}", 1, "result: exit 1 GATE_FAILED (1 above max)"),
+        (BAD, "{min: 1, max: 1}", 0, "result: exit 0 OK"),  # the two limits can be equal
         (BAD, "{min: 0.5, max: 0.9}", 1, "result: exit 1 GATE_FAILED (1 above max)"),
         (GOOD, "{min: 0.5, max: 0.9}", 1, "result: exit 1 GATE_FAILED (1 below min)"),
     ],
