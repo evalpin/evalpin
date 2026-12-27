@@ -121,12 +121,16 @@ def test_a_rubric_with_a_placeholder_stays_as_it_is() -> None:
     assert "<integer from 1 to 7>" in system.content
 
 
-@pytest.mark.parametrize("reply", ["a\n\u0303b", "\u0338", "a\r\n\u0303", "e\u0301\n\u0303"])
-def test_a_combining_character_does_not_break_the_data(reply: str) -> None:
+@pytest.mark.parametrize(
+    "text", ["a\n\u0303b", "\u0338", "a\r\n\u0303", "e\u0301\n\u0303", "e\u0301"]
+)
+def test_a_combining_character_does_not_break_the_data(text: str) -> None:
     # NFC would join the n of the escape \n with U+0303.
-    user = grader().messages(CASE, REQUEST, reply)[1]
+    case = Case(id="q-1", vars={}, expected=text)
+    user = grader().messages(case, REQUEST, text)[1]
     assert normalize(user.content) == user.content
-    assert json.loads(user.content)["reply"] == normalize(reply)
+    data = json.loads(user.content)
+    assert (data["expected"], data["reply"]) == (normalize(text), normalize(text))
 
 
 @given(st.text(), st.text(), st.text())
