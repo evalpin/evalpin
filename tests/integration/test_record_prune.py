@@ -121,6 +121,7 @@ def test_a_run_that_stops_deletes_nothing(project: Path) -> None:
     assert files(project) == KEPT | {"one/d.json", "one/e.json"}
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows does not permit these file names")
 def test_a_file_that_is_not_a_recording_stays_with_a_warning(
     project: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
