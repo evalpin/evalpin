@@ -74,7 +74,7 @@ jobs:
           cd dist
           sha256sum -- *.whl *.tar.gz > ../checksums/SHA256SUMS
           cat ../checksums/SHA256SUMS
-      # Upload the files before any other tool runs (A05-10).
+      # Upload the files before any other tool runs.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist
@@ -141,7 +141,7 @@ jobs:
           print-hash: true
 
   verify:
-    # Installs the published version from PyPI, as a user does (A09-01). Linux only (D-056).
+    # Installs the published version from PyPI, as a user does. Linux only.
     needs: publish
     runs-on: ubuntu-latest
     timeout-minutes: 15

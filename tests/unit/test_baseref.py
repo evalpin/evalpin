@@ -195,7 +195,7 @@ def test_base_score_file_at_the_top_level_has_the_plain_path_and_the_committed_b
     assert result.content == TOP_SCORES
 
 
-# ------------------------------------------------------------------ 3. sub-folder config (A02-02)
+# ------------------------------------------------------------------ 3. sub-folder config
 def test_git_prefix_in_a_sub_folder_ends_with_a_slash(sub_dir: Path) -> None:
     assert git_prefix(sub_dir) == f"{SUB}/"
 
