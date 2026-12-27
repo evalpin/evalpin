@@ -301,8 +301,13 @@ grades that are different from the base branch. To check them, run `evalpin reco
   the file. These grades are first, with the largest increase at the top.
 - `new reply`: the grade of the same case, for the old reply.
 
-A grade has nothing to compare if the case is new, or if the judge, the rubric, the input, or the `expected` text
-is different. The totals are always complete, also if the list is not. The part has no effect on the exit code.
+A grade has nothing to compare in these conditions:
+
+- The case is new, or the suite has a new name. `check` looks only in the folder of the same suite.
+- The judge, the rubric, the input, or the `expected` text is different.
+- The grade on the base branch is not valid, or `check` cannot read its file.
+
+The totals are always complete, also if the list is not. The part has no effect on the exit code.
 
 ### Orphan recordings
 

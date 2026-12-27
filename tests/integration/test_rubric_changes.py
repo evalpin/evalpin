@@ -100,7 +100,7 @@ class Repo:
         for name, data in self.extra.items():
             (self.root / ".evalpin/recordings/qa" / name).write_bytes(data)
         metrics = evaluate(loaded).metrics
-        new = scorefile.updated(None, scorefile.from_metrics(metrics), config_suites=["qa"])
+        new = scorefile.updated(None, scorefile.from_metrics(metrics), config_suites=[loaded.config.suites[0].name])
         scorefile.write_if_changed(paths.score_file_path(self.root), new)
 
     def commit(self) -> None:
@@ -515,6 +515,19 @@ def test_both_reports_have_the_changed_grades(repo: Callable[..., Repo]) -> None
             },
         ],
     }
+
+
+def test_a_suite_with_a_new_name_has_nothing_to_compare(repo: Callable[..., Repo]) -> None:
+    """All of its files are new, and the base has no folder with this name."""
+    project = repo({"q-1": Case(2), "q-2": Case(3)})
+    project.config = CONFIG.replace("name: qa", "name: support")
+    project.cases["q-1"].points = 5
+    lines = project.lines()
+    assert part(lines)[:2] == [
+        "2 grades are different from origin/main",
+        "2 grades have nothing to compare",
+    ]
+    assert "notice: removed: qa" in lines
 
 
 def test_the_suite_in_a_folder_is_compared_too(repo: Callable[..., Repo]) -> None:
