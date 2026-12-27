@@ -406,6 +406,17 @@ def test_a_reply_that_another_grader_lost_has_no_tag_in_this_metric() -> None:
     assert 'expected "yes"  got "no"  now wrong' not in text
 
 
+@pytest.mark.parametrize("lost", ["exact", "second"])
+def test_a_reply_is_now_wrong_if_one_of_two_graders_lost_it(lost: str) -> None:
+    gate = GateUnits(9000, None)
+    metrics = [
+        gated(7500, gate=gate, grader_id=name, wrong=("c-1",)) for name in ("exact", "second")
+    ]
+    changes = (ReplyChange("qa/c-1", Move.WORSE, "a", "b", (lost,)),)
+    (reply,) = replace(result(*metrics), reply_changes=changes).wrong_replies
+    assert (reply.label, reply.now_wrong) == ("qa/c-1", True)
+
+
 def test_a_long_list_of_changed_replies_has_a_count() -> None:
     changes = tuple(ReplyChange(f"qa/n-{n}", Move.OTHER, "a", "b") for n in range(8))
     lines = check_lines(replace(result(gated(10000)), reply_changes=changes))

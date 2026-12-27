@@ -180,6 +180,19 @@ def test_added_cases_show_both_numbers(repo: Path) -> None:
     )
 
 
+def test_added_cases_with_a_weaker_limit_show_both_numbers(repo: Path) -> None:
+    """The section "Gate weakened" shows only the limit, so the warning stays."""
+    config = repo / "evalpin.yaml"
+    text = config.read_text(encoding="utf-8")
+    config.write_text(text.replace("min: 0.1,", "min: 0.05,"), encoding="utf-8")
+    write_cases(repo / "cases/qa.jsonl", FOUR | {"q-5": "ok"})
+    record(repo)
+    assert check(repo) == (
+        0,
+        ["warning: qa/exact-answer: the number of cases changed: base 4, now 5", CASES_CHANGED],
+    )
+
+
 def test_changed_expected_value_shows_the_cases_file(repo: Path) -> None:
     write_cases(repo / "cases/qa.jsonl", dict.fromkeys(FOUR, "ok"))
     record(repo)

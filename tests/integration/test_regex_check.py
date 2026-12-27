@@ -307,6 +307,15 @@ def test_with_a_failed_exact_grader_too_the_expected_text_is_there(project: Path
     assert f"next: {hint} {THEN}" in found["plain"]
 
 
+def test_the_order_of_the_graders_does_not_change_the_facts(project: Path) -> None:
+    graders = (
+        "      - {id: g, type: regex, options: {pattern: '^[a-z]+$'}, gate: {min: 1}}\n"
+        "      - {id: e, type: exact, gate: {min: 1}}\n"
+    )
+    line = '- `qa/q-2`: expected `"Rome"`, got `"Paris"`, does not match the pattern\n'
+    assert line in forms(project, graders)["report"]
+
+
 def test_a_regex_that_passes_is_not_in_the_next_step(project: Path) -> None:
     graders = (
         "      - {id: e, type: exact, gate: {min: 1}}\n"
