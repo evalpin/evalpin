@@ -69,7 +69,9 @@ The output has these parts, in this order:
 
 A script can use the exit code, the line that starts with `result:`, and the
 [JSON report](#json-report). The other lines are for people, and
-they can change in each version.
+they can change in each version. `check` writes the reports and the score file after the line `result:`. If it
+cannot write one of them, the exit code is 2, also if the line has a different code. So if the two disagree,
+use the exit code.
 
 The place of the output sets its form. Each form has the same result and the same last line:
 
@@ -393,7 +395,8 @@ The output has these parts:
 - The last line, for example `result: exit 4 BUDGET_EXCEEDED (3 of 10 recordings written, 3 calls, $0.0004)`.
   The recordings that a stopped run wrote stay. An error goes to stderr. If an error occurs before the
   first part, there is no last line. After `--dry-run` the line is, for example,
-  `result: exit 0 OK (dry run, 10 calls, at most $0.0039 with no retry)`.
+  `result: exit 0 OK (dry run, 10 calls, at most $0.0039 with no retry)`. If there is nothing to record, it is, for
+  example, `result: exit 0 OK (10 recordings are fresh, 0 calls, $0.00)`.
 
 In a terminal with color, one line shows the current call and the cost, and each suite has one row. The
 table with the forms of the output is in [evalpin check](#evalpin-check), and it also applies to `record`.
@@ -700,6 +703,8 @@ HTTP 401, a timeout, or a failed connection, the run stops with exit 5.
 
 - A retry can cost money. An attempt with a 5xx error adds its worst-case cost, because the provider can bill it. An
   attempt with HTTP 429 adds 0.
+- A timeout or a failed connection also adds the worst-case cost of the call. `record` cannot know if the provider got
+  the request.
 - The highest possible cost at the start does not include retries. But the two caps apply to all attempts together.
   `record` looks at them before each wait. If a cap does not permit the next attempt, the run stops at once (exit 4).
 - To turn retries off, set `retries: 0`.
@@ -1208,6 +1213,9 @@ The file [`tests/vectors/request_key_v1.json`](../tests/vectors/request_key_v1.j
 key material with the canonical JSON and the key. The expected values come from the rules below, not
 from evalpin code. The file also has examples that evalpin refuses.
 
+The script [`scripts/make_key_vectors.py`](../scripts/make_key_vectors.py) makes this file again from the rules. It
+uses only the standard library of Python and no evalpin code, so you can read it as a second implementation.
+
 ### Key material
 
 | Field | Type | Content |
@@ -1224,7 +1232,7 @@ from evalpin code. The file also has examples that evalpin refuses.
 | `fake` | Object | Only for `fake`: `default_reply` and `rules`. Each rule has `match` and `reply`. |
 
 The normalized `base_url` has the scheme and the host in lower case. It has no default port (80 for
-`http`, 443 for `https`) and no `/` at the end.
+`http`, 443 for `https`) and no `/` at the end. An IPv6 address keeps its brackets, as in `http://[::1]:8080/v1`.
 
 These values are not in the key material, so a change of them makes no recording stale:
 
