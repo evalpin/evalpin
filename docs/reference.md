@@ -274,7 +274,7 @@ the table are about the report, so they are only in the output, after the result
 |------|-------|
 | ``notice: no base ref; `max_drop` is not checked`` | There is no `--base-ref` and no `GITHUB_BASE_REF`. |
 | ``notice: base ref `<ref>` is the same commit as HEAD; only uncommitted changes are compared`` | For example, the run is on the base branch. |
-| ``warning: no base score file at <path> on <ref>; `max_drop` is not checked`` | The base branch does not use evalpin yet, or the project folder has a new name. |
+| ``warning: no base score file at <path> on <ref>; `max_drop` and a weaker gate are not checked`` | The base branch does not use evalpin yet, or the project folder has a new name. Then nothing shows a limit or a case that the pull request removed. |
 | ``warning: <suite>/<grader>: no base score; `max_drop` is not checked`` | The suite or the grader is new, or it has a new name. |
 | `warning: <suite>/<grader>: grader changed; the scores are not comparable` | The type or the options of the grader changed. `max_drop` does not apply. |
 | `warning: <suite>/<grader>: grader changed (<parts>); the scores are not comparable` | The same for a [judge](#llm-rubric), with the parts that are different, for example `model` or `rubric or scale`, and a new [`pass_at`](#llm-rubric) with its old value. |
@@ -286,7 +286,7 @@ the table are about the report, so they are only in the output, after the result
 | `notice: recordings changed from the base: <list>` | The number and the names of the modified and deleted recordings, and the number of added ones. The report has a section for them. |
 | `notice: the replies on the base are not known (<number>): <names>` | evalpin cannot read these recordings on the base branch, so it cannot compare the replies. |
 | `notice: the replies on the base are not known: <reason>` | `git` cannot read the recordings of the base branch. |
-| `notice: <suite>/<grader>: the replies on the base are not compared: <reason>` | The pattern of a [`regex`](#graders) grader went above a limit on these replies. This grader has no part in the comparison. The result does not change. |
+| `notice: <suite>/<grader>: the replies on the base are not compared: <reason>` | The pattern of a [`regex`](#graders) grader went above a limit on these replies. So these replies are `not compared`, or `now wrong` or `worse grade` if a different grader shows it. The result does not change. |
 | `notice: the grades on the base are not known: <reason>` | `git` cannot read the grades of the base branch. |
 | ``notice: <suite>/<grader>: the judge is a `fake` provider, and not a model`` | The suite uses a live provider, but the grades of this [`llm-rubric`](#llm-rubric) grader are scripted. |
 | `notice: removed: <name>` | The base score file has this suite or grader with no gate, and the config does not have it. With a gate, it is in the section [Gate weakened](#gate-weakened). |
@@ -324,7 +324,7 @@ orphan can hide a removed case.
 If the base branch has an orphan recording and also a missing recording, the section can say that a case is removed
 although no case is removed. It can also miss a removed case.
 
-With no base score file, `check` cannot compare the gates. A warning shows this. With `--suite`, `check` compares
+With no base score file, `check` cannot compare the gates and the cases. A warning shows this. With `--suite`, `check` compares
 the limits and the cases of the selected suites only.
 
 The section does not show each way to a better score. A changed grader, also one with a lower
@@ -340,6 +340,7 @@ compares each reply with the reply on the base branch, and shows the texts that 
 |------|---------|
 | `now wrong` | A grader that is not a judge gives the new reply a worse score than the old reply. |
 | `worse grade` | A [judge](#llm-rubric) gave the new reply a worse grade, and no other grader gives a worse score. |
+| `not compared` | A grader cannot compare the two replies, and no other grader gives a worse score. The new reply can be worse. For example, the judge or the `expected` text changed too. |
 | `same result` | The text is different, but no score changed. |
 | `better grade` | A judge gave the new reply a better grade, and no other score changed. |
 | `now right` | A grader gives the new reply a better score, and no grader gives it a worse score. |

@@ -462,8 +462,9 @@ def _score_changes(
 
     A higher score is better, but not if ``max`` is the only limit of the grader.
 
-    A grader that stops at a limit gives a notice, and it has no part in the comparison. A suite
-    with a stale recording is not in ``metrics``, so its new replies get their scores here.
+    A grader that stops at a limit gives a notice. Then its replies are not compared, and also those
+    of a judge that is not in ``judged``. A suite with a stale recording is not in ``metrics``, so
+    its new replies get their scores here.
     """
     known = {(metric.suite, metric.grader_id): dict(metric.case_scores) for metric in metrics}
     notes: list[Note] = []
@@ -474,6 +475,7 @@ def _score_changes(
     for name, items in suites.items():
         lost: list[list[str]] = [[] for _ in items]
         better = [False] * len(items)
+        judges, unknown = {judge.id for judge in items[0][0].suite.judges}, False
         for config in items[0][0].suite.graders:
             if isinstance(config, LlmRubricGraderConfig):
                 continue  # see ``judged``
@@ -493,6 +495,7 @@ def _score_changes(
                 notes.append(
                     _notice(f"{where}: the replies on the base are not compared: {exc.what}")
                 )
+                unknown = True
                 continue
             for i, (old, new) in enumerate(zip(before_scores, after_scores, strict=True)):
                 change = sign * (new - old)
@@ -503,17 +506,28 @@ def _score_changes(
             points = judged.get(prepared.label, {})
             lower = [grader for grader, delta in points.items() if delta < 0]
             higher = any(delta > 0 for delta in points.values())
-            move = _move(worse=bool(worse), lower=bool(lower), better=up, higher=higher)
+            move = _move(
+                worse=bool(worse),
+                lower=bool(lower),
+                unknown=unknown or not judges <= points.keys(),
+                better=up,
+                higher=higher,
+            )
             result.append(ReplyChange(prepared.label, move, before, after, (*worse, *lower)))
     return result, notes
 
 
-def _move(*, worse: bool, lower: bool, better: bool, higher: bool) -> Move:
-    """Return the first word that applies. A deterministic grader comes before a judge."""
+def _move(*, worse: bool, lower: bool, unknown: bool, better: bool, higher: bool) -> Move:
+    """Return the first word that applies. A deterministic grader comes before a judge.
+
+    With ``unknown``, a grader did not compare the replies, so a score can be worse.
+    """
     if worse:
         return Move.WORSE
     if lower:
         return Move.WORSE_GRADE
+    if unknown:
+        return Move.NOT_COMPARED
     if better:
         return Move.BETTER
     return Move.BETTER_GRADE if higher else Move.OTHER

@@ -102,7 +102,7 @@ def test_a_new_reply_has_the_change_in_points_for_its_case(
     found = compare(tmp_path, COMMIT, now, now[:2])
     change = GradeChange("qa/q-1.tone", GradeCause.NEW_REPLY, 3, grade(1))
     assert found.review == GradeReview((change,), files=2)
-    assert found.new_replies == {"qa/q-1": {"tone": -2}}
+    assert found.new_replies == {"qa/q-1": {"tone": -2}, "qa/q-2": {"tone": 0}}
 
 
 def test_a_new_id_finds_the_same_request(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

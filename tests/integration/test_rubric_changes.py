@@ -358,7 +358,62 @@ def test_a_new_expected_text_and_a_new_reply_are_not_comparable(
     project.cases["q-1"] = Case(5, "Hi.")
     lines = project.lines()
     assert part(lines)[1] == "1 grade has nothing to compare"
-    assert "1 reply changed from origin/main: 1 same result" in lines
+    assert "1 reply changed from origin/main: 1 not compared" in lines
+
+
+EXACT = """      - id: same
+        type: contains
+"""
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "points", "move"),
+    [
+        ("Hello.", "Hi.", 2, "not compared"),  # it can be worse, and nothing shows it
+        ("Hello.", "yes", 5, "not compared"),  # better for `contains`, but not known for the judge
+        ("yes", "Hi.", 5, "now wrong"),  # one worse score is sufficient
+    ],
+)
+def test_with_a_new_judge_a_new_reply_is_not_compared(
+    repo: Callable[..., Repo], before: str, after: str, points: int, move: str
+) -> None:
+    config = CONFIG + EXACT
+    project = repo({"q-1": Case(5, before)}, expected="yes", config=config)
+    project.config = config.replace("model: judge-1", "model: judge-2")
+    project.cases["q-1"] = Case(points, after)
+    result = project.result()
+    assert [change.move.value for change in result.reply_changes] == [move]
+    texts = [plain_lines(result), log_lines(result), terminal_lines(result, 100)]
+    pages = ["\n".join(lines) for lines in texts] + [report.render(result).decode("utf-8")]
+    for text in pages:
+        assert f"1 {move}" in text
+        assert "same result" not in text
+
+
+@pytest.mark.parametrize(
+    ("points", "move"), [(3, "not compared"), (5, "not compared"), (1, "worse grade")]
+)
+@pytest.mark.parametrize("on_base", [False, True])
+def test_one_changed_judge_of_two_is_sufficient(
+    repo: Callable[..., Repo], points: int, move: str, on_base: bool
+) -> None:
+    """The first judge is the same. The second one is new on this branch, or it has new params."""
+    judge = CONFIG[CONFIG.index("      - id: tone") :].replace("id: tone", "id: style")
+    project = repo({"q-1": Case(3)}, config=CONFIG + judge if on_base else CONFIG)
+    project.config = CONFIG + judge.replace("temperature: 0", "temperature: 1")
+    project.cases["q-1"] = Case(points, "Hi.")
+    assert [x.move.value for x in project.result().reply_changes] == [move]
+
+
+def test_with_a_missing_grade_on_the_base_a_new_reply_is_not_compared(
+    repo: Callable[..., Repo],
+) -> None:
+    project = repo({"q-1": Case(5), "q-2": Case(3)})
+    (project.root / ".evalpin/recordings/qa/q-1.tone.json").unlink()
+    project.commit()
+    project.cases = {"q-1": Case(2, "Hi."), "q-2": Case(3, "Hi.")}
+    moves = {x.label: x.move.value for x in project.result().reply_changes}
+    assert moves == {"qa/q-1": "not compared", "qa/q-2": "same result"}
 
 
 def test_a_new_question_and_a_new_reply_are_compared(repo: Callable[..., Repo]) -> None:

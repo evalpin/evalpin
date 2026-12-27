@@ -253,7 +253,7 @@ def test_missing_base_file_warning_text_is_exact() -> None:
     text = missing_base_file_warning("examples/quickstart/.evalpin/scores.json", "origin/main")
     assert text == (
         "no base score file at examples/quickstart/.evalpin/scores.json on origin/main;"
-        " `max_drop` is not checked"
+        " `max_drop` and a weaker gate are not checked"
     )
 
 
