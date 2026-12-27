@@ -158,6 +158,8 @@ source = ["evalpin"]
 omit = ["*/evalpin/__main__.py"]
 
 [tool.coverage.report]
+# With no precision, 89.5 becomes 90 before the comparison, and the gate passes.
+precision = 2
 fail_under = 90
 show_missing = true
 skip_covered = false
