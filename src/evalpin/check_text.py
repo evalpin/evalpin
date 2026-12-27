@@ -15,7 +15,16 @@ from typing import Final
 
 from evalpin import scorefile
 from evalpin.baseref import ChangedRecording
-from evalpin.check_result import CheckResult, Move, StaleRecording, SuiteResult
+from evalpin.check_result import (
+    CheckResult,
+    GradeCause,
+    GradeChange,
+    JudgeGrade,
+    Move,
+    ReplyChange,
+    StaleRecording,
+    SuiteResult,
+)
 from evalpin.config import one_line
 from evalpin.errors import exit_code, redact
 from evalpin.recordings import EDITED_BY_HAND
@@ -25,6 +34,7 @@ from evalpin.stale import Change, DiffLine, DiffMark, crop, diff_lines, escape
 MAX_NAMES: Final = 20
 MAX_WRONG: Final = 5
 MAX_REPLY: Final = 60
+MAX_REASON: Final = 120
 # A change of a prompt that holds the text of the case gives a different diff for each case. More
 # blocks than this, of one suite and with the same changed fields, become one block.
 MAX_BLOCKS: Final = 3
@@ -33,6 +43,8 @@ GATE_HINT: Final = (
     "Correct the prompt, the model settings, or a wrong `expected` text. "
     "Then run `evalpin record`, and commit the files in .evalpin/."
 )
+
+GRADE_HINT: Final = "`check` cannot find an edited grade. To check them, run `evalpin record --all` in a trusted place."
 
 _STATUS_WIDTH: Final = 5
 _WIDE_NAME: Final = 38  # a longer name of a metric gets its own line
@@ -91,6 +103,7 @@ def check_lines(result: CheckResult) -> list[str]:
         # What stops the check comes first. A PASS must not be the first word of a red run.
         parts = [*parts[1:], parts[0]]
     parts.append(_reply_part(result))
+    parts.append(_grade_part(result))
     parts.append(_not_scored(result))
     parts.append(note_lines(result))
     if (step := next_step(result)) is not None:
@@ -200,6 +213,8 @@ def failed_rules(item: GatedMetric, base_ref: str | None) -> list[str]:
 
 def _wrong_lines(result: CheckResult, suite: SuiteResult, item: GatedMetric) -> list[str]:
     """Return the first replies with the score 0, each with the expected text."""
+    if item.metric.grader_id in suite.grades:
+        return _low_lines(result, suite, item)
     wrong = result.wrong_cases(item)
     lost = result.lost_cases(item)
     if not wrong:
@@ -220,6 +235,35 @@ def _wrong_lines(result: CheckResult, suite: SuiteResult, item: GatedMetric) -> 
     return lines
 
 
+def _low_lines(result: CheckResult, suite: SuiteResult, item: GatedMetric) -> list[str]:
+    """Return the lowest grades of a judge, each with its reason and the reply."""
+    low = result.low_grades_of(suite, item)
+    if not low:
+        return []
+    total = count(item.metric.case_count, "grade")
+    lines = [f"{len(low)} of {total} {'is' if len(low) == 1 else 'are'} below the best score:"]
+    shown = low[:MAX_WRONG]
+    names = [grade.label.removeprefix(f"{suite.name}/").partition(".")[0] for grade in shown]
+    width = max(map(len, names))
+    for name, found in zip(names, shown, strict=True):
+        move = f"  {Move.LOWER}" if found.lower else ""
+        texts = f"{grade_text(found.grade)}{reason_text(found.grade)}  got {quoted(found.reply)}"
+        lines.append(f"  {name:<{width}}  {texts}{move}")
+    if len(low) > len(shown):
+        lines.append(f"  and {len(low) - len(shown)} more")
+    return lines
+
+
+def grade_text(grade: JudgeGrade) -> str:
+    """Return the points and the scale: ``2/5``."""
+    return f"{grade.points}/{grade.scale}"
+
+
+def reason_text(grade: JudgeGrade) -> str:
+    """Return the reason of the judge in quotes, with two spaces before it, or no text."""
+    return "" if grade.reason is None else f"  {quoted(grade.reason, MAX_REASON)}"
+
+
 def moves_text(result: CheckResult) -> str:
     """Return ``3 replies changed from origin/main: 1 now wrong, 2 same result``, or no text."""
     if not result.reply_changes:
@@ -234,6 +278,11 @@ def move_counts(result: CheckResult) -> str:
     return ", ".join(f"{n} {move}" for n, move in counts if n)
 
 
+def move_width(changes: Sequence[ReplyChange]) -> int:
+    """Return the width of the column with the move. The words for a grade are longer."""
+    return max(len(Move.OTHER), *(len(change.move) for change in changes), 0)
+
+
 def _reply_part(result: CheckResult) -> list[str]:
     """Return the changed replies. A gate can pass although a good reply is wrong now."""
     if not result.reply_changes:
@@ -242,19 +291,72 @@ def _reply_part(result: CheckResult) -> list[str]:
     others = result.other_reply_changes
     shown = others[:MAX_WRONG]
     width = max((len(change.label) for change in shown), default=0)
+    moves = move_width(shown)
     for change in shown:
         texts = f"was {quoted(change.before)}  now {quoted(change.after)}"
-        lines.append(f"       {change.move:<11}  {change.label:<{width}}  {texts}")
+        lines.append(f"       {change.move:<{moves}}  {change.label:<{width}}  {texts}")
     if len(others) > len(shown):
         lines.append(f"       and {len(others) - len(shown)} more")
     return lines
 
 
-def quoted(text: str) -> str:
+def grades_title(result: CheckResult) -> str:
+    """Return ``3 grades are different from origin/main``, or no text."""
+    if not (files := result.grades.files):
+        return ""
+    are = "grade is" if files == 1 else "grades are"
+    return f"{files} {are} different from {result.base_ref}"
+
+
+def grade_totals(result: CheckResult) -> list[str]:
+    """Return a line for each kind of a changed grade. No limit of a list can hide a kind."""
+    review = result.grades
+    lines: list[str] = []
+    for cause in GradeCause:
+        found = [change.delta for change in review.changes if change.cause is cause]
+        if found:
+            higher = sum(delta > 0 for delta in found)
+            numbers = [(higher, "higher"), (len(found) - higher, "lower")]
+            text = ", ".join(f"{n} {word}" for n, word in numbers if n)
+            which = "the" if cause is GradeCause.SAME_REQUEST else "a"
+            lines.append(f"{count(len(found), 'grade')} changed with {which} {cause}: {text}")
+    if n := review.not_compared:
+        lines.append(f"{n} {'grade has' if n == 1 else 'grades have'} nothing to compare")
+    if n := review.files - len(review.changes) - review.not_compared:
+        lines.append(f"{n} {'grade has' if n == 1 else 'grades have'} the same points as before")
+    return lines
+
+
+def grade_move(change: GradeChange) -> str:
+    return "higher" if change.delta > 0 else "lower"
+
+
+def change_text(change: GradeChange) -> str:
+    """Return ``was 2/5  now 5/5``."""
+    return f"was {change.before}/{change.after.scale}  now {grade_text(change.after)}"
+
+
+def _grade_part(result: CheckResult) -> list[str]:
+    """Return the grades of the judges that are not those of the base."""
+    if not (title := grades_title(result)):
+        return []
+    lines = [title, *(f"       {line}" for line in grade_totals(result)), f"       {GRADE_HINT}"]
+    changes = result.grades.changes
+    shown = changes[:MAX_WRONG]
+    width = max((len(change.label) for change in shown), default=0)
+    for change in shown:
+        start = f"       {grade_move(change):<6}  {change.label:<{width}}  {change_text(change)}"
+        lines.append(f"{start}  {change.cause}{reason_text(change.after)}")
+    if len(changes) > len(shown):
+        lines.append(f"       and {len(changes) - len(shown)} more")
+    return lines
+
+
+def quoted(text: str, limit: int = MAX_REPLY) -> str:
     """Return a short form of a reply in quotes, so that an empty reply is visible."""
     text = redact(text)
-    shown = escape(text[: MAX_REPLY + 1], at_end=False)
-    return f'"{shown}"' if len(shown) <= MAX_REPLY else f'"{shown[: MAX_REPLY - 3]}..."'
+    shown = escape(text[: limit + 1], at_end=False)
+    return f'"{shown}"' if len(shown) <= limit else f'"{shown[: limit - 3]}..."'
 
 
 def _not_scored(result: CheckResult) -> list[str]:

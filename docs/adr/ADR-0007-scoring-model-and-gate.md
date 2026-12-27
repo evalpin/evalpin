@@ -54,13 +54,12 @@ Bad:
 - In a very large suite, the rounding can hide a wrong reply. With 20,000 cases, one wrong reply gives the
   score 1.0000.
 - A pull request that changes a grader has a weaker gate, because `max_drop` does not apply.
-- `exact` and `contains` can measure only simple replies.
+- `exact`, `contains`, and `regex` can measure only simple replies.
 
 ## State on 2026-12-20
 
-- The decision is in the code for `exact`, `contains`, `min`, and `max_drop`.
+- The decision is in the code for `exact`, `contains`, `regex`, `min`, and `max_drop`.
 - These parts of the first text are planned:
-  - the `regex` grader ([#93](https://github.com/evalpin/evalpin/issues/93))
   - a grader that calls a model ([#60](https://github.com/evalpin/evalpin/issues/60))
   - an upper limit `max` for a score ([#88](https://github.com/evalpin/evalpin/issues/88))
   - a list of weaker gates in the report ([#59](https://github.com/evalpin/evalpin/issues/59))
