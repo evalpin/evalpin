@@ -80,7 +80,7 @@ DOWN: Final = ProviderFailure(
     fix="Run record again to continue with the missing cases.",
 )
 CAP: Final = BudgetExceeded(
-    "the call cap is reached", why="the run made 1 of 1 calls", fix="Go on."
+    "the call cap is reached", why="The run made 1 of 1 calls", fix="Go on."
 )
 
 
@@ -174,7 +174,7 @@ def test_a_stopped_run_shows_each_suite_and_the_cost_of_the_failed_call() -> Non
 
 def test_the_error_is_one_plain_line_if_stderr_is_not_a_terminal() -> None:
     assert terminal([], stderr=False).error_lines(CAP) == [
-        "error: the call cap is reached. the run made 1 of 1 calls. Go on."
+        "error: the call cap is reached. The run made 1 of 1 calls. Go on."
     ]
 
 
@@ -262,7 +262,7 @@ def test_a_run_with_no_call_has_no_plan_and_no_next_step() -> None:
     assert words("".join(parts)) == [
         "✓ DONE  Each recording is fresh. No call was necessary.",
         "score  qa/exact  1.0000",
-        "result: exit 0 OK (0 of 0 recordings written, 0 calls, $0.00)",
+        "result: exit 0 OK (4 recordings are fresh, 0 calls, $0.00)",
     ]
 
 

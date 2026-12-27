@@ -121,7 +121,7 @@ def test_a_call_cap_below_the_number_of_cases_stops_before_the_first_call(
     assert set(replies(tmp_path).values()) == {"old"}
     captured = capsys.readouterr()
     assert captured.err == (
-        "error: the call cap is too low for --all. the run needs 6 calls, and the cap is 5. "
+        "error: the call cap is too low for --all. The run needs 6 calls, and the cap is 5. "
         "Raise --max-calls, or use --suite to record fewer suites.\n"
     )
     assert captured.out.splitlines()[-1] == (

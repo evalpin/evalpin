@@ -154,7 +154,7 @@ def test_the_spend_cap_holds_for_all_attempts_together(
     assert len(waits) == attempts - 1  # no wait before a stop
     assert info.value.what == "the spend cap is reached"
     assert info.value.why is not None
-    assert info.value.why.startswith("HTTP 500 from 127.0.0.1: no; spent $")
+    assert info.value.why.startswith("HTTP 500 from 127.0.0.1: no; the run spent $")
     calls = "1 call" if attempts == 1 else f"{attempts} calls"
     assert f"(0 of 1 recording written, {calls}, " in lines[-1]
 
