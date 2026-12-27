@@ -29,7 +29,7 @@ from evalpin.messages import ProviderRequest
 from evalpin.paths import score_file_path
 from evalpin.providers import build_provider
 from evalpin.recordings import make_recording, write_recording
-from evalpin.run_check import RECORD_HINT, evaluate, prepare, run_check
+from evalpin.run_check import RECORD_HINT, WRITE_HINT, evaluate, prepare, run_check
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -517,7 +517,7 @@ def test_score_file_that_does_not_match(tmp_path: Path) -> None:
         "",
         NO_BASE_REF,
         "",
-        NEXT,
+        f"next: {WRITE_HINT}",
         "",
         "result: exit 3 STALE (score file mismatch)",
     ]

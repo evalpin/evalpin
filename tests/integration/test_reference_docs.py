@@ -346,13 +346,16 @@ def test_each_notice_is_on_the_page_and_each_row_is_real(
         identity = ("-c", "user.name=Test", "-c", "user.email=test@example.invalid")
         subprocess.run(["git", *identity, *argv], cwd=root, check=True, capture_output=True)  # noqa: S603, S607
 
-    def check(*suites: str, base: str | None = "HEAD", summary: str = "") -> None:
+    def check(
+        *suites: str, base: str | None = "HEAD", summary: str = "", write: bool = False
+    ) -> None:
         environ = {"GITHUB_STEP_SUMMARY": summary}
         run_check(
             config=path,
             suites=suites,
             base_ref=base,
             report_md=None,
+            write_scores=write,
             emit=lines.append,
             environ=environ,
         )
@@ -406,6 +409,15 @@ def test_each_notice_is_on_the_page_and_each_row_is_real(
     git("commit", "-q", "-m", "judge")
     set_models("new-1", "new-2")
     check()  # two models, and not the one of the base
+    gated = judged.replace("{rubric: Polite.}}", "{rubric: Polite.}, gate: {min: 0.1}}")
+    assert gated != judged
+    path.write_text(gated, encoding="utf-8")
+    check(write=True)  # the file gets the gate
+    kept = grades[0].read_bytes()
+    grades[0].unlink()
+    check(base=None, write=True)  # the suite has no new scores
+    grades[0].write_bytes(kept)
+    path.write_text(judged, encoding="utf-8")
     path.write_text(judged.replace("Hello", "Hi").replace("j-1", "j-2"), encoding="utf-8")
     assert cli.main(["record", "--config", str(path)]) == 0
     check()  # the judge and the replies changed together

@@ -48,7 +48,7 @@ from evalpin.ledger import (
     worst_case_cost,
 )
 from evalpin.messages import JsonValue, Message, ProviderRequest, ProviderResponse, Usage
-from evalpin.paths import link_in_checkout, refuse_symlinks, score_file_path
+from evalpin.paths import cannot_write, refuse_link_to_config, refuse_symlinks, score_file_path
 from evalpin.record_events import (
     CallDone,
     CallFailed,
@@ -73,12 +73,15 @@ from evalpin.recordings import (
     write_recording,
 )
 from evalpin.run_check import (
+    GRADE_FIX,
     PreparedCase,
     PreparedGrade,
     evaluate,
     evaluate_grade,
     prepare,
     prepare_grades,
+    score_file_name,
+    write_scores,
 )
 from evalpin.scoring import MetricScore
 
@@ -251,14 +254,6 @@ def _check_requests(planned: Sequence[_PlannedCall]) -> None:
         ensure_no_secret(f"{call.display}\n{text}", where=call.display)
 
 
-def _cannot_write(what: str, exc: OSError) -> UsageError:
-    return UsageError(
-        f"cannot write the {what}",
-        why=exc.strerror or type(exc).__name__,
-        fix="Check the permissions and the free space of the folder.",
-    )
-
-
 def _probe_write(path: Path, what: str) -> None:
     """Raise if the file cannot be written. Create its folder, and leave no file."""
     try:
@@ -268,7 +263,7 @@ def _probe_write(path: Path, what: str) -> None:
         if path.is_dir():
             raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR))
     except OSError as exc:
-        raise _cannot_write(what, exc) from None
+        raise cannot_write(what, exc) from None
 
 
 def _live_rules(
@@ -353,17 +348,6 @@ def _live_providers(planned: Sequence[_PlannedCall]) -> list[LiveProvider]:
             name = call.provider_id
             found.setdefault(name, LiveProvider(name, host, _key_field(name)))
     return list(found.values())
-
-
-def _refuse_link_to_config(config: Path) -> None:
-    """Raise if a pull request can decide in which folder ``record`` writes."""
-    link = link_in_checkout(config.parent)
-    if link is not None:
-        raise UsageError(
-            f"cannot record with the config {config.as_posix()}",
-            why=f"{link.as_posix()} is a symbolic link, and a pull request can add such a link",
-            fix="Use a path with no link.",
-        )
 
 
 def _request(
@@ -498,11 +482,6 @@ def _changed(plan: _Plan, path: Path) -> UsageError:
     return UsageError(f"the recording {name} changed during the run", fix="Run record again.")
 
 
-def _score_file_name(plan: _Plan) -> str:
-    root = plan.project.loaded.root
-    return f"score file {score_file_path(root).relative_to(root).as_posix()}"
-
-
 def _finish(plan: _Plan, old: scorefile.ScoreFile | None, emit: _Emit) -> None:
     """Write the score file if a compared field changed, then emit the scores."""
     metrics = _score(plan)
@@ -511,11 +490,7 @@ def _finish(plan: _Plan, old: scorefile.ScoreFile | None, emit: _Emit) -> None:
         scorefile.from_metrics(metrics),
         config_suites=[suite.name for suite in plan.project.loaded.config.suites],
     )
-    try:
-        changed = scorefile.write_if_changed(score_file_path(plan.project.loaded.root), new)
-    except OSError as exc:
-        raise _cannot_write(_score_file_name(plan), exc) from None
-    emit(Scored(metrics, changed))
+    emit(Scored(metrics, write_scores(plan.project.loaded.root, new)))
 
 
 def _stop_error(
@@ -633,7 +608,7 @@ def _call(
     try:
         write_recording(call.path, recording)
     except OSError as exc:
-        raise _cannot_write(f"recording {call.display}", exc) from None
+        raise cannot_write(f"recording {call.display}", exc) from None
     return _Answer(response.text, response.usage, cost, problem)
 
 
@@ -724,7 +699,7 @@ def run_record(
         raise CliUsageError("--max-cost must be more than 0", fix="Use a number above 0.")
     if max_calls is not None and max_calls < 1:
         raise CliUsageError("--max-calls must be at least 1", fix="Use a number of 1 or more.")
-    _refuse_link_to_config(config)
+    refuse_link_to_config(config, "record")
     plan = _plan(config, suites, environ, replace_all=replace_all)
     planned = plan.all
     live = plan.project.loaded.config.live
@@ -777,7 +752,9 @@ def run_record(
     if planned:
         for call in planned:
             _probe_write(call.path, f"recording {call.display}")
-        _probe_write(score_file_path(plan.project.loaded.root), _score_file_name(plan))
+        _probe_write(
+            score_file_path(plan.project.loaded.root), score_file_name(plan.project.loaded.root)
+        )
     emit(event)
     written = _call_all(plan, ledger, environ, emit) if planned else 0
     _finish(plan, old_scores, emit)
@@ -912,7 +889,7 @@ def _no_valid_grades(
         cause=cause,
         why=f"grades {path_list(invalid)}; the last problem: {cause.problem}",
         fix=(
-            "Raise max_tokens of the grader, change the rubric, or remove the case. "
+            f"{GRADE_FIX} "
             f"Then run record again{' without --all' if plan.replace_all else ''}. "
             "It asks for these grades again, and you pay for each answer."
         ),
