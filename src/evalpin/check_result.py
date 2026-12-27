@@ -11,8 +11,7 @@ from enum import StrEnum
 
 from evalpin.baseref import ChangedRecording
 from evalpin.errors import Findings
-from evalpin.report import UnscoredMetric
-from evalpin.scoring import GatedMetric
+from evalpin.scoring import GatedMetric, UnscoredMetric
 from evalpin.stale import Change
 
 

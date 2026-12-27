@@ -7,11 +7,17 @@ import socket
 from typing import TYPE_CHECKING, Any, Final
 
 import pytest
+from hypothesis import settings
 
 from evalpin.errors import clear_secrets
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
+
+# On a busy computer, one example can take longer than the default limit of 200 ms. Everything else
+# stays as it is in the active profile, which is "ci" on a CI runner. Each settings() inherits this.
+settings.register_profile("evalpin", settings(), deadline=None)
+settings.load_profile("evalpin")
 
 
 @pytest.fixture(autouse=True)

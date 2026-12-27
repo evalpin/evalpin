@@ -92,6 +92,15 @@ class MetricScore:
     case_scores: tuple[tuple[str, Fraction], ...]
 
 
+@dataclass(frozen=True, slots=True)
+class UnscoredMetric:
+    """A metric with no score, because a recording of its suite is stale or missing."""
+
+    suite: str
+    grader_id: str
+    gate: GateUnits | None
+
+
 def gate_units(gate: Gate | None) -> GateUnits | None:
     """Convert a gate. Return ``None`` for no gate or a gate with no key set."""
     if gate is None or (gate.min is None and gate.max_drop is None):
