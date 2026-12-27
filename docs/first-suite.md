@@ -3,7 +3,11 @@
 This page starts with an empty folder and ends with a check that protects your own prompt. You need an API key of a
 provider with an OpenAI-compatible API. For an example with no key, use the [quickstart](../README.md#quickstart).
 
-> Version 0.1.0 of evalpin does not have `record --dry-run`. The page describes the `main` branch.
+Install evalpin with [`uv`](https://docs.astral.sh/uv/): `uv tool install evalpin`. The
+[quickstart](../README.md#quickstart) has a different way, and the solution if your shell does not find the command.
+
+> Version 0.1.0 of evalpin does not have `record --dry-run`, and it prints different text. With this version, go from
+> step 3 to step 5. The page describes the `main` branch.
 
 CI runs the commands of this page with a local server in the place of the provider. So the replies on this page are
 scripted. The replies, the tokens, and the costs of your model are different.
@@ -81,10 +85,11 @@ suites:
 - For a different provider, change `base_url`, and put its host in the environment variable
   [`EVALPIN_ALLOWED_HOSTS`](reference.md#providers).
 - The output limit has two names. The example uses `max_completion_tokens`, because some models of OpenAI
-  [refuse `max_tokens`](reference.md#params). A different provider can know only `max_tokens`. Then
-  use that name.
+  [refuse `max_tokens`](reference.md#params). A different provider can know only `max_tokens`. Look in the docs of
+  your provider before the first call: a provider can ignore a name that it does not know, and then the spend cap does
+  not hold.
 - The limit includes the tokens that a model uses to think. If it is too low, the reply can be empty, and you pay
-  for the call. For such a model, OpenAI
+  for the call. `check` then shows a notice with `finish_reason`. For such a model, OpenAI
   [recommends](https://developers.openai.com/api/docs/guides/reasoning#allocating-space-for-reasoning) 25,000 tokens or
   more at the start. A higher limit also gives a higher worst-case cost, so you can need a higher `max_cost_usd`.
 
@@ -208,7 +213,8 @@ project: a reviewer sees each changed reply as a diff.
 
 Then do these steps:
 
-1. Copy the workflow from the [CI recipe](ci-recipe.md). It runs `evalpin check` for each pull request.
+1. Copy the workflow from the [CI recipe](ci-recipe.md). It runs `evalpin check` for each pull request. If your files are
+   in a folder of the repository, add `--config <folder>/evalpin.yaml` to the command.
 2. Add cases. Each wrong reply that a user finds is a good new case.
 3. With 20 cases or more, add `max_drop` to the gate. See
    [Choose `min` and `max_drop`](how-it-works.md#choose-min-and-max_drop).

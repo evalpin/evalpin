@@ -259,9 +259,11 @@ live:
 ```
 
 In the suite, set `provider: openai`, `model: your-model`, and `params: {max_completion_tokens: 2000}`.
-Replace `your-model` with the name of a model of your provider, in the suite and in `prices`. If your
-provider does not know `max_completion_tokens`, use `max_tokens`. Put your API key in the environment
-variable `OPENAI_API_KEY`. Then run `evalpin record`.
+Replace `your-model` with the name of a model of your provider, in the suite and in `prices`. Put your
+API key in the environment variable `OPENAI_API_KEY`. Then run `evalpin record`.
+
+Some providers know only `max_tokens`. Look in the docs of your provider before the first call: a
+provider can ignore a name that it does not know, and then the spend cap does not hold.
 
 - `record` calculates the worst-case cost before the first call. If it is above the cap, `record`
   makes no call and exits with 4.

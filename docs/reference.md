@@ -730,7 +730,8 @@ it does for the [request key](#canonical-json).
 - `max_tokens` and `max_completion_tokens` are two names for the output limit. Your provider decides which one it
   accepts. OpenAI [says](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create/)
   that `max_tokens` is deprecated, and that some of its models that think before they answer refuse it. A
-  different provider can know only `max_tokens`.
+  different provider can know only `max_tokens`. Look in the docs of your provider before the first call: a provider
+  can ignore a name that it does not know, and then the spend cap does not hold.
 - With `max_completion_tokens`, the limit of OpenAI includes the tokens that a model uses to think. If the limit is too
   low, the reply can be empty, and you pay for the call.
 - Some models that think refuse `temperature` and `top_p` (HTTP 400). Then remove them.
