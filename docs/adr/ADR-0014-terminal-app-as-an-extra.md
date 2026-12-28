@@ -33,7 +33,8 @@ Most installations of evalpin run in CI. They must not get more packages for an 
    ([ADR-0008](ADR-0008-spend-cap-for-live-runs.md)). The app first shows the number of calls, the highest cost, and
    the host. If a judge must grade new replies, the cost is an estimate, and the app says so. Then it waits for the
    key `y`. The keys `enter` and `r` never start a call.
-9. A user can stop a run after the current call. The recordings of the complete calls stay, as in `record`.
+9. A user can stop a run after the current call. The recordings of the complete calls stay, as in `record`. To
+   continue is a new run: the app asks again, with the new number of calls and the new cost, and waits for `y`.
 10. Each text of a project goes through the same function as in the output of `check` before the app shows it. The
     function hides known API keys and makes control characters visible. Textual does not do this [1].
 11. The app ignores the variables of Textual that press keys, write a log, or load a different driver. If not, a
