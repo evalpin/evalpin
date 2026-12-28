@@ -976,7 +976,13 @@ def test_a_project_folder_with_a_name_that_is_not_utf_8(repo: Path) -> None:
     base = _base(repo, folder)
     assert os.fsencode(base.prefix) == b"caf\xe9/"
     assert baseref.read_base_score_file(folder, base).content == b"scores"
-    assert baseref.list_base_folder(folder, base, ".evalpin/recordings/qa") == ["a.json"]
+    recordings = ".evalpin/recordings/qa"
+    assert baseref.list_base_folder(folder, base, recordings) == ["a.json"]
+    assert baseref.read_base_folder(folder, base, recordings, lambda _name: True) == {
+        "a.json": b"a"
+    }
+    file = f"{recordings}/a.json"
+    assert baseref.read_base_files(folder, base, [file]) == {file: b"a"}
 
 
 def test_no_base_file_starts_no_git(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
