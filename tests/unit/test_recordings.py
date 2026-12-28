@@ -392,6 +392,7 @@ def bad_variants() -> list[tuple[str, bytes]]:
             ).encode(),
         ),
         ("nan", good.replace("0.0000086", "NaN").encode()),
+        ("nan-in-the-request", good.replace('"temperature": 0', '"temperature": NaN').encode()),
         ("infinity", good.replace("0.0000086", "Infinity").encode()),
         ("bad-request-key-pattern", good.replace(REAL_KEY, "sha256:XYZ").encode()),
         ("uppercase-hex-key", good.replace(REAL_KEY, "sha256:" + "A" * 64).encode()),
