@@ -23,7 +23,7 @@ from evalpin.recordings import make_recording, write_recording
 from evalpin.run_check import evaluate, prepare, run_check
 
 SUB = "examples/quickstart"
-NO_BASE_REF = "notice: no base ref; only `min` is checked"
+NO_BASE_REF = "notice: no base ref; `max_drop` is not checked"
 CASES_CHANGED = "notice: cases file changed: cases.jsonl"  # write_project changes `expected`
 TABLE = " " * 24 + "score   base    needs   min     max_drop"
 DROP = "       over max_drop: dropped 0.1000 from origin/main, the limit is 0.0500"
@@ -321,7 +321,8 @@ def test_base_ref_with_no_score_file_has_a_warning(tmp_path: Path, minimum: str,
     assert exit_code(findings) == code
     assert "       max_drop 0.0500 is not checked: no base score" in lines
     assert [line for line in lines if line.startswith("warning: ")] == [
-        "warning: no base score file at .evalpin/scores.json on origin/main; only `min` is checked"
+        "warning: no base score file at .evalpin/scores.json on origin/main; "
+        "`max_drop` and a weaker gate are not checked"
     ]
 
 
@@ -345,7 +346,7 @@ def test_no_base_ref_has_a_notice_and_runs_no_git(
     ]
 
 
-def test_removed_suite_and_metric_have_a_notice(tmp_path: Path) -> None:
+def test_removed_suite_and_metric_with_no_gate_have_a_notice(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     two = suite("", "a")[:-1] + ", " + suite("", "b")[1:]
     write_project(repo, {"qa": two, "tone": suite("")})
@@ -371,7 +372,7 @@ def test_suite_flag_compares_only_the_selected_suite(tmp_path: Path) -> None:
     findings, lines = check(config, "tone")
     assert exit_code(findings) == 0
     assert [line for line in lines if "qa" in line or "old" in line] == [
-        "notice: removed: old",
+        "       old: the suite is removed",
         "notice: 1 of 2 suites checked; not checked (1): qa",
     ]
     assert exit_code(check(config)[0]) == 1
@@ -422,7 +423,7 @@ def test_missing_file_in_a_subfolder_names_the_full_path(tmp_path: Path) -> None
     _, lines = check(write_project(repo / SUB, {"qa": suite()}))
     assert (
         f"warning: no base score file at {SUB}/.evalpin/scores.json on origin/main; "
-        "only `min` is checked"
+        "`max_drop` and a weaker gate are not checked"
     ) in lines
 
 

@@ -89,7 +89,7 @@ command of the message in a step before `check`.
 ### Merge queue
 
 GitHub sets `GITHUB_BASE_REF` only for the events of a pull request. In a merge queue, the variable is
-empty. Then `check` applies only `min`, and it prints `notice: no base ref`. So give the base commit
+empty. Then `check` does not apply `max_drop`, and it prints `notice: no base ref`. So give the base commit
 yourself. Make two changes in the workflow:
 
 1. Replace the line `on: pull_request` with this text:
@@ -126,7 +126,7 @@ In these conditions, GitHub can show a green check when you expect a failure.
 |-----------|--------|------------|
 | A pipe, such as `evalpin check \| tee log.txt` | The default shell of a `run` step gives the exit code of `tee`. The job is green. | Use `--report-md`. If you must use a pipe, add `shell: bash` to the step. This sets `pipefail`. |
 | `python -m evalpin check` | Python can load a file of the pull request, such as `pydantic.py`, in place of the installed package. | Use the command `evalpin` or `uvx`. |
-| The pull request renames the folder of `evalpin.yaml` | The base branch has no score file at the new path. `check` applies only `min` and prints a warning. | Rename the folder in a separate pull request that changes no prompt, case, or recording. |
+| The pull request renames the folder of `evalpin.yaml` | The base branch has no score file at the new path. `check` does not apply `max_drop` and prints a warning. | Rename the folder in a separate pull request that changes no prompt, case, or recording. |
 | `.evalpin/` is a git submodule | The base branch never has a score file at this path. Each run has the same warning, and `max_drop` never applies. | Commit `.evalpin/` in the repository of `evalpin.yaml`. |
 | The cases are in a git submodule | The default checkout gets no submodules, and `check` exits with 2. If you set `submodules: true`, a different commit of the submodule gives no line `cases file changed`. | Keep the cases in the repository of `evalpin.yaml`. If you cannot, read the diff of the submodule. |
 | The full project is in a git submodule | `origin/main` is the branch of the submodule, not of the parent repository. There is no warning. | Run `check` in the pull requests of the submodule repository. |

@@ -15,7 +15,7 @@ from evalpin.paths import recording_path, score_file_path
 from evalpin.record_events import CallsEnded, RecordEvent
 from evalpin.record_text import RecordOutput
 from evalpin.run_check import Evaluation, evaluate
-from evalpin.run_record import RecordResult, run_record
+from evalpin.run_record import run_record
 
 _RULES = {"q-1": "one", "q-2": "two", "q-3": "three"}
 _NO_CALLS = "result: exit 0 OK (4 recordings are fresh, 0 calls, $0.00)"
@@ -39,11 +39,12 @@ def make_project(root: Path, *suites: str, gate: str = "{min: 0.7}") -> Path:
     return root / "evalpin.yaml"
 
 
-def go(config: Path, lines: list[str], *suites: str, max_calls: int | None = None) -> RecordResult:
+def go(config: Path, lines: list[str], *suites: str, max_calls: int | None = None) -> str:
+    """Run it as the command does. Return the last line: the result."""
     output = RecordOutput(lines.append)
     code = 70
     try:
-        result = run_record(
+        run_record(
             config=config,
             suites=suites,
             max_cost=None,
@@ -59,11 +60,11 @@ def go(config: Path, lines: list[str], *suites: str, max_calls: int | None = Non
         raise
     else:
         code = 0
-        return result
     finally:  # as in the command
         if output.started:
             output.finish(code)
             output.result(code)
+    return lines[-1]
 
 
 def scores(root: Path) -> dict[str, Any]:
@@ -109,7 +110,7 @@ def test_no_call_and_no_change_keeps_the_bytes(tmp_path: Path) -> None:
 def test_a_gate_change_is_written_with_no_call(tmp_path: Path) -> None:
     go(make_project(tmp_path, "qa"), [])
     config = make_project(tmp_path, "qa", gate="{min: 0.9}")
-    assert go(config, []).calls == 0
+    assert ", 0 calls, " in go(config, [])
     assert scores(tmp_path)["suites"]["qa"]["metrics"]["exact-answer"]["gate"] == {"min_e4": 9000}
 
 
@@ -119,7 +120,7 @@ def test_a_score_edited_by_hand_is_written_again_with_no_call(tmp_path: Path) ->
     path = score_file_path(tmp_path)
     before = path.read_bytes()
     path.write_bytes(before.replace(b"7500", b"9900"))
-    assert go(config, []).calls == 0
+    assert ", 0 calls, " in go(config, [])
     assert path.read_bytes() == before
 
 
@@ -130,7 +131,7 @@ def test_a_deleted_score_file_is_written_again_with_no_call(tmp_path: Path) -> N
     before = path.read_bytes()
     path.unlink()
     lines: list[str] = []
-    assert go(config, lines).calls == 0
+    assert ", 0 calls, " in go(config, lines)
     assert lines == [
         "evalpin record  0 calls, 4 recordings are fresh",
         "",

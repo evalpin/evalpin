@@ -78,6 +78,12 @@ class GateUnits:
 
     min_e4: int | None = None
     max_drop_e4: int | None = None
+    max_e4: int | None = None
+
+    @property
+    def lower_is_better(self) -> bool:
+        """Return True if ``max`` is the only limit. Then a high score is the bad one."""
+        return self.max_e4 is not None and self.min_e4 is None and self.max_drop_e4 is None
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,7 +91,7 @@ class MetricScore:
     """The score of one grader in one suite.
 
     ``case_steps`` is the number of steps from the worst to the best score of a case: 1 for a
-    grader that gives 0 or 1, and ``scale - 1`` for a judge.
+    grader that gives 0 or 1, and ``scale - 1`` for a judge with no ``pass_at``.
     """
 
     suite: str
@@ -109,11 +115,12 @@ class UnscoredMetric:
 
 def gate_units(gate: Gate | None) -> GateUnits | None:
     """Convert a gate. Return ``None`` for no gate or a gate with no key set."""
-    if gate is None or (gate.min is None and gate.max_drop is None):
+    if gate is None or (gate.min is None and gate.max_drop is None and gate.max is None):
         return None
     return GateUnits(
         min_e4=None if gate.min is None else gate_to_units(gate.min),
         max_drop_e4=None if gate.max_drop is None else gate_to_units(gate.max_drop),
+        max_e4=None if gate.max is None else gate_to_units(gate.max),
     )
 
 
@@ -158,13 +165,20 @@ def metric_score(
         ),
         gate=gate_units(gate),
         case_scores=tuple(case_scores),
-        case_steps=grader.scale - 1 if isinstance(grader, LlmRubricGrader) else 1,
+        case_steps=grader.scale - 1
+        if isinstance(grader, LlmRubricGrader) and grader.pass_at is None
+        else 1,
     )
 
 
 def min_gate_fails(score_e4: int, gate: GateUnits | None) -> bool:
     """Return True if the gate has a ``min`` and the score is below it."""
     return gate is not None and gate.min_e4 is not None and score_e4 < gate.min_e4
+
+
+def max_gate_fails(score_e4: int, gate: GateUnits | None) -> bool:
+    """Return True if the gate has a ``max`` and the score is above it."""
+    return gate is not None and gate.max_e4 is not None and score_e4 > gate.max_e4
 
 
 def max_drop_gate_fails(score_e4: int, base_e4: int, gate: GateUnits | None) -> bool:
@@ -206,6 +220,21 @@ class GatedMetric:
         return min_gate_fails(self.metric.score_e4, self.metric.gate)
 
     @property
+    def above_max(self) -> bool:
+        """Return True if the ``max`` rule fails. It does not need a base score."""
+        return max_gate_fails(self.metric.score_e4, self.metric.gate)
+
+    @property
+    def lower_is_better(self) -> bool:
+        """Return True if ``max`` is the only limit of the gate."""
+        return self.metric.gate is not None and self.metric.gate.lower_is_better
+
+    @property
+    def too_low(self) -> bool:
+        """Return True if ``min`` or ``max_drop`` fails."""
+        return self.below_min or self.over_max_drop
+
+    @property
     def over_max_drop(self) -> bool:
         """Return True if the ``max_drop`` rule fails."""
         if self.base_e4 is None or self.not_compared is not None:
@@ -231,7 +260,7 @@ class GatedMetric:
 
     @property
     def needs_e4(self) -> int | None:
-        """Return the lowest score that passes all rules that were checked, or ``None``."""
+        """Return the lowest score that ``min`` and a checked ``max_drop`` permit, or ``None``."""
         gate = self.metric.gate
         if gate is None:
             return None
@@ -246,9 +275,9 @@ class GatedMetric:
         gate = self.metric.gate
         if gate is None:
             return "no gate"
-        if self.below_min or self.over_max_drop:
+        if self.too_low or self.above_max:
             return "FAIL"
-        if gate.min_e4 is None and self.max_drop_skipped:
+        if gate.min_e4 is None and gate.max_e4 is None and self.max_drop_skipped:
             return "NOT CHECKED"
         return "PASS"
 

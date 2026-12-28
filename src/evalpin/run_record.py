@@ -73,6 +73,8 @@ from evalpin.recordings import (
     write_recording,
 )
 from evalpin.run_check import (
+    GRADE_FIX,
+    OUTPUT_LIMIT,
     PreparedCase,
     PreparedGrade,
     evaluate,
@@ -96,20 +98,10 @@ _MAX_WAIT_S = 30
 _MAX_INVALID: Final = 3
 # UTF-8 bytes for one token of a reply that is not known yet. Real text has fewer bytes.
 _BYTES_PER_TOKEN: Final = 4
-_OUTPUT_LIMIT: Final = "the output limit (max_tokens or max_completion_tokens)"
 _GRADE_SIZE_FIX: Final = "Use a shorter rubric or case, smaller params of the grader, or a smaller output limit of the suite."
 # A test replaces it, so that no test waits.
 _sleep = time.sleep
 _ZERO_PRICE = ModelPrice.model_construct(input_per_mtok=Decimal(0), output_per_mtok=Decimal(0))
-
-
-@dataclass(frozen=True, slots=True)
-class RecordResult:
-    """What one record run did."""
-
-    calls: int
-    cost_usd: Decimal
-    recordings_written: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -582,7 +574,7 @@ def _call(
                 cause=exc,
                 why=str(exc),
                 fix=again,
-            ) from None
+            ) from exc
         problem = str(exc)
         response = _no_text(exc.usage if isinstance(exc, providers.MalformedResponse) else None)
     except BaseException:
@@ -601,9 +593,9 @@ def _call(
                 f"{where}: the provider response cannot be stored",
                 cause=exc,
                 why=str(exc),
-                fix=f"Raise {_OUTPUT_LIMIT} or change the prompt. A new run calls the provider for "
+                fix=f"Raise {OUTPUT_LIMIT} or change the prompt. A new run calls the provider for "
                 "this case again, and you pay for the call again.",
-            ) from None
+            ) from exc
         problem = str(exc)
         response = _no_text(response.usage)
         recording = make_recording(call.material, response, cost)
@@ -686,7 +678,7 @@ def run_record(
     replace_all: bool = False,
     dry_run: bool = False,
     prune: bool = False,
-) -> RecordResult:
+) -> None:
     """Record each case and each grade that is stale or missing, then write the score file.
 
     ``replace_all`` also records the cases and the grades with a fresh recording.
@@ -752,7 +744,7 @@ def run_record(
             fix="Raise --max-cost or record fewer suites.",
         )
     if dry_run:
-        return RecordResult(calls=0, cost_usd=Decimal(0), recordings_written=0)
+        return
     if planned:
         for call in planned:
             _probe_write(call.path, f"recording {call.display}")
@@ -760,19 +752,17 @@ def run_record(
             score_file_path(plan.project.loaded.root), score_file_name(plan.project.loaded.root)
         )
     emit(event)
-    written = _call_all(plan, ledger, environ, emit) if planned else 0
+    if planned:
+        _call_all(plan, ledger, environ, emit)
     _finish(plan, old_scores, emit)
     if orphans is not None:
         # The cases can be different after a long run. An error in them now deletes nothing.
         project = load_project(config, suites=suites)
         orphans.delete(record_prune.find(project, all_suites=not suites), emit)
-    return RecordResult(
-        calls=ledger.attempts, cost_usd=ledger.spent_usd, recordings_written=written
-    )
 
 
-def _call_all(plan: _Plan, ledger: Ledger, environ: Mapping[str, str], emit: _Emit) -> int:
-    """Make the calls one after the other. Return the number of recordings.
+def _call_all(plan: _Plan, ledger: Ledger, environ: Mapping[str, str], emit: _Emit) -> None:
+    """Make the calls one after the other.
 
     All replies come first. Then each request to a judge is known, and its cost has a real limit.
     """
@@ -794,7 +784,6 @@ def _call_all(plan: _Plan, ledger: Ledger, environ: Mapping[str, str], emit: _Em
             _close_all(built, emit)
     finally:
         emit(CallsEnded())
-    return len(plan.calls) + len(grades)
 
 
 def _next_call(
@@ -893,7 +882,7 @@ def _no_valid_grades(
         cause=cause,
         why=f"Grades {path_list(invalid)}; the last problem: {cause.problem}",
         fix=(
-            f"Raise {_OUTPUT_LIMIT} of the grader, change the rubric, or remove the case. "
+            f"{GRADE_FIX} "
             f"Then run record again{' without --all' if plan.replace_all else ''}. "
             "It asks for these grades again, and you pay for each answer."
         ),

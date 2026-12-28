@@ -154,6 +154,8 @@ def test_bytes_write_only_the_gate_keys_that_are_set() -> None:
     assert b"max_drop_e4" not in only_min
     only_drop = score_file_bytes(file_of({"qa": suite(g=metric(gate=GateEntry(max_drop_e4=0)))}))
     assert b'"gate": {\n            "max_drop_e4": 0\n          }' in only_drop
+    only_max = score_file_bytes(file_of({"qa": suite(g=metric(gate=GateEntry(max_e4=0)))}))
+    assert b'"gate": {\n            "max_e4": 0\n          }' in only_max
     assert b"min_e4" not in only_drop
 
 
@@ -361,7 +363,9 @@ def test_read_rejects_a_bad_metric_field(tmp_path: Path, fragment: str) -> None:
         '{"min_e4": -1}',
         '{"max_drop_e4": true}',
         '{"max_drop_e4": 10001}',
-        '{"max_e4": 10000}',  # v0.2.0 key, not in this format
+        '{"max_e4": 10001}',
+        '{"max_e4": 1.0}',
+        '{"max_rise_e4": 0}',  # a key that is not in this format
     ],
 )
 def test_read_rejects_a_bad_gate(tmp_path: Path, gate: str) -> None:
@@ -566,7 +570,7 @@ def test_differences_fingerprint() -> None:
     committed = file_of({"qa": suite(g=metric(fingerprint=FP_A))})
     calculated = {"qa": suite(g=metric(fingerprint=FP_B))}
     assert differences(committed, calculated, suites=["qa"]) == (
-        f"qa/g: grader_fingerprint is {FP_A} in the file, {FP_B} from the recordings",
+        "qa/g: the file has the scores of a different grader config",
     )
 
 
@@ -618,6 +622,23 @@ def test_differences_suite_in_the_file_and_not_calculated() -> None:
     assert differences(committed, calculated, suites=["qa", "old", "none"]) == (
         "old: in the file, not in the config",
     )
+
+
+@pytest.mark.parametrize(
+    ("calculated", "lines"),
+    [
+        ({}, []),  # a suite with no score, for example with a stale recording
+        ({"first": suite(g=metric())}, ["first: missing in the file"]),
+    ],
+)
+def test_differences_of_a_later_suite_are_not_hidden(
+    calculated: dict[str, SuiteEntry], lines: list[str]
+) -> None:
+    committed = file_of({"last": suite(g=metric(1))})
+    result = differences(
+        committed, {**calculated, "last": suite(g=metric(2))}, suites=["first", "last"]
+    )
+    assert result == (*lines, "last/g: score is 0.0001 in the file, 0.0002 from the recordings")
 
 
 def test_differences_compare_only_the_given_suites() -> None:

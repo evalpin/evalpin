@@ -22,7 +22,9 @@ from typing import TYPE_CHECKING, Annotated, TextIO, cast
 
 import typer
 from rich.console import Console
-from typer._click.exceptions import ClickException  # private: typer 0.29.3 does not export it
+
+# private: typer 0.29.3 does not export them
+from typer._click.exceptions import ClickException, NoSuchOption
 
 from evalpin import __version__, errors
 
@@ -34,6 +36,7 @@ _PROG_NAME = "evalpin"
 _INTERRUPTED_TEXT = "interrupted"
 _CONFIG = Path("evalpin.yaml")
 _COMMANDS = ("check", "record", "init")
+_VERBOSE = ("--verbose", "-v")
 _WINDOWS = os.name == "nt"
 
 app = typer.Typer(
@@ -123,6 +126,7 @@ def _version_callback(value: bool) -> None:
 
 @app.callback()
 def _root(
+    ctx: typer.Context,
     version: Annotated[
         bool,
         typer.Option(
@@ -132,9 +136,15 @@ def _root(
             help="Print the version and exit.",
         ),
     ] = False,
+    verbose: Annotated[
+        bool,
+        typer.Option(*_VERBOSE, help="Print the traceback of an error. Secrets are hidden."),
+    ] = False,
 ) -> None:
     """Root command. It only owns the global options."""
     del version  # the callback of the option did the work
+    if isinstance(ctx.obj, _Run):
+        ctx.obj.verbose = verbose
 
 
 @app.command()
@@ -204,6 +214,7 @@ def _parse_max_cost(text: str) -> Decimal:
 
 @app.command()
 def record(
+    ctx: typer.Context,
     config: Annotated[
         Path, typer.Option("--config", metavar="PATH", help="Config file.")
     ] = _CONFIG,
@@ -272,6 +283,8 @@ def record(
             output.finish(code, error)
             for line in () if error is None else output.error_lines(error):
                 _write_stderr(line)
+            if error is not None and isinstance(ctx.obj, _Run):
+                _report_traceback(error, ctx.obj)
             output.result(code)
     return code
 
@@ -298,6 +311,7 @@ class _Run:
     """State of one call of main."""
 
     interrupt_reported: bool = False
+    verbose: bool = False
 
 
 class _SafeStream:
@@ -409,23 +423,33 @@ def _from_click_error(exc: ClickException, args: list[str]) -> errors.CliUsageEr
         command_path = f"{_PROG_NAME} {args[0]}"
     else:
         command_path = _PROG_NAME
-    return errors.CliUsageError(
-        _lower_first(exc.format_message()), fix=f"Run `{command_path} --help`."
-    )
+    fix = f"Run `{command_path} --help`."
+    if isinstance(exc, NoSuchOption) and exc.option_name in _VERBOSE:
+        # The help of a command does not show this flag, because it is a flag of evalpin.
+        after = command_path.removeprefix(_PROG_NAME)
+        fix = f"Write it before the command: `{_PROG_NAME} {exc.option_name}{after}`."
+    return errors.CliUsageError(_lower_first(exc.format_message()), fix=fix)
 
 
-def _report(exc: errors.EvalpinError) -> int:
+def _report_traceback(exc: BaseException, run: _Run) -> None:
+    if run.verbose:
+        for line in errors.traceback_lines(exc):
+            _write_stderr(line)
+
+
+def _report(exc: errors.EvalpinError, run: _Run) -> int:
     if exc.exit_code == errors.ExitCode.INTERNAL_ERROR:
-        # a bare EvalpinError is a bug: print the bug-report line
-        _write_stderr(errors.internal_error_line(exc))
-        return int(exc.exit_code)
+        # a bare EvalpinError is a bug
+        return _report_internal(exc, run)
     for line in errors.error_lines(exc):
         _write_stderr(line)
+    _report_traceback(exc, run)
     return int(exc.exit_code)
 
 
-def _report_internal(exc: BaseException) -> int:
+def _report_internal(exc: BaseException, run: _Run) -> int:
     _write_stderr(errors.internal_error_line(exc))
+    _report_traceback(exc, run)
     return int(errors.ExitCode.INTERNAL_ERROR)
 
 
@@ -477,11 +501,13 @@ def _run_app(args: list[str], run: _Run) -> int:
 
 def _dispatch(args: list[str], run: _Run, stdout: _SafeStream | None) -> int:
     try:
-        result = app(args=args, prog_name=_PROG_NAME, standalone_mode=False)
+        result = app(args=args, prog_name=_PROG_NAME, standalone_mode=False, obj=run)
     except ClickException as exc:  # UsageError is a ClickException
-        return _report(_from_click_error(exc, args))
+        return _report(
+            _from_click_error(exc, args), _Run()
+        )  # a wrong flag is not worth a traceback
     except errors.EvalpinError as exc:
-        return _report(exc)
+        return _report(exc, run)
     except (KeyboardInterrupt, typer.Abort):
         return _report_interrupt(run)
     except SystemExit as exc:
@@ -494,12 +520,12 @@ def _dispatch(args: list[str], run: _Run, stdout: _SafeStream | None) -> int:
             return int(errors.ExitCode.OK)
         # Any other exit comes from a library: treat it as an unexpected error. Name the
         # real cause when it is an OS error (for example a broken pipe to a child process).
-        return _report_internal(cause if isinstance(cause, OSError) else exc)
+        return _report_internal(cause if isinstance(cause, OSError) else exc, run)
     except Exception as exc:  # every unexpected error ends here
         if isinstance(exc, OSError) and stdout is not None and exc is stdout.error:
             _redirect_stdout_to_devnull()  # typer wrote the help to a full disk
-            return _report(_stdout_error(exc))
-        return _report_internal(exc)
+            return _report(_stdout_error(exc), run)
+        return _report_internal(exc, run)
     else:
         code = result if isinstance(result, int) else int(errors.ExitCode.OK)
     if code == errors.INTERRUPTED_EXIT_CODE:

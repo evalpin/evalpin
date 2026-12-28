@@ -22,6 +22,9 @@ coverage.xml
 coverage.json
 htmlcov/
 
+# Mutation tests
+mutants/
+
 # Local secrets: never commit these
 .env
 .env.*

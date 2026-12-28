@@ -75,6 +75,7 @@ def build_judge(config: LlmRubricGraderConfig, provider: ProviderConfig) -> LlmR
         config.id,
         rubric=config.options.rubric,
         scale=config.options.scale,
+        pass_at=config.options.pass_at,
         provider=provider,
         model=config.model,
         params=config.params,

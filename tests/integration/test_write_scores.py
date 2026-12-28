@@ -103,13 +103,16 @@ def test_a_change_of_a_grader_or_a_gate_needs_the_flag_one_time(
 
     code, lines = project.run("check", "--write-scores")
     assert (code, WRITTEN in lines, lines[-1]) == (0, True, "result: exit 0 OK")
-    assert not any(line.startswith(("STALE", "next:")) for line in lines)
+    assert [line for line in lines if line.startswith(("STALE", "next:"))] == [
+        "next: Commit .evalpin/scores.json."
+    ]
     assert project.metric("a")[field] == value
 
     after = project.file.read_bytes()
     assert project.run("check")[0] == 0
     code, lines = project.run("check", "--write-scores")
     assert (code, WRITTEN in lines) == (0, False)
+    assert not any(line.startswith("next:") for line in lines)
     assert project.file.read_bytes() == after
 
 
@@ -126,9 +129,11 @@ def test_the_file_of_check_is_the_file_of_record(project: Project) -> None:
 
 def test_a_gate_that_fails_does_not_stop_the_write(project: Project) -> None:
     project.graders("{id: g, type: exact, gate: {min: 0.9}}", GRADER)
-    code, _ = project.run("check", "--write-scores")
+    code, lines = project.run("check", "--write-scores")
     assert code == 1
     assert project.metric("a")["gate"] == {"min_e4": 9000}
+    (step,) = [line for line in lines if line.startswith("next:")]
+    assert step.startswith("next: Correct the prompt")  # not only a commit of the scores
 
 
 def test_a_stale_suite_keeps_its_old_scores_and_the_other_one_gets_new_ones(

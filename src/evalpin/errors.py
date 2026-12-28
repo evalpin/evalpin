@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import re
+import traceback
 import unicodedata
 from dataclasses import dataclass
 from enum import IntEnum
@@ -34,6 +35,8 @@ INTERRUPTED_EXIT_CODE: Final = 130
 
 _FALLBACK_ISSUES_URL: Final = "https://github.com/evalpin/evalpin/issues"
 _MESSAGE_LIMIT: Final = 200
+_TRACE_LINES: Final = 200
+_TRACE_WIDTH: Final = 500
 _SENTENCE_END: Final = (".", "!", "?")
 _INVISIBLE_CATEGORIES: Final = frozenset({"Cf", "Zl", "Zp"})
 _UNKNOWN_ERROR: Final = "unknown error"
@@ -47,15 +50,22 @@ _SECRETS: dict[str, tuple[str, ...]] = {}
 
 
 def _forms(value: str) -> tuple[str, ...]:
-    """Return the forms of a value: raw, and as the inside of a JSON string (two styles).
+    """Return the forms of a value: raw, inside a JSON string, and inside a Python literal.
 
     A serialized recording holds the escaped form of a value with a quote, a backslash, a
-    control character or a non-ASCII character.
+    control character or a non-ASCII character. The message of an exception can hold the
+    ``repr`` of the text or of its bytes. If the text around the value has a ``"``, this ``repr``
+    escapes each ``'`` too.
     """
+    quoted = value + '"'
     forms = {
         value,
         json.dumps(value)[1:-1],
         json.dumps(value, ensure_ascii=False)[1:-1],
+        repr(value)[1:-1],
+        repr(value.encode("utf-8", "surrogatepass"))[2:-1],
+        repr(quoted)[1:-2],
+        repr(quoted.encode("utf-8", "surrogatepass"))[2:-2],
     }
     return tuple(sorted(forms))
 
@@ -382,6 +392,25 @@ def _issues_url() -> str:
         if label.strip() == "Issues" and url.strip():
             return str(url.strip())
     return _FALLBACK_ISSUES_URL
+
+
+def traceback_lines(exc: BaseException) -> list[str]:
+    """Return the traceback for ``--verbose``: redacted, and each line safe for a terminal.
+
+    The message of an exception can hold text of a pull request. Each line starts with a bar, so
+    no text can look like a line of evalpin or a command for GitHub Actions. A long traceback
+    keeps its end, because the error is there.
+    """
+    try:
+        text = "".join(traceback.format_exception(exc))
+    except Exception:  # a broken exception must not hide the error that we report
+        return []
+    # Redact before the split and the cut, so that they cannot split a secret.
+    lines = redact(text).rstrip("\n").split("\n")
+    left_out = len(lines) - _TRACE_LINES
+    if left_out > 0:
+        lines = [f"({left_out} lines are left out)", *lines[left_out:]]
+    return [f"  | {_one_line(line)[:_TRACE_WIDTH]}".rstrip() for line in lines]
 
 
 def internal_error_line(exc: BaseException) -> str:

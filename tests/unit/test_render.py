@@ -358,6 +358,8 @@ GOOD_VARS: dict[str, object] = {"items": ["a", "b"], "s": "x", "d": {"k": 1}}
         ("{{ s.upper }}", "builtin_function_or_method"),
         ("{{ d.items }}", "builtin_function_or_method"),
         ("{{ [1, s.upper] }}", "builtin_function_or_method"),
+        ("{{ (1, [d.keys()]) }}", "dict_keys"),
+        ("{{ {range(3): 1} }}", "range"),
         ("{{ range(3) }}", "range"),
         ("{{ d.keys() }}", "dict_keys"),
         ("{{ {'a': d.items()} }}", "dict_items"),
