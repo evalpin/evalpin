@@ -21,10 +21,12 @@ To use evalpin, you do not need these pages. Start with the [README](../../READM
 | [0011](ADR-0011-license-and-contributions.md) | Apache-2.0 and the Developer Certificate of Origin |
 | [0012](ADR-0012-release-and-supply-chain.md) | A tag starts the release, with trusted publishing and attestations |
 | [0013](ADR-0013-documentation-tool.md) | Markdown pages now, a Sphinx site later |
+| [0014](ADR-0014-terminal-app-as-an-extra.md) | Proposed: a terminal app as the extra `ui`, with Textual |
 
 ## How to read a record
 
-- We made these decisions on 2026-12-13, before the code. This copy is from 2026-12-20, before the first release.
+- We made the decisions 0001 to 0013 on 2026-12-13, before the code. Their copy here is from 2026-12-20, before the
+  first release. A later record has its own date.
 - We corrected each record where the code is different. The section "State on 2026-12-20" shows the differences and
   the parts that are not complete. We also removed items of project planning that do not explain a decision.
 - "Planned" is not a promise. A linked issue shows the current state.
