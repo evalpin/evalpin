@@ -967,6 +967,18 @@ def test_a_folder_of_the_base_gives_its_regular_files_that_are_wanted(
     assert baseref.read_base_folder(sub_dir, base, f"{folder}-other", lambda _name: True) == {}
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="the system does not permit this folder name")
+def test_a_project_folder_with_a_name_that_is_not_utf_8(repo: Path) -> None:
+    """git gives the bytes of the folder, and they must go back into git with no change."""
+    folder = repo / os.fsdecode(b"caf\xe9")
+    _write(folder, ".evalpin/scores.json", b"scores")
+    _write(folder, ".evalpin/recordings/qa/a.json", b"a")
+    base = _base(repo, folder)
+    assert os.fsencode(base.prefix) == b"caf\xe9/"
+    assert baseref.read_base_score_file(folder, base).content == b"scores"
+    assert baseref.list_base_folder(folder, base, ".evalpin/recordings/qa") == ["a.json"]
+
+
 def test_no_base_file_starts_no_git(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     base = baseref.resolve_commit(repo, "origin/main")
     monkeypatch.setattr("evalpin.baseref.subprocess.run", None)
