@@ -20,28 +20,36 @@ Most installations of evalpin run in CI. They must not get more packages for an 
 
 1. Add one command, `evalpin ui`. It shows the result of `check` for the files on disk, in a full-screen app.
 2. Write it with Textual. Textual is not a runtime dependency of evalpin. It is in an extra with the name `ui`:
-   `pip install "evalpin[ui]"`. The six dependencies of a normal installation do not change.
+   `pip install "evalpin[ui]"` or `uv tool install "evalpin[ui]"`. The six dependencies of a normal installation do
+   not change.
 3. Permit only one major version of Textual at a time. The first range is `>=8.2.8,<9`.
 4. Only one module imports Textual, and only the command `ui` loads this module. A test makes sure that `check`,
    `record`, and `init` work in an installation without Textual, and that they do not load it if it is there.
-5. Without the extra, `evalpin ui` prints the command that installs it, and stops with exit 2. It does the same kind of
+5. Without the extra, `evalpin ui` prints the commands that install it, and stops with exit 2. It does the same kind of
    stop if there is no terminal or if the variable `CI` is set.
 6. The app has no rules of its own. The scores, the limits, and the words come from the same functions as the output
    of `check`. So the app and `check` never disagree. The gate of a pull request stays `evalpin check`.
-7. The app shows the result and changes nothing, until the user presses `r` for a new run of `record`.
-8. A run in the app is the same code as the command `record`, with the same spend cap and the same rules
-   ([ADR-0008](ADR-0008-spend-cap-for-live-runs.md)). The app first shows the number of calls, the highest cost, and
-   the host. If a judge must grade new replies, the cost is an estimate, and the app says so. Then it waits for the
-   key `y`. The keys `enter` and `r` never start a call.
-9. A user can stop a run after the current call. The recordings of the complete calls stay, as in `record`. To
-   continue is a new run: the app asks again, with the new number of calls and the new cost, and waits for `y`.
-10. Each text of a project goes through the same function as in the output of `check` before the app shows it. The
-    function hides known API keys and makes control characters visible. Textual does not do this [1].
-11. The app ignores the variables of Textual that press keys, write a log, or load a different driver. If not, a
-    variable in the environment can press `r` and `y` with no person there [2].
-12. If the app has a bug, evalpin prints its own short message and stops with exit 70. Textual prints the values of
+7. The app changes no file of the project until the user answers a question with `y`. After a "no", an empty folder for
+   recordings can stay, because `record` tests its folders before it has the plan.
+8. A run in the app is the same code as the command `record`, with the same rules
+   ([ADR-0008](ADR-0008-spend-cap-for-live-runs.md)). Before the first call, the app asks. The question has the number
+   of calls, each host, and the cost in the words of `record`: the highest possible cost with no retry, and the spend
+   cap. If a judge must grade new replies, it is an estimated cost. A retry can add to this cost, so the spend cap is
+   the limit of the run. Each run has its own spend cap.
+9. Only `y` starts a run, and only after the question was visible for one second with no key. Any other key closes the
+   question. If there is nothing to call, the app also asks before it writes the scores.
+10. A user can stop a run after the current call. The recordings of the complete calls stay, as in `record`. To
+    continue is a new run with a new question.
+11. If the app ends for any reason, no new call starts. A question with no answer is a "no".
+12. Each text of a project or a provider goes through the same function as in the output of `check` before the app shows
+    it. The function makes control characters visible, and it hides the API keys of the config. Textual does not do this
+    [1]. The app registers these keys when it starts. It cannot know a key that is not in the environment. The app never
+    gives such a text to Textual as markup, because markup can contain a link that starts an action.
+13. The app turns off the parts of Textual that it does not need: the variables that press keys, write a log, or load a
+    different driver [2], and the command palette, which can write a picture of the screen to a file.
+14. If the app has a bug, evalpin prints its own short message and stops with exit 70. Textual prints the values of
     local variables, and one of them can be an API key [12]. So evalpin replaces this part of Textual.
-13. The app uses the 16 colors of the terminal theme and no background colors, as `check` does in a terminal. Each
+15. The app uses the 16 colors of the terminal theme and no background colors, as `check` does in a terminal. Each
     color also has a word or a symbol. `NO_COLOR` removes the colors.
 
 ## Alternatives
@@ -50,7 +58,7 @@ Most installations of evalpin run in CI. They must not get more packages for an 
 |-------------|-----|---------|
 | Textual as an extra | Lists, scroll areas, keys, and a mode for tests with no terminal [3]. It uses Rich, which evalpin has. MIT license [4]. Linux, macOS, and Windows [5]. | A second kind of installation. Four more packages for its users [6]. |
 | Textual as a normal dependency | One kind of installation. | Each CI job gets the four packages and never uses them. |
-| Only Rich | No new package. | Rich has no input. evalpin then needs its own code for keys on each system. |
+| Only Rich | No new package. | Rich cannot read single keys. evalpin then needs its own code for keys on each system. |
 | `curses` of the standard library | No new package on Linux and macOS. | Python for Windows does not include it [7]. evalpin needs its own list, layout, and tests. |
 | prompt_toolkit | One small dependency [8]. | It is made for prompts. A screen with a list and details needs more of our own code (our opinion). |
 | urwid | A full set of widgets. | LGPL license [9]. All direct dependencies of evalpin have a permissive license today. |
@@ -77,7 +85,7 @@ Bad:
 - The process of `evalpin ui` can call a provider after the answer `y`. The rule "only `record` calls a provider" of
   [ADR-0004](ADR-0004-check-record-split.md) then means the code of `record`, not only the command. The rule for
   `check` does not change: its code cannot reach a provider.
-- Points 11 and 12 use parts of Textual that are not in its public API or can change. A test for each of them must
+- Points 13 and 14 use parts of Textual that are not in its public API or can change. A test for each of them must
   fail if an update of Textual changes the behavior.
 - A full-screen app is difficult for a screen reader. The plain output of `check` stays for this reason.
 
