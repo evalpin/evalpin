@@ -85,14 +85,14 @@ corrections for Windows. The commands below are for bash.
 ### 1. Install evalpin and get the example
 
 ```bash
-uv tool install evalpin==0.1.0
-git clone --depth 1 --branch v0.1.0 https://github.com/evalpin/evalpin
+uv tool install evalpin==0.2.0
+git clone --depth 1 --branch v0.2.0 https://github.com/evalpin/evalpin
 ```
 
 The output in this README is from the `main` branch. Version 0.1.0 prints different text, but the exit
 codes are the same.
 
-You can also use `pipx install evalpin==0.1.0`. `pipx` needs Python 3.12 or newer. If your shell does
+You can also use `pipx install evalpin==0.2.0`. `pipx` needs Python 3.12 or newer. If your shell does
 not find the command `evalpin`, run `uv tool update-shell` and open a new terminal.
 
 ### 2. Copy the example and check it
@@ -299,7 +299,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.15"
-      - run: uvx evalpin==0.1.0 check
+      - run: uvx evalpin==0.2.0 check
 ```
 
 Then make the job `check` a required status check. If not, a person can merge a red pull request.

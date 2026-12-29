@@ -37,7 +37,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.15"
-      - run: uvx evalpin==0.1.0 check
+      - run: uvx evalpin==0.2.0 check
 ```
 
 - `fetch-depth: 0` gets the base branch. `max_drop` and the list of changed recordings need it.
@@ -59,7 +59,7 @@ To keep the report as a file, replace the last step with these two steps:
 
 <!-- steps: report -->
 ```yaml
-      - run: uvx evalpin==0.1.0 check --report-md evalpin-report.md
+      - run: uvx evalpin==0.2.0 check --report-md evalpin-report.md
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -105,7 +105,7 @@ yourself. Make two changes in the workflow:
    ```yaml
          - env:
              QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
-           run: uvx evalpin==0.1.0 check ${QUEUE_BASE:+--base-ref "$QUEUE_BASE"}
+           run: uvx evalpin==0.2.0 check ${QUEUE_BASE:+--base-ref "$QUEUE_BASE"}
    ```
 
 In a pull request, `QUEUE_BASE` is empty, and `check` uses `GITHUB_BASE_REF`. The same rule applies to
@@ -158,7 +158,7 @@ CAUTION: `evalpin record` uses your API key and your money with the config of th
 2. Install evalpin. Do this before you get the pull request:
 
    ```bash
-   uv tool install evalpin==0.1.0
+   uv tool install evalpin==0.2.0
    ```
 
 3. Get the pull request. In this example, it has the number 123 and the base branch `main`:
@@ -261,7 +261,7 @@ jobs:
           version: "0.13.15"
           enable-cache: false
       - name: Install evalpin, with no secret in this step
-        run: uv tool install evalpin==0.1.0
+        run: uv tool install evalpin==0.2.0
       - name: Record the suite again
         env:
           SUITE: ${{ inputs.suite }}
