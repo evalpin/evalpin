@@ -3,8 +3,7 @@
 Four short answers to frequent questions. CI runs the files and the commands of this page, and it compares the exit
 codes and the output. The examples need no API key.
 
-> Version 0.1.0 of evalpin does not have `evalpin init`, and its output is different. The page describes the `main`
-> branch.
+> This page needs evalpin 0.2.0 or newer. `evalpin --version` shows your version.
 
 ## Add a suite to a project
 

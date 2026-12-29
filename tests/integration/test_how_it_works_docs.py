@@ -19,12 +19,24 @@ BLOB: Final = "https://github.com/evalpin/evalpin/blob/main/"
 # So these files and headings must stay. At a release, add the links of the new README.
 PUBLISHED: Final = (
     "CHANGELOG.md",
+    "CODE_OF_CONDUCT.md",
+    "CONTRIBUTING.md",
+    "GOVERNANCE.md",
     "LICENSE",
     "SECURITY.md",
     "docs/ci-recipe.md",
+    "docs/demo/quickstart.txt",
+    "docs/first-suite.md",
+    "docs/gates.md",
     "docs/how-it-works.md",
     "docs/how-it-works.md#changes-of-cases-that-give-no-line",
+    "docs/recipes.md",
+    "docs/recordings.md",
     "docs/reference.md",
+    "docs/reference.md#gate-weakened",
+    "docs/reference.md#llm-rubric",
+    "docs/spend-cap.md",
+    "docs/write-a-rubric.md",
 )
 
 
