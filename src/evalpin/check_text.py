@@ -27,6 +27,7 @@ from evalpin.check_result import (
     SuiteResult,
     WeakerGate,
     WeakerKind,
+    WrongReply,
 )
 from evalpin.config import one_line
 from evalpin.errors import exit_code, redact
@@ -321,6 +322,13 @@ def _wrong_lines(result: CheckResult, suite: SuiteResult, item: GatedMetric) -> 
     if len(wrong) > len(shown):
         lines.append(f"  and {len(wrong) - len(shown)} more")
     return lines
+
+
+def rule_texts(item: WrongReply) -> list[str]:
+    """Return what is wrong for the ``regex`` graders. Two different texts name their graders."""
+    if len(item.rules) < 2:
+        return list(item.rules)
+    return [f"{text} ({_first_names(graders)})" for text, graders in item.rules.items()]
 
 
 def _low_lines(result: CheckResult, suite: SuiteResult, item: GatedMetric) -> list[str]:
