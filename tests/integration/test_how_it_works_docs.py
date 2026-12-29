@@ -90,7 +90,7 @@ def test_a_link_of_a_published_readme_still_works(target: str) -> None:
 
 def evalpin(folder: Path, command: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(  # noqa: S603
-        [sys.executable, "-m", "evalpin", command],
+        [sys.executable, "-m", "evalpin", *command.split()],
         cwd=folder,
         env=dict(os.environ),
         capture_output=True,
@@ -119,3 +119,59 @@ def test_record_keeps_a_changed_reply_until_the_file_is_deleted(tmp_path: Path) 
     assert evalpin(project, "record").returncode == 0
     assert json.loads(recording.read_bytes())["response"] == json.loads(original)["response"]
     assert "qa/exact-answer  0.7500  " in evalpin(project, "check").stdout
+
+
+def git(folder: Path, *argv: str) -> None:
+    identity = ("-c", "user.name=Test", "-c", "user.email=test@example.invalid")
+    subprocess.run(  # noqa: S603
+        ["git", *identity, *argv],  # noqa: S607
+        cwd=folder,
+        check=True,
+        capture_output=True,
+    )
+
+
+def test_the_lines_of_the_readme_for_removed_and_added_cases(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in [name for name in os.environ if name.startswith("GIT_")]:
+        monkeypatch.delenv(name)
+    monkeypatch.setenv("HOME", str(tmp_path))  # no git config of the user
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    block = re.search(r"^  ```text\n(  Gate weakened.*?)^  ```$", readme, re.M | re.S)
+    assert block is not None
+    section, notice = re.sub(r"^  ", "", block[1], flags=re.M).split("\n\n")
+    warning = re.search(r"`(warning: [^`]*: the number of cases changed: [^`]*)`", readme)
+    assert warning is not None
+    project = Path(shutil.copytree(ROOT / "examples" / "quickstart", tmp_path / "project"))
+    git(project, "init", "-q")
+    git(project, "add", "-A")
+    git(project, "commit", "-q", "-m", "base")
+    git(project, "update-ref", "refs/remotes/origin/main", "HEAD")
+    cases = project / "cases" / "qa.jsonl"
+    four = cases.read_text(encoding="utf-8").splitlines(keepends=True)
+
+    def check() -> str:
+        assert evalpin(project, "record").returncode == 0
+        result = evalpin(project, "check --base-ref origin/main")
+        assert result.returncode == 0
+        return result.stdout
+
+    cases.write_text("".join(four[:2]), encoding="utf-8")
+    removed = check()
+    assert f"\n\n{section}\n\n" in removed
+    assert f"\n{notice}" in removed
+    assert "number of cases changed" not in removed
+
+    cases.write_text("".join([*four, four[0].replace("q-1", "q-5")]), encoding="utf-8")
+    added = check()
+    assert f"\n{warning[1]}\n" in added
+    assert f"\n{notice}" in added
+    assert "Gate weakened" not in added
+
+    cases.write_text("".join([*four[:3], four[3].replace("Mercury", "Venus")]), encoding="utf-8")
+    changed = check()
+    assert f"\n{notice}" in changed
+    assert "Gate weakened" not in changed
+    assert "number of cases changed" not in changed

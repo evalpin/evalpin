@@ -35,8 +35,8 @@
 </p>
 
 evalpin replays pinned recordings with zero provider calls. It fails a pull request when a recording
-is stale or when a score is too low. A score is too low when it is below your minimum, or when it
-dropped too much from the base branch. `evalpin check` needs no API key and no account.
+is stale or when a score is outside the limits of your gate: below the minimum, above the maximum, or too
+far below the score of the base branch. `evalpin check` needs no API key and no account.
 
 > **Status: early development.** The file formats can still change in a 0.x release. Read the
 > [limits](#limits) before you use it as a gate.
@@ -330,14 +330,20 @@ new recordings.
   `evalpin.yaml`, because the section does not show each way to a better score.
 - **A pull request can make its cases easier, and `check` still passes.** It can delete a case,
   change an `expected` value, or add easy cases. Then the score goes up. `check` compares the cases
-  with the base branch and prints lines such as these. They do not change the exit code:
+  with the base branch. If a pull request removes two of the four cases of the example, the output has
+  these lines. They do not change the exit code:
 
   ```text
-  warning: qa/exact-answer: the number of cases changed: base 4, now 2
+  Gate weakened from origin/main: 1 change
+         qa: 2 of 4 cases are removed: q-3, q-4
+         A reviewer must accept this. It has no effect on the exit code.
+
   notice: cases file changed: cases/qa.jsonl
   ```
 
-  Read the diff of the cases before you merge.
+  If a pull request adds cases and the number is different, there is also a line such as
+  `warning: qa/exact-answer: the number of cases changed: base 4, now 5`. A changed `expected` value
+  gives only the notice. Read the diff of the cases before you merge.
   [Some changes give no such line](https://github.com/evalpin/evalpin/blob/main/docs/how-it-works.md#changes-of-cases-that-give-no-line).
 - Three graders use no model. `exact` compares the full reply with the expected text of the case,
   `contains` looks for the expected text in the reply, and `regex` looks for a pattern. They can measure
