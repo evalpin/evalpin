@@ -4,15 +4,13 @@ from __future__ import annotations
 
 import json
 import subprocess
-from typing import TYPE_CHECKING, Any
+from pathlib import Path
+from typing import Any
 
 import pytest
 
 from evalpin import baseref, cli
 from evalpin.errors import BaseRefError
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 HEAD = """\
 version: 1
@@ -224,6 +222,69 @@ def test_with_a_new_path_of_the_cases_file_only_the_numbers_count(project: Proje
         "qa: 1 of 3 cases is removed; the base has 2 recordings with no case now, "
         "and some had no case before: q-3, unused"
     ]
+
+
+def test_with_a_new_path_a_new_case_does_not_hide_a_removed_one(project: Project) -> None:
+    """The base has no file at the new path, and no orphan. The number of cases stays the same."""
+    project.write(cases=("q-1", "q-2", "q-4"))
+    (project.root / "c.jsonl").rename(project.root / "new.jsonl")
+    config = project.root / "evalpin.yaml"
+    config.write_text(config.read_text("utf-8").replace("c.jsonl", "new.jsonl"), "utf-8")
+    project.record()
+    assert project.weaker() == ["qa: 1 of 3 cases is removed: q-3"]
+
+
+def add_orphan(project: Project) -> None:
+    """Add a recording with no case. Then only the cases file of the base shows the old cases."""
+    folder = project.root / ".evalpin/recordings/qa"
+    (folder / "unused.json").write_bytes((folder / "q-1.json").read_bytes())
+
+
+def test_a_cases_file_behind_a_link_is_read_from_the_base(project: Project) -> None:
+    (project.root / "data").mkdir()
+    (project.root / "c.jsonl").rename(project.root / "data/real.jsonl")
+    (project.root / "c.jsonl").symlink_to(Path("data/real.jsonl"))  # Windows does not follow "/"
+    add_orphan(project)
+    project.commit()
+    project.write(cases=("q-1", "q-2", "unused"))
+    assert (project.root / "c.jsonl").is_symlink()
+    project.record()
+    assert project.weaker() == ["qa: 1 of 3 cases is removed: q-3"]
+
+
+@pytest.mark.parametrize(
+    "first",
+    [
+        pytest.param(b'\xef\xbb\xbf{"id": "q-3", "vars": {}}', id="byte-order-mark"),
+        pytest.param(b'{"id": "q-3", "vars": {"n": "\xff"}}', id="bytes-that-are-not-UTF-8"),
+        pytest.param(b"[" * 100_000 + b'\n{"id": "q-3"}', id="too-many-levels"),
+        pytest.param(b'{"id": ["q-1"]}\n{"id": "q-3"}', id="an-id-that-is-a-list"),
+    ],
+)
+def test_a_strange_line_in_the_old_cases_file_hides_no_removed_case(
+    project: Project, first: bytes
+) -> None:
+    """The pull request corrects the file and removes ``q-3``. This is a normal run, with exit 0."""
+    (project.root / "c.jsonl").write_bytes(first + b'\n{"id": "q-1"}\n{"id": "q-2"}\n')
+    add_orphan(project)
+    project.commit()
+    project.write(cases=("q-1", "q-2", "unused"))
+    project.record()
+    assert project.weaker() == ["qa: 1 of 3 cases is removed: q-3"]
+
+
+def test_a_score_file_that_is_older_than_the_cases_file(project: Project) -> None:
+    """The score file of the base has 3 cases, and its cases file has 4."""
+    scores = project.root / ".evalpin/scores.json"
+    old = scores.read_bytes()
+    project.write(cases=("q-1", "q-2", "q-3", "q-4"))
+    project.record()
+    assert scores.read_bytes() != old
+    scores.write_bytes(old)
+    project.commit()
+    project.write()
+    project.record()
+    assert project.weaker() == ["qa: 1 of 4 cases is removed: q-4"]
 
 
 def test_a_grade_of_a_judge_is_not_a_case(project: Project) -> None:

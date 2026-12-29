@@ -159,6 +159,20 @@ def test_a_base_recording_that_cannot_be_read_is_a_notice(tmp_path: Path) -> Non
     assert "notice: the replies on the base are not known (1): qa/q-1" in lines
 
 
+def test_a_base_recording_that_cannot_be_read_does_not_hide_the_next_change(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    record(root, CASES)
+    (root / ".evalpin/recordings/qa/q-1.json").write_text("no json", encoding="utf-8")
+    git(root, "init", "-q")
+    commit(root)
+    git(root, "update-ref", "refs/remotes/origin/main", "HEAD")
+    record(root, CASES | {"q-3": "drei"})
+    lines = check(root)[1]
+    assert "notice: the replies on the base are not known (1): qa/q-1" in lines
+    at = lines.index("1 reply changed from origin/main: 1 now wrong")
+    assert lines[at + 1] == '       now wrong    qa/q-3  was "three"  now "drei"'
+
+
 def test_a_git_problem_with_the_old_replies_is_a_notice(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
