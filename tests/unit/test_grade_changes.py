@@ -140,6 +140,35 @@ def test_files_of_the_base_that_are_not_valid_are_left_out(
     assert compare(tmp_path, COMMIT, now, now).review == GradeReview(files=3, not_compared=3)
 
 
+def test_a_request_with_no_key_does_not_hide_the_other_grades(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    loaded = project(tmp_path)
+    files = on_base(monkeypatch, graded(loaded, (3, 3, 3)))
+    files["q-1.tone.json"] = files["q-1.tone.json"].replace(b'"j-1"', b'"\\ud800"')
+    now = graded(loaded, (5, 5, 5))
+    review = compare(tmp_path, COMMIT, now, now).review
+    assert [(change.label, change.before) for change in review.changes] == [
+        ("qa/q-2.tone", 3),
+        ("qa/q-3.tone", 3),
+    ]
+    assert (review.files, review.not_compared) == (3, 1)
+
+
+def test_a_grade_that_is_not_valid_does_not_hide_a_valid_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two files of the base have the request of ``q-1``. The grade of the first is not valid."""
+    files = on_base(monkeypatch, graded(project(tmp_path), (3, 3, 3)))
+    valid = files.pop("q-1.tone.json")
+    files["q-1.a.json"] = valid.replace(b'\\"score\\": 3', b'\\"score\\": 9')
+    files["q-1.b.json"] = valid
+    assert files["q-1.a.json"] != valid
+    now = graded(project(tmp_path, CONFIG.replace("id: tone", "id: style")), (5, 3, 3))
+    (change,) = compare(tmp_path, COMMIT, now, now).review.changes
+    assert (change.label, change.before) == ("qa/q-1.style", 3)
+
+
 @pytest.mark.parametrize(
     "messages",
     ["[]", "5", '[{"role": "user"}]', "[5]", '[{"content": "{"}]', '[{"content": "[]"}]'],
