@@ -4,15 +4,13 @@ from __future__ import annotations
 
 import json
 import subprocess
-from typing import TYPE_CHECKING, Any
+from pathlib import Path
+from typing import Any
 
 import pytest
 
 from evalpin import baseref, cli
 from evalpin.errors import BaseRefError
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 HEAD = """\
 version: 1
@@ -245,7 +243,7 @@ def add_orphan(project: Project) -> None:
 def test_a_cases_file_behind_a_link_is_read_from_the_base(project: Project) -> None:
     (project.root / "data").mkdir()
     (project.root / "c.jsonl").rename(project.root / "data/real.jsonl")
-    (project.root / "c.jsonl").symlink_to("data/real.jsonl")
+    (project.root / "c.jsonl").symlink_to(Path("data/real.jsonl"))  # Windows does not follow "/"
     add_orphan(project)
     project.commit()
     project.write(cases=("q-1", "q-2", "unused"))
