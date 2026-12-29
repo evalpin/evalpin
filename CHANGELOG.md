@@ -24,7 +24,9 @@ These changes can cost money or stop a job that passed before:
   call cap. The highest possible cost at the start does not include retries. To get the behavior of 0.1.0,
   set `retries: 0` in `live`. (#198)
 - **The output of `check` and `record` is new.** A script that reads its lines can break. Use the exit
-  code, the line that starts with `result:`, or the new JSON report. (#180, #181, #182, #184, #186)
+  code, the line that starts with `result:`, or the new JSON report. `check` now shows up to 60
+  characters of each wrong or changed reply in the log, the job summary, and the report. (#180, #181, #182,
+  #184, #186)
 - **The log of GitHub Actions has colors,** also in a pipe. `NO_COLOR=1` gives the plain text. (#181)
 - **The Markdown report has a different layout.** Its title with the result is the same. (#183)
 - **Files and requests have a size limit.** The config and a prompt template: 1 MiB. A cases file: 16 MiB.
@@ -32,9 +34,10 @@ These changes can cost money or stop a job that passed before:
 - **A config path with a link that leaves the git checkout is exit 2.** Use a file in the checkout. A link
   that stays in the checkout, and a link outside of a checkout, still work for `check`. (#191)
 - **`record` does not follow a linked folder in the path of `--config`** if the link is inside the
-  checkout. This is exit 2. A pull request could use such a link to write into a different project. (#162)
+  checkout. This is exit 2. A pull request could use such a link to write into a different project. Use a
+  path with no link. (#162)
 - **`--report-md` does not replace a file of the project,** such as the config, a cases file, or a file in
-  `.evalpin/`. This is exit 2. Before, the report replaced the file. (#208)
+  `.evalpin/`. This is exit 2. Before, the report replaced the file. Use a different path. (#208)
 - **A `timeout_s` of more than 2147483 seconds is exit 2,** also for `check`. Before, `record` stopped with
   exit 70. (#162)
 - **The reply of a provider must be UTF-8.** Another encoding is exit 5. (#214)
