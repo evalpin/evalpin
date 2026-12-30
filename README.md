@@ -458,6 +458,8 @@ platform. Use it also when you write your evaluations in TypeScript or Go.
   empty folder to a gate for your own prompt
 - [Check your first pull request](https://github.com/evalpin/evalpin/blob/main/docs/first-pull-request.md):
   add the GitHub Action, and see a red and a green check, with no API key
+- [Use the terminal app](https://github.com/evalpin/evalpin/blob/main/docs/terminal-app.md): see each reply that
+  needs a look. No release has the app yet
 - [How evalpin works](https://github.com/evalpin/evalpin/blob/main/docs/how-it-works.md): the terms,
   the trust model, and privacy
 - [Recordings](https://github.com/evalpin/evalpin/blob/main/docs/recordings.md): when a recording is

@@ -517,7 +517,7 @@ the list, or below it in a window with less than 90 columns.
 | `esc` | Close the page, the search, or the list of all cases. |
 | `q`, `ctrl+q` | Close the app. |
 
-The mouse can select a case and scroll.
+The mouse can select a case and scroll. The page [Use the terminal app](terminal-app.md) has an example.
 
 - The window must have 60 columns and 16 rows or more. In a window with less than 30 rows, the app shows fewer scores
   and notes. The key `n` shows all of them.
