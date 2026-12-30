@@ -14,6 +14,7 @@ recordings
 gates
 write-a-rubric
 spend-cap
+ollama
 recipes
 reference
 ci-recipe

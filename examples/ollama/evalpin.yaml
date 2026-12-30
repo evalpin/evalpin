@@ -1,0 +1,31 @@
+version: 1
+
+providers:
+  ollama:
+    type: openai-compatible
+    base_url: http://localhost:11434/v1
+    api_key_env: LOCAL_API_KEY   # Ollama ignores the value, but the variable must have one
+    prices:
+      qwen2.5:1.5b-instruct:     # a local model costs nothing
+        input_per_mtok: 0
+        output_per_mtok: 0
+
+live:
+  max_cost_usd: 0.01
+  timeout_s: 120
+
+suites:
+  - name: order-number
+    provider: ollama
+    model: qwen2.5:1.5b-instruct
+    params:
+      temperature: 0
+      seed: 1
+      max_tokens: 20
+    prompt: prompt.yaml
+    cases: cases.jsonl
+    graders:
+      - id: exact-number
+        type: exact
+        gate:
+          min: 0.5
