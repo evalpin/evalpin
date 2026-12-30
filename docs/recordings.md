@@ -118,8 +118,56 @@ This has a cost: evalpin does not test the code that calls the model in your pro
 changes the prompt after the template, evalpin cannot see that. Use a cassette tool for the HTTP code, and
 evalpin for the prompt and the model.
 
-The same limit applies to retrieval. If your prompt contains retrieved text, write this text into the
-`vars` of the cases with a script. Then a change of the retrieval makes the recordings stale.
+The same limit applies to retrieval, and the next section shows what to do.
+
+## Retrieved text in a prompt
+
+evalpin does not run your search. If your prompt contains retrieved text, write this text into the `vars` of the cases
+with a script. This one is for a function `search` of your project:
+
+<!-- file: add_context.py -->
+```python
+import json
+from pathlib import Path
+
+from my_search import search
+
+cases = Path("cases/qa.jsonl")
+lines = []
+for line in cases.read_text(encoding="utf-8").split("\n"):
+    if line.strip():
+        case = json.loads(line)
+        case["vars"]["context"] = search(case["vars"]["question"])
+        lines.append(json.dumps(case, ensure_ascii=False) + "\n")
+cases.write_text("".join(lines), encoding="utf-8", newline="\n")
+```
+
+Use `{{ context }}` in the prompt template. After each change of the search or of the documents, run the script, and
+then `evalpin record`.
+
+**`check` cannot see that you forgot the script.** The cases still have the old text then, and the check is green. So
+let CI run the script too. Add these two steps to the job of the [CI recipe](ci-recipe.md), after the step with
+`evalpin check`:
+
+<!-- steps: ci -->
+```yaml
+      - run: python add_context.py
+      - run: git diff --exit-code -- cases/qa.jsonl
+```
+
+If the script gives a different text, the second step fails and shows the difference, and the job is red. Then the
+author of the pull request runs the script and commits the cases, and `evalpin record` makes the new recordings.
+
+- **Never run the script of a pull request from a fork on your computer.** It is code of another person, and it can read
+  your API key and your logins. The contributor runs the script and commits the cases. A maintainer runs only the
+  installed evalpin, as in [Pull requests from forks](ci-recipe.md#pull-requests-from-forks).
+- **The script must always give the same text for the same commit.** So the documents must be in the repository, and the
+  text must not contain a date or a random order. If your search needs a network or a database that changes, the step
+  can fail in a pull request that changed nothing. Do not use the step then, and run the script before each `record`.
+- **These steps run the code of the pull request.** `evalpin check` alone does not. So keep them after
+  `evalpin check`: they then cannot change the files that it reads. The job of the CI recipe has no secret, so do not
+  add one.
+- The first step can need more packages. Install them in a step before it.
 
 ## Privacy
 
