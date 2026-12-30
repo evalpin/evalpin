@@ -136,7 +136,8 @@ Read the diff of these files before you merge. The check cannot do this work.
   The diff of the pull request has all of them. GitHub hides large diffs, so open each hidden file.
 - Read the lines that start with `warning:` and `notice:`. They never change the exit code. They show:
   - each comparison that did not occur
-  - a number of cases that is different from the base score file, and each changed cases file
+  - a different number of cases, if the removed cases in the section "Gate weakened" do not explain it
+  - each changed cases file
   - removed suites and graders, and the suites that `--suite` left out
   - what changed in a judge, a judge that changed together with the replies, and grades of different models
   - the number of replies with a `finish_reason` that is not `stop`, for example a reply that the output
@@ -144,8 +145,9 @@ Read the diff of these files before you merge. The check cannot do this work.
 
 #### Changes of cases that give no line
 
-In these conditions, `check` does not print `cases file changed`. A different number of cases always gives
-a warning, if the base score file has the same grader.
+In these conditions, `check` does not print `cases file changed`. If the base score file has the same grader,
+`check` always shows a different number of cases: in the section [Gate weakened](reference.md#gate-weakened)
+or in a warning.
 
 - `evalpin.yaml` names another cases file that the base branch already has. The diff of `evalpin.yaml`
   shows this.

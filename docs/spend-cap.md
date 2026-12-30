@@ -10,8 +10,7 @@ The exact rules are in the [reference](reference.md#live).
 
 CI runs the example of this page with a local server in the place of the provider.
 
-> Version 0.1.0 of evalpin does not have `evalpin init`, `record --dry-run`, `record --all`, retries, and the grader
-> `llm-rubric`, and its output is different. The page describes the `main` branch.
+> This page needs evalpin 0.2.0 or newer. `evalpin --version` shows your version.
 
 ## The two caps
 
