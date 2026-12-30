@@ -72,7 +72,16 @@ class RequestTimeout(RetryableProviderError):  # noqa: N818  (the name is part o
 
 
 class ConnectionFailed(RetryableProviderError):  # noqa: N818  (the name is part of the design)
-    """The connection failed: DNS, connect, or reset."""
+    """The connection failed: DNS, connect, or reset.
+
+    With ``bad_certificate``, the TLS certificate of the host is not valid.
+    """
+
+    def __init__(
+        self, message: str, *, bad_certificate: bool = False, status_code: int | None = None
+    ) -> None:
+        super().__init__(message, status_code=status_code)
+        self.bad_certificate = bad_certificate
 
 
 class AuthError(FatalProviderError):
@@ -91,6 +100,8 @@ class MalformedResponse(FatalProviderError):  # noqa: N818  (the name is part of
     """The provider answered HTTP 200 with a body that evalpin cannot read.
 
     ``usage`` holds the token counts if the body has them. The ledger then adds their cost.
+    ``no_text``: the body is correct, but the model gave no text, for example a refusal. ``cut``: the
+    output limit ended the answer. ``is_error``: the body is an error of the provider.
     """
 
     def __init__(
@@ -99,9 +110,15 @@ class MalformedResponse(FatalProviderError):  # noqa: N818  (the name is part of
         *,
         usage: Usage | None = None,
         status_code: int | None = None,
+        no_text: bool = False,
+        cut: bool = False,
+        is_error: bool = False,
     ) -> None:
         super().__init__(message, status_code=status_code)
         self.usage = usage
+        self.no_text = no_text
+        self.cut = cut
+        self.is_error = is_error
 
 
 def build_provider(

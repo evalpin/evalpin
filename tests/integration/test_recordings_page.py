@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import shlex
+import subprocess
+import sys
 from pathlib import Path
 from typing import Final
 
@@ -221,3 +225,67 @@ def test_a_value_that_the_prompt_does_not_use_changes_nothing() -> None:
     text = path.read_text(encoding="utf-8")
     path.write_text(text.replace('"vars": {', '"vars": {"note": "x", ', 1), encoding="utf-8")
     assert cli.main(["check"]) == 0
+
+
+def git(*argv: str) -> None:
+    identity = ("-c", "user.name=Test", "-c", "user.email=test@example.invalid")
+    subprocess.run(["git", *identity, *argv], check=True, capture_output=True)  # noqa: S603, S607
+
+
+def ci() -> list[int]:
+    """Run ``check`` and then the steps of the page, until one fails, and return the exit codes."""
+    steps = [shlex.split(s) for s in re.findall(r"^ +- run: (.+)$", BLOCKS["steps: ci"], re.M)]
+    assert [step[0] for step in steps] == ["python", "git"]
+    steps[0][0] = sys.executable
+    codes: list[int] = []
+    for step in [[sys.executable, "-m", "evalpin", "check"], *steps]:
+        if not any(codes):
+            codes.append(subprocess.run(step, capture_output=True, check=False).returncode)  # noqa: S603
+    return codes
+
+
+def test_ci_finds_a_forgotten_script_for_retrieved_text(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for name in [name for name in os.environ if name.startswith("GIT_")]:
+        monkeypatch.delenv(name)
+    monkeypatch.setenv("HOME", str(tmp_path))  # no git config of the user
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    Path("add_context.py").write_text(BLOCKS["file: add_context.py"], encoding="utf-8")
+    Path("my_search.py").write_text(
+        "from pathlib import Path\n\n\n"
+        "def search(question):\n"
+        '    return Path("facts.txt").read_text(encoding="utf-8").strip()\n',
+        encoding="utf-8",
+    )
+    Path(".gitignore").write_text("__pycache__/\n", encoding="utf-8")
+    facts = Path("facts.txt")
+    facts.write_text("A week has 7 days.\u2028Caf\u00e9.\n", encoding="utf-8")
+    prompt = Path(PROMPT)
+    text = prompt.read_text(encoding="utf-8")
+    assert text.count("Answer briefly.") == 1
+    prompt.write_text(
+        text.replace("Answer briefly.", "Answer briefly. {{ context }}"), encoding="utf-8"
+    )
+    subprocess.run([sys.executable, "add_context.py"], check=True)
+    assert cli.main(["record"]) == 0
+    git("init", "-q", "-b", "main")
+    git("add", "-A")
+    git("commit", "-q", "-m", "base")
+    assert ci() == [0, 0, 0]
+
+    # The documents change, and nobody runs the script.
+    facts.write_text("A week has 5 days.\n", encoding="utf-8")
+    git("commit", "-q", "-a", "-m", "new facts")
+    assert ci() == [0, 0, 1]  # ``check`` is green, and the page warns about this
+
+    # The script ran now, so ``check`` finds the old recordings.
+    git("commit", "-q", "-a", "-m", "new cases")
+    capsys.readouterr()
+    assert ci() == [3]
+    assert cli.main(["check"]) == 3
+    assert "4 stale" in capsys.readouterr().out
+    assert cli.main(["record"]) == 0
+    git("add", "-A")
+    git("commit", "-q", "-m", "new recordings")
+    assert ci() == [0, 0, 0]

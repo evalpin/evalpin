@@ -519,7 +519,7 @@ def test_a_score_that_is_not_compared_does_not_look_like_one_with_no_change() ->
     row = "✓ qa/exact  1.0000  ━━━━━━━━━┃  needs 0.9000"
     assert seen == {
         NotCompared.NO_BASE_SCORE: f"{row}  no base score",
-        NotCompared.GRADER_CHANGED: f"{row}  grader changed",
+        NotCompared.GRADER_CHANGED: f"{row}  the grader changed",
     }
     # With no base ref, it is the same for all scores, so a notice says it one time.
     alone = metric([1], gate, None, NotCompared.NO_BASE_REF)
