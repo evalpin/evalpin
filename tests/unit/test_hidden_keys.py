@@ -15,6 +15,8 @@ import pytest
 from evalpin import baseref, scorefile
 from evalpin.baseref import ChangedRecording
 from evalpin.check_result import (
+    CaseFacts,
+    CaseState,
     CheckResult,
     GradeCause,
     GradeChange,
@@ -34,10 +36,12 @@ from evalpin.check_styled import terminal_rows
 from evalpin.config import Case, OpenAICompatibleProviderConfig
 from evalpin.errors import EvalpinError, register_secret
 from evalpin.graders.rubric import LlmRubricGrader
+from evalpin.messages import Message
 from evalpin.recordings import REQUEST_CHANGED
 from evalpin.scoring import GatedMetric, GateUnits, MetricScore
 from evalpin.stale import Change, crop, diff_lines, find_changes
 from evalpin.ui.start import register_keys
+from evalpin.ui.view import View
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -315,3 +319,69 @@ def test_a_key_in_each_name_and_text_of_a_result(name: str) -> None:
         text = rows(result, width)
         assert "***" in text
         assert leaks(text, KEY) == []
+
+
+# ---------------------------------------------------------------- the rows of ui/view.py
+
+
+def with_cases(result: CheckResult) -> CheckResult:
+    """Return the result with the facts of each case that has a reply, as ``collect`` does."""
+
+    def facts(suite: SuiteResult) -> tuple[CaseFacts, ...]:
+        return tuple(
+            CaseFacts(
+                name,
+                CaseState.FRESH,
+                (Message("system", reply.text), Message("user", reply.input)),
+                reply.expected,
+                reply.text,
+            )
+            for name, reply in suite.replies.items()
+        )
+
+    return replace(result, suites=tuple(replace(x, cases=facts(x)) for x in result.suites))
+
+
+def view_parts(result: CheckResult, width: int) -> list[str]:
+    """Return the text of each part of the app. A key can be divided between two rows of a part."""
+    view = View(result)
+    parts = [[view.head(width)], view.scores(width), view.notes(width), view.all_notes(width)]
+    parts.append(view.next_step(width))
+    for row in (*view.rows(), *view.rows(every=True)):
+        parts += [[view.line(row, width)], view.detail(row, width)]
+    return ["\n".join(row.plain for row in part) for part in parts]
+
+
+@pytest.mark.parametrize("name", with_the_key_as_each_name())
+def test_the_view_hides_a_key_in_each_name_and_text(name: str) -> None:
+    result = with_cases(with_the_key_as_each_name()[name])
+    if name not in ("missing", "differences"):  # they have no case, so the view has no name
+        assert any(leaks(part, KEY) for part in view_parts(result, 210))
+    register_secret(KEY)
+    for width in (24, 34, 60, 100, 210):
+        assert [found for part in view_parts(result, width) if (found := leaks(part, KEY))] == []
+
+
+@pytest.mark.parametrize("key", [*KEYS.values(), *ODD_KEYS.values()])
+def test_the_view_hides_a_key_at_each_place_of_a_diff(key: str) -> None:
+    register_secret(key)
+    for gap in range(0, 201, 7):
+        first, second = (
+            [f"{'= ' * 60}{text}{' =' * 150}" for text in texts]
+            for texts in (
+                (f"{key}{'-' * gap}OLD", f"{key}{'-' * gap}NEW"),
+                (f"OLD{'-' * gap}{key}", f"NEW{'-' * gap}{key}"),
+            )
+        )
+        for old, new in (first, second):
+            for part in view_parts(stale(material(old), material(new)), 60):
+                assert leaks(part, key) == [], gap
+
+
+def test_the_view_shows_that_a_key_replaces_a_key() -> None:
+    first, second = KEYS[30], DIGITS[-40:]
+    for key in (first, second):
+        register_secret(key)
+    view = View(stale(material(f"Use {first}"), material(f"Use {second}")))
+    rows = [row.plain for row in view.detail(view.rows()[1], 60)]
+    assert rows[-3:] == ["messages[0].content", "- Use ***", "+ Use ***"]

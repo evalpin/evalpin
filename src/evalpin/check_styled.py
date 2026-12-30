@@ -73,9 +73,9 @@ type Form = Callable[[CheckResult], list[str]]
 _TERMINAL_REPLIES: Final = 5
 _LOG_REPLIES: Final = 20
 _LOG_WIDTH: Final = 100
-_TONES: Final = {"PASS": GOOD, "FAIL": BAD, "NOT CHECKED": OLD, "no gate": NEUTRAL}
-_MARKS: Final = {"PASS": "✓", "FAIL": "✕", "NOT CHECKED": "!", "no gate": "·"}
-_MOVE_TONES: Final = {
+TONES: Final = {"PASS": GOOD, "FAIL": BAD, "NOT CHECKED": OLD, "no gate": NEUTRAL}
+MARKS: Final = {"PASS": "✓", "FAIL": "✕", "NOT CHECKED": "!", "no gate": "·"}
+MOVE_TONES: Final = {
     Move.WORSE: BAD,
     Move.WORSE_GRADE: BAD,
     Move.NOT_COMPARED: OLD,
@@ -197,7 +197,7 @@ def _needs(item: GatedMetric) -> str:
     return f"It needs {units_or_dash(item.needs_e4)} or more."
 
 
-def _reason(group: StaleGroup) -> tuple[str, Tone, str]:
+def reason_of(group: StaleGroup) -> tuple[str, Tone, str]:
     """Return a label, its colors, and a sentence for the reason of ``recordings.py``."""
     if group.reason == EDITED_BY_HAND:
         return "EDITED", BAD, "Somebody edited this by hand. Read it before you record again."
@@ -211,7 +211,7 @@ def _reason(group: StaleGroup) -> tuple[str, Tone, str]:
     return "STALE", OLD, crop(group.reason)
 
 
-def _limits(item: GatedMetric) -> str:
+def limits_text(item: GatedMetric) -> str:
     """Return the limits of the config and the base score."""
     gate = item.metric.gate
     parts = ["no gate"] if gate is None else []
@@ -305,7 +305,7 @@ def _weaker_rows(result: CheckResult, width: int) -> list[Text]:
     return tagged("weaker", OLD, lines)
 
 
-def _scores(result: CheckResult) -> list[tuple[str, GatedMetric]]:
+def named_scores(result: CheckResult) -> list[tuple[str, GatedMetric]]:
     """Return the metrics with their safe names. The metrics that fail come first."""
     rows = [
         (safe(f"{suite.name}/{item.metric.grader_id}"), item)
@@ -317,15 +317,15 @@ def _scores(result: CheckResult) -> list[tuple[str, GatedMetric]]:
 
 def _score_rows(result: CheckResult, width: int) -> list[Text]:
     """Return one row for each metric, and its limits if it fails or is not checked."""
-    scores = _scores(result)
+    scores = named_scores(result)
     first = MARGIN + 2
     longest = width - first - _NUMBERS
     name_width = max((len(name) for name, _ in scores if len(name) <= longest), default=0)
     has_bar = longest - name_width >= _BAR + 2
     rows: list[Text] = []
     for name, item in scores:
-        color = style(_TONES[item.result].front, bold=True)
-        row = Text.assemble(" " * MARGIN, (_MARKS[item.result], color), " ")
+        color = style(TONES[item.result].front, bold=True)
+        row = Text.assemble(" " * MARGIN, (MARKS[item.result], color), " ")
         if len(name) > longest:  # it gets a row of its own, so the suite stays legible
             rows.append(row.append(cut_start(name, width - first)))
             row = Text(" " * (first + name_width))
@@ -335,19 +335,19 @@ def _score_rows(result: CheckResult, width: int) -> list[Text]:
         score = format_units(item.metric.score_e4)
         row.append("  ").append(score, style(BAD.front if failed else None, bold=True))
         if has_bar:
-            row.append("  ").append(_bar(item))
-        row.append(f"  {_needs_text(item):<12}", SOFT)
+            row.append("  ").append(bar_text(item))
+        row.append(f"  {needs_text(item):<12}", SOFT)
         if item.delta_e4 is not None:
             row.append(f"  {delta_text(item.delta_e4)}", style(BAD.front) if failed else SOFT)
         rows.append(row)
-        if _has_more_limits(item):
-            rows += [Text(" " * first + x, SOFT) for x in wrap(_limits(item), width - first)]
+        if has_more_limits(item):
+            rows += [Text(" " * first + x, SOFT) for x in wrap(limits_text(item), width - first)]
         if (step := step_text(item)) is not None:
             rows += [Text(" " * first + x) for x in wrap(step, width - first)]
     return rows
 
 
-def _needs_text(item: GatedMetric) -> str:
+def needs_text(item: GatedMetric) -> str:
     if item.result == "NOT CHECKED":
         return "not checked"
     if item.needs_e4 is not None:
@@ -356,7 +356,7 @@ def _needs_text(item: GatedMetric) -> str:
     return "no limit" if gate is None or gate.max_e4 is None else f"max {format_units(gate.max_e4)}"
 
 
-def _has_more_limits(item: GatedMetric) -> bool:
+def has_more_limits(item: GatedMetric) -> bool:
     """Tell if the limits need a row: it fails, a part is not checked, or it has two sides."""
     gate = item.metric.gate
     return (
@@ -367,12 +367,12 @@ def _has_more_limits(item: GatedMetric) -> bool:
     )
 
 
-def _bar(item: GatedMetric) -> Text:
+def bar_text(item: GatedMetric, width: int = _BAR) -> Text:
     """Return a thin bar with a mark for the needed score."""
-    done, mark = paint.ruler(item.metric.score_e4, item.needs_e4, _BAR)
-    color = style(_TONES[item.result].front)
+    done, mark = paint.ruler(item.metric.score_e4, item.needs_e4, width)
+    color = style(TONES[item.result].front)
     bar = Text()
-    for cell in range(_BAR):
+    for cell in range(width):
         if cell == mark:
             bar.append("┃")
         else:
@@ -390,10 +390,10 @@ def _stale_rows(result: CheckResult, width: int) -> list[Text]:
         return tagged(word.lower(), tone, [Text(cut(safe(name), room), BOLD), *texts])
 
     for group in stale_groups(result.stale):
-        word, tone, text = _reason(group)
+        word, tone, text = reason_of(group)
         rows = block(word, tone, case_names(group.labels, sizes, 3), [text])
         for line in diff_lines(group.changes):
-            rows += [Text(" " * COLUMN) + row for row in _diff_rows(line, room)]
+            rows += [Text(" " * COLUMN) + row for row in diff_rows(line, room)]
         blocks.append(rows)
     if result.missing:
         names = case_names(result.missing, sizes, 3)
@@ -403,7 +403,7 @@ def _stale_rows(result: CheckResult, width: int) -> list[Text]:
     return join(blocks)
 
 
-def _diff_rows(line: DiffLine, room: int) -> list[Text]:
+def diff_rows(line: DiffLine, room: int) -> list[Text]:
     text = safe(line.text)
     if line.mark is DiffMark.FIELD:
         return [Text(), Text(cut(text, room))]
@@ -472,7 +472,7 @@ def _change_rows(result: CheckResult, width: int) -> list[Text]:
     room = width - len(space)
     shown, more = _shown_changes(result, _TERMINAL_REPLIES)
     for change in shown:
-        tone = _MOVE_TONES.get(change.move, NEUTRAL)
+        tone = MOVE_TONES.get(change.move, NEUTRAL)
         color = SOFT if tone is NEUTRAL else style(tone.front)
         tag = f"  {change.move}"
         name = cut_start(safe(change.label), room - len(tag))
@@ -602,7 +602,7 @@ def _log_weaker(result: CheckResult) -> list[Text]:
 
 
 def _log_scores(result: CheckResult) -> list[Text]:
-    scores = _scores(result)
+    scores = named_scores(result)
     if not scores:
         return []
     first = max(len(item.result) for _, item in scores) + 4
@@ -611,7 +611,7 @@ def _log_scores(result: CheckResult) -> list[Text]:
     head = f"{'':{first + width}}{'score':<8}{'':{bar_width}}  {'needs':<8}{'base':<8}{'min':<8}"
     rows = [Text(f"{head}max_drop  max" if result.has_max else f"{head}max_drop")]
     for name, item in scores:
-        gate, color = item.metric.gate, _TONES[item.result].log
+        gate, color = item.metric.gate, TONES[item.result].log
         row = Text.assemble(log_label(item.result.upper(), color))
         row.append(" " * (first - row.cell_len))
         row.append(
@@ -644,7 +644,7 @@ def _log_stale(result: CheckResult) -> list[list[Text]]:
     bold, indent = style(None, bold=True), " " * 8
     parts: list[list[Text]] = []
     for group in stale_groups(result.stale):
-        word, tone, text = _reason(group)
+        word, tone, text = reason_of(group)
         names = (f" {safe(case_names(group.labels, sizes))}", bold)
         rows = [Text.assemble(log_label(word, tone.log), names, f": {safe(text)}")]
         for line in diff_lines(group.changes):
@@ -699,7 +699,7 @@ def _log_changes(result: CheckResult) -> list[Text]:
     moves = move_width(shown)
     width = max((len(change.label) for change in shown), default=0)
     for change in shown:
-        back = _MOVE_TONES.get(change.move, NEUTRAL).log
+        back = MOVE_TONES.get(change.move, NEUTRAL).log
         name = (f" {safe(change.label):<{width}}", bold)
         texts = f"  was {safe(quoted(change.before))}  now {safe(quoted(change.after))}"
         rows.append(Text.assemble(log_label(f"{change.move:<{moves}}", back), name, texts))
