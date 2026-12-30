@@ -103,9 +103,21 @@ def _stdout_error(exc: OSError) -> errors.UsageError:
 
 
 def _write_stderr(text: str) -> None:
-    """Write one line to stderr. A closed stderr is ignored."""
-    with contextlib.suppress(BrokenPipeError):
+    """Write one line to stderr. A closed pipe or a full disk never changes the exit code."""
+    try:
         _console(stderr=True).print(_safe_text(text))
+    except OSError:
+        # Python flushes stderr at its end. The flush must not fail again, or the code is 120.
+        _point_at_devnull(sys.stderr)
+
+
+def _point_at_devnull(stream: TextIO) -> None:
+    """Let the file of a broken stream be os.devnull. A stream with no file stays as it is."""
+    with (
+        contextlib.suppress(AttributeError, OSError, ValueError),
+        Path(os.devnull).open("wb") as null,
+    ):
+        os.dup2(null.fileno(), stream.fileno())
 
 
 def _write_annotation(result: CheckResult) -> None:
@@ -129,10 +141,8 @@ def _write_annotation(result: CheckResult) -> None:
 def _redirect_stdout_to_devnull() -> None:
     """Point stdout at os.devnull, so later writes and the flush at exit do not fail."""
     broken = sys.stdout
-    devnull = os.fdopen(os.open(os.devnull, os.O_WRONLY), "w")
-    sys.stdout = devnull
-    with contextlib.suppress(AttributeError, OSError, ValueError):
-        os.dup2(devnull.fileno(), broken.fileno())
+    sys.stdout = os.fdopen(os.open(os.devnull, os.O_WRONLY), "w")
+    _point_at_devnull(broken)
 
 
 # ---------------------------------------------------------------- commands
@@ -233,6 +243,16 @@ def _parse_max_cost(text: str) -> Decimal:
     )
 
 
+def _parse_max_calls(text: str) -> int:
+    """Parse the call cap. Only plain digits: typer also takes "1_5", which is 15."""
+    if re.fullmatch(r"[0-9]{1,18}", text) and (calls := int(text)) > 0:
+        return calls
+    raise errors.CliUsageError(
+        f'invalid value "{text}" for --max-calls',
+        fix="Use a whole number of 1 or more, for example --max-calls 200.",
+    )
+
+
 @app.command()
 def record(
     ctx: typer.Context,
@@ -252,8 +272,8 @@ def record(
         typer.Option("--max-cost", metavar="USD", help="Spend cap for this run."),
     ] = None,
     max_calls: Annotated[
-        int | None,
-        typer.Option("--max-calls", metavar="N", min=1, help="Call cap for this run."),
+        str | None,
+        typer.Option("--max-calls", metavar="N", help="Call cap for this run."),
     ] = None,
     replace_all: Annotated[
         bool,
@@ -270,6 +290,7 @@ def record(
 ) -> int:
     """Call providers for stale or missing recordings, or for all. Write recordings and scores."""
     cost = None if max_cost is None else _parse_max_cost(max_cost)
+    calls = None if max_calls is None else _parse_max_calls(max_calls)
     # Import here, so that --version, --help and check do not load the record pipeline.
     from evalpin.record_styled import pick_output
     from evalpin.run_record import run_record
@@ -282,7 +303,7 @@ def record(
             config=config,
             suites=suite or [],
             max_cost=cost,
-            max_calls=max_calls,
+            max_calls=calls,
             environ=os.environ,
             emit=output.show,
             replace_all=replace_all,
