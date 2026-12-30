@@ -215,5 +215,6 @@ Then do these steps:
 
 1. Copy the workflow from the [CI recipe](ci-recipe.md). It runs `evalpin check` for each pull request.
    If your files are in a folder of the repository, add `--config <folder>/evalpin.yaml` to the command.
+   [Check your first pull request](first-pull-request.md) shows each step with an example.
 2. Add cases. Each wrong reply that a user finds is a good new case.
 3. With 20 cases or more, add `max_drop` to the gate. See [Choose a gate](gates.md).

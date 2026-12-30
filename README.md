@@ -431,6 +431,8 @@ platform. Use it also when you write your evaluations in TypeScript or Go.
 
 - [Make your first suite](https://github.com/evalpin/evalpin/blob/main/docs/first-suite.md): from an
   empty folder to a gate for your own prompt
+- [Check your first pull request](https://github.com/evalpin/evalpin/blob/main/docs/first-pull-request.md):
+  add the GitHub Action, and see a red and a green check, with no API key
 - [How evalpin works](https://github.com/evalpin/evalpin/blob/main/docs/how-it-works.md): the terms,
   the trust model, and privacy
 - [Recordings](https://github.com/evalpin/evalpin/blob/main/docs/recordings.md): when a recording is
