@@ -13,7 +13,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any, Final, NoReturn
+from typing import TYPE_CHECKING, Any, Final, NoReturn
 
 import pytest
 from pydantic import BaseModel
@@ -39,6 +39,9 @@ from evalpin.graders import GRADERS, LlmRubricGrader, build_grader
 from evalpin.keys import build_key_material, canonical_bytes, grader_fingerprint, request_key
 from evalpin.render import make_environment, render_suite
 from evalpin.run_check import run_check
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 ROOT: Final = Path(__file__).resolve().parents[2]
 PAGE: Final = ROOT / "docs" / "reference.md"
@@ -108,6 +111,7 @@ def test_every_code_block_is_a_tested_example() -> None:
         "scores",
         "canonical",
         "fingerprint",
+        "annotation",
     }
 
 
@@ -149,6 +153,24 @@ def test_the_project_gives_the_files_of_the_page(tmp_path: Path) -> None:
         # The version changes with each release.
         version = re.compile(r'("evalpin_version": )"[^"]*"')
         assert version.sub(r"\1", text) == version.sub(r"\1", EXAMPLES[name]), name
+
+
+def test_the_annotation_example(tmp_path: Path) -> None:
+    path = write_project(tmp_path)
+    text = path.read_text(encoding="utf-8")
+    assert text.count("min: 0.5") == 1
+    path.write_text(text.replace("min: 0.5", "min: 0.7"), encoding="utf-8")
+    assert cli.main(["record", "--config", str(path)]) == 0
+    done = subprocess.run(
+        [sys.executable, "-m", "evalpin", "check"],
+        cwd=tmp_path,
+        env={**os.environ, "GITHUB_ACTIONS": "true"},
+        capture_output=True,
+        encoding="utf-8",
+        check=False,
+        timeout=60,
+    )
+    assert (done.returncode, done.stderr) == (1, EXAMPLES["annotation"])
 
 
 def test_the_key_examples(tmp_path: Path) -> None:
@@ -366,7 +388,11 @@ def test_each_notice_is_on_the_page_and_each_row_is_real(
         subprocess.run(["git", *identity, *argv], cwd=root, check=True, capture_output=True)  # noqa: S603, S607
 
     def check(
-        *suites: str, base: str | None = "HEAD", summary: str = "", write: bool = False
+        *suites: str,
+        base: str | None = "HEAD",
+        summary: str = "",
+        write: bool = False,
+        annotate: Callable[[CheckResult], None] | None = None,
     ) -> None:
         environ = {"GITHUB_STEP_SUMMARY": summary}
         run_check(
@@ -377,6 +403,7 @@ def test_each_notice_is_on_the_page_and_each_row_is_real(
             write_scores=write,
             emit=lines.append,
             environ=environ,
+            annotate=annotate,
         )
 
     git("init", "-q")
@@ -480,7 +507,7 @@ def test_each_notice_is_on_the_page_and_each_row_is_real(
     path = project
     monkeypatch.setattr("evalpin.run_check.find_orphans", broken)
     monkeypatch.setattr("evalpin.report.render", broken)
-    check(summary="summary.md")
+    check(summary="summary.md", annotate=broken)
 
     other = tmp_path / "other"
     other.mkdir()

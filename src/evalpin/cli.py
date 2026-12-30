@@ -114,8 +114,16 @@ def _write_annotation(result: CheckResult) -> None:
 
     stream = cast("object", sys.stderr)
     if isinstance(stream, _SafeStream) and not is_file(sys.stderr):
-        with contextlib.suppress(OSError):  # the result does not depend on it
+        try:
             stream.write_annotation(result)
+        except OSError:
+            # The result does not depend on it. The text can still be in the buffer. Without this,
+            # the flush of the interpreter at exit fails again and changes the code to 120.
+            with (
+                contextlib.suppress(AttributeError, OSError, ValueError),
+                Path(os.devnull).open("wb") as devnull,
+            ):
+                os.dup2(devnull.fileno(), sys.stderr.fileno())
 
 
 def _redirect_stdout_to_devnull() -> None:

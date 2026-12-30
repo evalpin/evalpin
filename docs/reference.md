@@ -124,8 +124,9 @@ The report does the same.
 
 If `check` finishes with exit 1 or 3 in GitHub Actions, it writes one such command itself, as the last line:
 
+<!-- example: annotation -->
 ```text
-::error title=evalpin check::The gate fails: qa/exact-answer 0.5000 (min 0.7000). The log and the job summary have the details.
+::error title=evalpin check::The gate fails: math/exact-answer 0.5000 (min 0.7000). The log and the job summary have the details.
 ```
 
 - GitHub shows it as an error annotation on the page of the run.

@@ -892,7 +892,8 @@ def run_check(
 ) -> Findings:
     """Run ``check`` and print each line of ``form`` with ``emit``. Return what the run found.
 
-    ``annotate`` gets the result after the last line. An error in it is only a warning.
+    ``annotate`` gets the result after the last line and the last write. An error in it is only a
+    warning.
 
     The base ref is ``base_ref``, else ``origin/$GITHUB_BASE_REF`` from ``environ`` (default:
     the process environment). Raise an ``EvalpinError`` with exit code 2 for a problem in the
@@ -1094,12 +1095,12 @@ def _check(
         warnings.append(report.bug_warning(exc))
     for warning in warnings:
         emit(one_line(warning))
-    if annotate is not None:
+    if result.new_scores is not None:
+        write_scores(root, result.new_scores)
+    if annotate is not None:  # last, because an error above changes the exit code to 2
         try:
             annotate(result)
         except Exception as exc:
             reason = internal_error_line(exc)
             emit(one_line(f"warning: the annotation for GitHub Actions is missing: {reason}"))
-    if result.new_scores is not None:
-        write_scores(root, result.new_scores)
     return result.findings

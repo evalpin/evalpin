@@ -12,12 +12,14 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import NoReturn
 
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from evalpin import errors
+from evalpin import errors, run_check
+from evalpin.errors import UsageError
 
 COMMAND = re.compile(r"##\[|::.*::")
 EVIL = "##[add-mask]warning ::add-mask::error"
@@ -265,6 +267,68 @@ def test_a_file_gets_no_annotation(failing: Path) -> None:
         )
     assert done.returncode == 1
     assert "::error title" not in (failing / "log.txt").read_text("utf-8")
+
+
+@pytest.mark.parametrize("code", [1, 3])
+@pytest.mark.parametrize("kind", ["full disk", "no reader"])
+def test_a_broken_stderr_does_not_change_the_exit_code(failing: Path, kind: str, code: int) -> None:
+    if code == 3:
+        write_prompt(failing, "new")
+    if kind == "full disk":
+        if not Path("/dev/full").exists():
+            pytest.skip("no /dev/full on this system")
+        stderr = os.open("/dev/full", os.O_WRONLY)
+    else:
+        reader, stderr = os.pipe()
+        os.close(reader)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "GITHUB_"))}
+    try:
+        done = subprocess.run(
+            [sys.executable, "-m", "evalpin", "check"],
+            cwd=failing,
+            env={**env, "GITHUB_ACTIONS": "true", "PYTHONUTF8": "1"},
+            stdout=subprocess.PIPE,
+            stderr=stderr,
+            encoding="utf-8",
+            check=False,
+            timeout=60,
+        )
+    finally:
+        os.close(stderr)
+    assert done.returncode == code
+    assert done.stdout.splitlines()[-1].startswith(f"result: exit {code} ")
+
+
+@pytest.mark.parametrize("works", [True, False])
+def test_the_annotation_comes_after_the_score_file(
+    failing: Path, monkeypatch: pytest.MonkeyPatch, works: bool
+) -> None:
+    scores = failing / ".evalpin/scores.json"
+    scores.unlink()
+    seen: list[bool] = []
+
+    def no_write(*_args: object) -> NoReturn:
+        raise UsageError("cannot write the score file")
+
+    def check() -> None:
+        run_check.run_check(
+            config=failing / "evalpin.yaml",
+            suites=(),
+            base_ref=None,
+            report_md=None,
+            write_scores=True,
+            emit=lambda _line: None,
+            environ={},
+            annotate=lambda _result: seen.append(scores.exists()),
+        )
+
+    if works:
+        check()
+    else:
+        monkeypatch.setattr(run_check, "write_scores", no_write)
+        with pytest.raises(UsageError):
+            check()
+    assert seen == ([True] if works else [])
 
 
 def test_a_bug_in_the_annotation_does_not_change_the_result(failing: Path) -> None:
