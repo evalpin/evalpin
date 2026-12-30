@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 from dataclasses import replace
 from fractions import Fraction
 from hashlib import sha256
@@ -11,6 +12,7 @@ from typing import TYPE_CHECKING, Final
 
 import pytest
 
+from evalpin import baseref, scorefile
 from evalpin.baseref import ChangedRecording
 from evalpin.check_result import (
     CheckResult,
@@ -30,14 +32,15 @@ from evalpin.check_result import (
 )
 from evalpin.check_styled import terminal_rows
 from evalpin.config import Case, OpenAICompatibleProviderConfig
-from evalpin.errors import register_secret
+from evalpin.errors import EvalpinError, register_secret
 from evalpin.graders.rubric import LlmRubricGrader
 from evalpin.recordings import REQUEST_CHANGED
 from evalpin.scoring import GatedMetric, GateUnits, MetricScore
-from evalpin.stale import diff_lines, find_changes
+from evalpin.stale import Change, crop, diff_lines, find_changes
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
+    from pathlib import Path
 
     from evalpin.messages import JsonValue
 
@@ -162,6 +165,55 @@ def test_a_key_that_json_writes_in_a_different_form(name: str) -> None:
         assert leaks(shown(*pair), key) == [], what
 
 
+def test_a_key_in_a_change_that_is_already_text() -> None:
+    """The path and the order of the keys of a param go to the cut with no change."""
+    key = KEYS[60]
+    register_secret(key)
+    for gap in range(0, 170, 3):
+        name = f"{'p' * gap}{key}{'q' * 100}"
+        old, new = f'["{name}", "b"]', f'["b", "{name}"]'
+        for what, change in {
+            "path": Change(f"params.{name}", "1", "2"),
+            "old": Change("params.p (order of keys)", old, new),
+            "new": Change("params.p (order of keys)", new, old),
+        }.items():
+            text = "\n".join(line.text for line in diff_lines([change]))
+            assert leaks(text, key) == [], (what, gap)
+
+
+def test_a_hidden_key_does_not_move_the_cut_from_the_change() -> None:
+    """Both sides are hidden before the comparison. Else the cut is at a place that is equal."""
+    register_secret(KEYS[164])
+    same = f"{'- ' * 90}{KEYS[164]}{' -' * 90}"
+    for old, new in ((f"{same} OLD", f"{same} NEW"), (f"OLD {same}", f"NEW {same}")):
+        assert "OLD" in crop(old, new)
+        assert "NEW" in crop(new, old)
+
+
+@pytest.mark.parametrize("gap", range(0, 45, 4))
+def test_a_key_in_a_problem_before_the_screen(
+    gap: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Git and the score file give texts that evalpin cuts at 200 and at 40 characters."""
+    register_secret(KEY)
+    version = json.dumps({"format_version": f"{'x' * gap}{KEY}{'y' * 40}"})
+    with pytest.raises(EvalpinError) as in_the_file:
+        scorefile.parse_base_score_file(version.encode(), where="the base")
+    failed = subprocess.CompletedProcess([], 1, b"", f"{'x' * (160 + gap)}{KEY} more".encode())
+    monkeypatch.setattr(subprocess, "run", lambda *_args, **_more: failed)
+    with pytest.raises(EvalpinError) as in_git:
+        baseref._run_git(tmp_path, ["show"], fix="Fix.")
+
+    def broken(*_args: object, **_more: object) -> None:
+        raise OSError(f"{'x' * (160 + gap)}{KEY} more")
+
+    monkeypatch.setattr(subprocess, "run", broken)
+    with pytest.raises(EvalpinError) as at_the_start:
+        baseref._run_git(tmp_path, ["show"], fix="Fix.")
+    for caught in (in_the_file, in_git, at_the_start):
+        assert leaks(str(caught.value), KEY) == []
+
+
 def test_two_keys_in_place_of_each_other_leave_a_visible_change() -> None:
     first, second = KEYS[30], DIGITS[-40:]
     for key in (first, second):
@@ -213,7 +265,7 @@ def with_the_key_as_each_name() -> dict[str, CheckResult]:
         "missing": replace(EMPTY, missing=tuple(f"{KEY}/{case}" for case in ids)),
         "reason": replace(
             EMPTY,
-            stale=tuple(StaleRecording(f"{KEY}/c-{n}", "x" * n + KEY, ()) for n in range(130, 201)),
+            stale=(StaleRecording(f"{KEY}/c-1", f"{'x' * 140}{KEY}{' more' * 20}", ()),),
         ),
         "differences": replace(EMPTY, differences=tuple(texts)),
         "notes": replace(passes, notes=tuple(Note(NoteKind.WARNING, text) for text in texts)),

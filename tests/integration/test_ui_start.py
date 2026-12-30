@@ -42,8 +42,16 @@ def refusal(environ: dict[str, str] | None = None) -> str:
 
 
 @pytest.mark.usefixtures("ready")
+def test_a_dumb_terminal_is_no_terminal() -> None:
+    assert refusal({"TERM": "dumb"}) == (
+        "error: `evalpin ui` needs a terminal. `TERM` is `dumb`: this terminal cannot show an app. "
+        "Use `evalpin check`."
+    )
+
+
+@pytest.mark.usefixtures("ready")
 def test_the_app_starts_if_each_condition_is_true() -> None:
-    start.refuse_start({"CI": ""})
+    start.refuse_start({"CI": "", "TERM": "xterm"})
 
 
 def test_without_the_extra_the_command_says_how_to_install_it(

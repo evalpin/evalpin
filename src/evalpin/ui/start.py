@@ -74,6 +74,12 @@ def refuse_start(environ: Mapping[str, str]) -> None:
                 why=f"The standard {name} is not a terminal",
                 fix="Start it with no pipe and no redirection, or use `evalpin check`.",
             )
+    if environ.get("TERM") == "dumb":  # `check` prints plain text there
+        raise UsageError(
+            "`evalpin ui` needs a terminal",
+            why="`TERM` is `dumb`: this terminal cannot show an app",
+            fix="Use `evalpin check`.",
+        )
 
 
 def remove_variables(environ: MutableMapping[str, str]) -> None:

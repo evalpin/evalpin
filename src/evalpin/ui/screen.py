@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, ClassVar
 
 from rich.text import Text
+from rich.traceback import Traceback
 from textual.app import App
 from textual.containers import VerticalScroll
 from textual.widgets import Static
@@ -14,6 +15,7 @@ from evalpin.check_styled import terminal_rows
 from evalpin.styled import MAX_WIDTH, MIN_WIDTH
 
 if TYPE_CHECKING:
+    from rich.console import RenderableType
     from textual.app import ComposeResult
     from textual.binding import BindingType
     from textual.events import Resize
@@ -76,6 +78,25 @@ class ResultApp(App[None]):
             self._exception = error
             self._exception_event.set()
         self._close_messages_no_wait()
+
+    def panic(self, *renderables: RenderableType) -> None:
+        """Handle a bug in the thread that reads the keys. Textual gives only its traceback here.
+
+        Textual would print the traceback, and the app would end as if there was no bug.
+        """
+        stacks = [part.trace.stacks for part in renderables if isinstance(part, Traceback)]
+        first = next((stack for found in stacks for stack in found), None)
+        if first is None:
+            self._handle_exception(TerminalReadError("no details"))
+            return
+        error = TerminalReadError(f"{first.exc_type}: {first.exc_value}")
+        for frame in first.frames:  # for `--verbose`, with no values of local variables
+            error.add_note(f"File {frame.filename}, line {frame.lineno}, in {frame.name}")
+        self._handle_exception(error)
+
+
+class TerminalReadError(Exception):
+    """The thread of Textual that reads the keys has stopped."""
 
 
 def show(result: CheckResult) -> BaseException | None:

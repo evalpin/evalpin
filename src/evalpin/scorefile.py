@@ -22,7 +22,7 @@ from pydantic import (
 import evalpin
 from evalpin import paths
 from evalpin.config import GRADER_ID_PATTERN, SUITE_NAME_PATTERN
-from evalpin.errors import UsageError
+from evalpin.errors import UsageError, redact
 from evalpin.scoring import MetricScore, format_units
 from evalpin.strict_json import no_duplicates, reject_constant, require_int
 
@@ -162,6 +162,7 @@ def _check_version(text: str, *, where: str, fix: str) -> None:
         return
     # json.dumps escapes control characters. The text can come from a fork, so it has a limit.
     shown = "of a wrong type" if isinstance(version, dict | list) else json.dumps(version)
+    shown = redact(shown)  # before the cut, because a part of a key is not found
     if len(shown) > _VERSION_TEXT_LIMIT:
         shown = shown[:_VERSION_TEXT_LIMIT] + "..."
     raise ScoreFileVersionError(

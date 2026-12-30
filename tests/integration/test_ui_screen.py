@@ -157,14 +157,21 @@ def broken(self, *args):
 def in_a_worker(self):
     self.run_worker(lambda: broken(self), thread=True)
 
+def in_the_thread_for_the_keys(self):
+    from textual.drivers.linux_driver import LinuxDriver
+    LinuxDriver.run_input_thread = broken
+
 def with_an_error_of_evalpin(self):
     from evalpin.errors import UsageError
     raise UsageError("broken part")
 
 where = sys.argv[1]
+if where == "keys":
+    in_the_thread_for_the_keys(None)
 functions = {{"worker": in_a_worker, "usage": with_an_error_of_evalpin}}
 name = where if where not in functions else "on_mount"
-setattr(screen.ResultApp, name, functions.get(where, broken))
+if where != "keys":
+    setattr(screen.ResultApp, name, functions.get(where, broken))
 sys.exit(cli.main(sys.argv[2:]))
 """
 
@@ -297,7 +304,7 @@ def test_no_variable_presses_a_key_or_writes_a_file(
 
 @posix
 @pytest.mark.parametrize(
-    "where", ["__init__", "compose", "on_mount", "draw", "action_quit", "worker", "usage"]
+    "where", ["__init__", "compose", "on_mount", "draw", "action_quit", "worker", "usage", "keys"]
 )
 def test_a_bug_gives_exit_70_and_our_message(terminal: Callable[..., Terminal], where: str) -> None:
     app = terminal("-c", WITH_A_BUG, where, "ui")
@@ -307,7 +314,8 @@ def test_a_bug_gives_exit_70_and_our_message(terminal: Callable[..., Terminal], 
     assert app.end() == 70
     lines = app.after.split("\n")
     assert len(lines) == 1, app.after
-    kind = "UsageError" if where == "usage" else "RuntimeError"
+    kinds = {"usage": "UsageError", "keys": "TerminalReadError: RuntimeError"}
+    kind = kinds.get(where, "RuntimeError")
     assert lines[0].startswith(f"internal error: {kind}: broken part. This is a bug in evalpin.")
     assert LOCAL not in app.text
     assert "Traceback" not in app.text
@@ -326,6 +334,50 @@ def test_verbose_adds_our_traceback_with_no_values(terminal: Callable[..., Termi
 
 
 @posix
+def test_verbose_says_where_the_thread_for_the_keys_stopped(
+    terminal: Callable[..., Terminal],
+) -> None:
+    app = terminal("-c", WITH_A_BUG, "keys", "--verbose", "ui")
+    assert app.end() == 70
+    _, *lines = app.after.split("\n")
+    assert all(line.startswith("  |") for line in lines)
+    assert any(line.endswith("in broken") for line in lines), lines
+    assert LOCAL not in app.text
+
+
+@posix
+def test_the_app_uses_the_colors_of_the_theme_and_no_color_with_no_color(
+    terminal: Callable[..., Terminal],
+) -> None:
+    """The codes 30 to 37 and 90 to 97 are the 16 colors. 38 and 48 start all other colors."""
+    found = {}
+    for value in ("", "1"):
+        more = {"NO_COLOR": value} if value else {}
+        app = terminal("-m", "evalpin", "ui", COLORTERM="truecolor", **more)
+        app.shows("✕ FAIL")
+        app.press("q")
+        assert app.end() == 0
+        codes = re.findall(r"\x1b\[([0-9;]*)m", app.text)
+        found[value] = {int(code) for part in codes for code in part.split(";") if code}
+    front = {*range(30, 38), *range(90, 98)}
+    assert found[""] & front
+    assert not found["1"] & front
+    for used in found.values():
+        assert not used & {38, 48, *range(40, 48), *range(100, 108)}
+
+
+@posix
+def test_ctrl_c_as_a_key_does_not_stop_the_app(terminal: Callable[..., Terminal]) -> None:
+    app = terminal("-m", "evalpin", "ui")
+    app.shows("✕ FAIL")
+    app.press("\x03")
+    time.sleep(1)
+    assert app.process.poll() is None
+    app.press("q")
+    assert app.end() == 0
+
+
+@posix
 def test_ctrl_c_from_outside_ends_with_130_and_a_normal_terminal(
     terminal: Callable[..., Terminal],
 ) -> None:
@@ -339,7 +391,7 @@ def test_ctrl_c_from_outside_ends_with_130_and_a_normal_terminal(
 
 
 @posix
-@pytest.mark.parametrize("problem", ["config", "base", "CI"])
+@pytest.mark.parametrize("problem", ["config", "base", "CI", "dumb"])
 def test_a_problem_is_exit_2_before_any_screen(
     terminal: Callable[..., Terminal], project: Path, problem: str
 ) -> None:
@@ -348,6 +400,8 @@ def test_a_problem_is_exit_2_before_any_screen(
         replace(project, "version: 1", "version: 7")
     elif problem == "base":
         args += ["--base-ref", "origin/not-there"]
+    elif problem == "dumb":
+        more["TERM"] = "dumb"
     else:
         more["CI"] = "true"
     app = terminal(*args, **more)
@@ -356,6 +410,7 @@ def test_a_problem_is_exit_2_before_any_screen(
     assert "\x1b" not in app.text
 
 
+LONG_KEY = "".join(f"{n * n:x}" for n in range(90, 104))
 KEYS = """\
   local:
     type: openai-compatible
@@ -372,6 +427,17 @@ def test_the_keys_of_the_config_are_hidden_from_the_start(
     replace(project, "\nsuites:\n", f"{KEYS}\nsuites:\n")
     assert cli.main(["check", "--config", str(project / "evalpin.yaml")]) == 1
     assert 'got "Venus"' in capsys.readouterr().out
+    # A long line is cut near the change, and a part of the key must not stay.
+    path = project / "prompts/qa.yaml"
+    long = f"{'Answer briefly. ' * 9}{LONG_KEY}"
+    path.write_text(path.read_text("utf-8").replace("Answer briefly.", f"{long} Now.{long * 2}"))
+    app = terminal("-m", "evalpin", "ui", LOCAL_KEY=LONG_KEY)
+    app.shows("STALE")
+    app.press("q")
+    assert app.end() == 0
+    assert "***" in app.text
+    assert not [i for i in range(len(LONG_KEY) - 5) if LONG_KEY[i : i + 6] in app.text]
+    path.write_text(path.read_text("utf-8").replace(f"{long} Now.{long * 2}", "Answer briefly."))
     for key, shown in (("Venus", '"***"'), ("n", '"Ve***us"')):
         app = terminal("-m", "evalpin", "ui", LOCAL_KEY=key)
         app.shows(shown)

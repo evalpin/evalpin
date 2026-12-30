@@ -503,7 +503,8 @@ have. Install the extra `ui`. These commands also update an older evalpin:
   request is `evalpin check`.
 - The app reads the files one time, at the start. It changes no file and makes no call.
 - The app does not start without the extra, if the variable `CI` is set, or if the standard input, output, or error is
-  not a terminal (exit 2).
+  not a terminal (exit 2). A terminal with `TERM=dumb` cannot show the app, so this is exit 2 too.
+- In the app, `Ctrl-C` does not stop evalpin. Press `q`.
 - The app shows `***` in place of each API key of the config that is in the environment. `check` loads no key, so it
   cannot do this. A short key, such as `x` for a local server, also hides the same letters in a reply.
 
@@ -1290,7 +1291,7 @@ All numbers in this file are integers. The keys are sorted, and the indent is 2 
 | 4 | `BUDGET_EXCEEDED` | `record` | The worst-case cost is above the spend cap, or the run reached the spend cap or the call cap. With `--all`: the call cap is below the number of cases and grades. |
 | 5 | `PROVIDER_ERROR` | `record` | A call failed, also after its [retries](#retries), or evalpin cannot store the reply. A reply cannot be stored if it has a lone surrogate (one half of a character). A low output limit can cause this. |
 | 70 | `INTERNAL_ERROR` | `init`, `check`, `record`, `ui` | evalpin has a bug. The message shows where to report it. Add the output of `--verbose` to your report. |
-| 130 | None | `init`, `check`, `record`, `ui` | You stopped the run with Ctrl-C. |
+| 130 | None | `init`, `check`, `record`, `ui` | You stopped the run with Ctrl-C. For `ui`, this is possible only before the app opens. |
 
 If more than one condition occurs, evalpin uses the first code in this order: 2, 70, 5, 4, 3, 1, 0.
 For example, if one suite is stale and another suite fails its gate, the code is 3. The output shows
