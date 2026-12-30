@@ -92,7 +92,9 @@ def test_a_link_of_a_published_readme_still_works(target: str) -> None:
 def not_released(text: str) -> list[str]:
     """Return each sentence such as "No release has the app yet", also with a line end in it."""
     flat = re.sub(r"[\s*_>]+", " ", text)  # no line end, and no mark for bold text or a quote
-    return re.findall(r"\bno release\b[^.!?]{0,100}?\byet\b", flat, re.IGNORECASE)
+    inside = r"(?:[^.!?]|[.!?](?=\S)){0,100}?"  # a dot in "0.2.0" does not end the sentence
+    pattern = rf"\bno release\b{inside}\byet\b|\bnot in (?:a|any) release yet\b"
+    return re.findall(pattern, flat, re.IGNORECASE)
 
 
 @pytest.mark.parametrize(
@@ -107,6 +109,11 @@ def not_released(text: str) -> list[str]:
             "No release has the app yet",
         ),
         ("> There is no release\n> with this flag yet.", "no release with this flag yet"),
+        (
+            "No release (0.2.0 is the newest) has it yet.",
+            "No release (0.2.0 is the newest) has it yet",
+        ),
+        ("This is not in a release yet.", "not in a release yet"),
         ("There is no release on a Sunday. We did not test it yet.", None),
         ("Version 0.2.0 does not have this command.", None),
     ],
