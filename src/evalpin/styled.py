@@ -53,7 +53,7 @@ def pick_look(stream: TextIO | None, environ: Mapping[str, str]) -> Look:
     except (UnicodeEncodeError, LookupError):
         return "plain"
     if environ.get("GITHUB_ACTIONS") == "true":
-        return "plain" if _is_file(stream) else "log"
+        return "plain" if is_file(stream) else "log"
     if not stream.isatty():
         return "plain"
     # Windows Terminal has 24-bit color, but it does not set COLORTERM.
@@ -68,7 +68,7 @@ def pick_look(stream: TextIO | None, environ: Mapping[str, str]) -> Look:
     return min(width, MAX_WIDTH)
 
 
-def _is_file(stream: TextIO) -> bool:
+def is_file(stream: TextIO) -> bool:
     """Tell if the output goes to a file. The log of a job is a pipe, and so is ``| grep``."""
     try:
         return stat.S_ISREG(os.fstat(stream.fileno()).st_mode)

@@ -116,11 +116,27 @@ not the `expected` text. If a list shows a reply one time for all graders, and t
 text names its graders: `does not match the pattern (short), matches the pattern (no-apology)`. The output shows a
 maximum of 60 characters of each text, and of 120 for the reason of a judge.
 
-Errors go to stderr. All other lines go to stdout.
+Errors and the annotation for GitHub Actions go to stderr. All other lines go to stdout.
 
 GitHub Actions reads a text such as `##[name]` or `::name::` in a job log as a command. A pull request can
 put such a text in a file. So `check` and `record` print it with a backslash: `##\[name]` and `:\:name::`.
 The report does the same.
+
+If `check` finishes with exit 1 or 3 in GitHub Actions, it writes one such command itself, as the last line:
+
+<!-- example: annotation -->
+```text
+::error title=evalpin check::The gate fails: math/exact-answer 0.5000 (min 0.7000). The log and the job summary have the details.
+```
+
+- GitHub shows it as an error annotation on the page of the run.
+- It has only fixed words, numbers, and the names of suites and graders. It has no reply and no reason of a
+  judge. It names a maximum of 5 scores.
+- `check` writes it only if the variable `GITHUB_ACTIONS` is `true` and stderr is not a file. It is not in stdout and
+  not in a report.
+- A pull request can change the workflow and write its own annotation. So do not trust an annotation more
+  than the diff.
+- We did not test it with a pull request from a fork.
 
 ### Report
 
@@ -307,6 +323,7 @@ the table are about the report, so they are only in the output, after the result
 | `notice: the orphan recordings are not known; a folder cannot be read: <reason>` | For example, you do not have the permission to read a folder in `.evalpin/`. |
 | `warning: cannot write the job summary (GITHUB_STEP_SUMMARY): <reason>` | The result stays the same. |
 | `warning: the report is not complete: internal error: <error>` | evalpin has a bug. The result stays the same. |
+| `warning: the annotation for GitHub Actions is missing: internal error: <error>` | evalpin has a bug. The result stays the same. |
 
 A list in a line has a maximum of 20 items. After them, the line has `and <number> more`.
 

@@ -182,6 +182,7 @@ class ResultApp(App[None]):
         self.items: list[Row | None] = []  # `None` is an empty row
         self.places: list[int] = []  # the items that a person can select
         self.place = 0  # the index in `places`
+        self.before: Row | None = None  # selected before the search, until the person selects more
         self._fill()
         self.page = ""  # or `notes`, or `help`: a page is in place of the list and the details
         self.window = Size(0, 0)
@@ -208,17 +209,21 @@ class ResultApp(App[None]):
     def on_resize(self, event: Resize) -> None:
         self.draw(event.size)  # `self.size` is still the old one here
 
-    def _fill(self) -> None:
-        """Make the list again. The same case stays selected if it is in the new list too."""
-        before = self.items[self.places[self.place]] if self.places else None
+    def _fill(self, wanted: Row | None = None) -> None:
+        """Make the list again, and select ``wanted``, or the same item as now."""
+        wanted = wanted or self._selected
         self.items = []
         for row in self.view.rows(every=self.every, term=self.term.strip()):
             if self.items and isinstance(row, Title):
                 self.items.append(None)
             self.items.append(row)
         self.places = [n for n, row in enumerate(self.items) if isinstance(row, CaseRow | GroupRow)]
-        same = (n for n, place in enumerate(self.places) if self.items[place] is before)
+        same = (n for n, place in enumerate(self.places) if self.items[place] == wanted)
         self.place = next(same, 0)
+
+    @property
+    def _selected(self) -> Row | None:
+        return self.items[self.places[self.place]] if self.places else None
 
     # ---------------------------------------------------------------- the parts of the window
 
@@ -355,6 +360,7 @@ class ResultApp(App[None]):
 
     def _go(self, place: int) -> None:
         place = max(min(place, len(self.places) - 1), 0)
+        self.before = None
         if place != self.place:
             self.place = place
             self.query_one(Details).top = 0
@@ -380,6 +386,8 @@ class ResultApp(App[None]):
 
     def action_search(self) -> None:
         """Open the row for the text. It is at the place of the keys."""
+        if not self.term:
+            self.before = self._selected
         self.page, self.typing = "", True
         self._show_list()
 
@@ -417,12 +425,13 @@ class ResultApp(App[None]):
             return
         if self.typing or self.term:
             self.typing, self.term = False, ""
+            self._show_list(self.before)
         else:
             self.every = False
-        self._show_list()
+            self._show_list()
 
-    def _show_list(self) -> None:
-        self._fill()
+    def _show_list(self, wanted: Row | None = None) -> None:
+        self._fill(wanted)
         self.query_one(Details).top = 0
         self.draw(self.window)
 
