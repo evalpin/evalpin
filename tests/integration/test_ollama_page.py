@@ -18,6 +18,8 @@ import pytest
 
 from evalpin import cli
 from evalpin.config import LlmRubricGraderConfig, load_project
+from evalpin.graders import build_judge
+from evalpin.graders.rubric import InvalidGradeError
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -154,9 +156,16 @@ def test_the_config_of_the_page_is_the_config_of_the_example() -> None:
     assert BLOCKS["file: evalpin.yaml"] == (EXAMPLE / "evalpin.yaml").read_text(encoding="utf-8")
 
 
-def test_the_judge_of_the_page_is_a_valid_grader(clone: Path) -> None:
+def test_the_judge_of_the_page_and_the_message_for_an_answer_that_is_not_json(clone: Path) -> None:
     with (clone / "evalpin.yaml").open("a", encoding="utf-8") as file:
         file.write(BLOCKS["file: judge.yaml"])
-    judge = load_project(clone / "evalpin.yaml").loaded.config.suites[0].graders[1]
+    config = load_project(clone / "evalpin.yaml").loaded.config
+    judge = config.suites[0].graders[1]
     assert isinstance(judge, LlmRubricGraderConfig)
     assert judge.params["response_format"] == {"type": "json_object"}
+    with pytest.raises(InvalidGradeError) as caught:
+        build_judge(judge, config.providers["ollama"]).grade("I refuse.", "Hello.")
+    assert f"| `no valid grade: {caught.value.problem}` |" in TEXT
+    # This grader has response_format already.
+    assert caught.value.fix == "Use a different judge model."
+    assert "If it is there already, use a different judge model." in TEXT

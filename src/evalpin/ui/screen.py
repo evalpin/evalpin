@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+import signal
+import time
 from typing import TYPE_CHECKING, ClassVar
 
 from rich.text import Text
@@ -15,6 +19,8 @@ from evalpin.check_styled import terminal_rows
 from evalpin.styled import MAX_WIDTH, MIN_WIDTH
 
 if TYPE_CHECKING:
+    from types import FrameType
+
     from rich.console import RenderableType
     from textual.app import ComposeResult
     from textual.binding import BindingType
@@ -23,6 +29,7 @@ if TYPE_CHECKING:
     from evalpin.check_result import CheckResult
 
 _MARGIN = 2
+_PATIENCE = 2.0  # seconds for the app to close after a signal
 
 
 class ResultApp(App[None]):
@@ -42,6 +49,8 @@ class ResultApp(App[None]):
         super().__init__(ansi_color=True)
         self.check_result = result
         self.bug: BaseException | None = None
+        self.interrupted_at: float | None = None
+        self._own_loop: asyncio.AbstractEventLoop | None = None
 
     def compose(self) -> ComposeResult:
         with VerticalScroll():
@@ -49,7 +58,10 @@ class ResultApp(App[None]):
         yield Static(Text.assemble(("q", "bold"), " quit"), id="keys")
 
     def on_mount(self) -> None:
+        self._own_loop = asyncio.get_running_loop()
         self.draw(self.size.width)
+        if self.interrupted_at is not None:  # the signal came before the screen
+            self.exit()
 
     def on_resize(self, event: Resize) -> None:
         self.draw(event.size.width)  # `self.size` is still the old one here
@@ -63,6 +75,12 @@ class ResultApp(App[None]):
     async def action_quit(self) -> None:
         """Close the app. ``q`` and the ``ctrl+q`` of Textual both come here."""
         self.exit()
+
+    def close_soon(self) -> None:
+        """Close the app from a signal handler. Before the start, ``on_mount`` does it."""
+        if self._own_loop is not None:
+            with contextlib.suppress(RuntimeError):  # the loop is closed: the app is at its end
+                self._own_loop.call_soon_threadsafe(self.exit)
 
     def _handle_exception(self, error: Exception) -> None:
         """Keep the first bug and close the app.
@@ -100,7 +118,28 @@ class TerminalReadError(Exception):
 
 
 def show(result: CheckResult) -> BaseException | None:
-    """Show the result until the user closes the app. Return the bug that stopped it, or None."""
+    """Show the result until the user closes the app. Return the bug that stopped it, or None.
+
+    Raise ``KeyboardInterrupt`` for a SIGINT, after the terminal is normal again. ``Ctrl-C`` in the
+    app is only a key.
+    """
     app = ResultApp(result)
-    app.run()
+    before = signal.getsignal(signal.SIGINT)
+
+    def close(_signum: int, _frame: FrameType | None) -> None:
+        """Close the app, and do not raise: in the middle of a step, asyncio prints a traceback."""
+        if app.interrupted_at is None:
+            app.interrupted_at = time.monotonic()
+            app.close_soon()
+        elif time.monotonic() - app.interrupted_at > _PATIENCE:  # the app does not answer
+            signal.signal(signal.SIGINT, before)
+            signal.raise_signal(signal.SIGINT)
+
+    signal.signal(signal.SIGINT, close)
+    try:
+        app.run()
+    finally:
+        signal.signal(signal.SIGINT, before)
+    if app.interrupted_at is not None and app.bug is None:
+        raise KeyboardInterrupt
     return app.bug
