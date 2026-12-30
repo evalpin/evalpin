@@ -175,7 +175,7 @@ def test_a_small_window_shows_two_scores_and_the_first_note() -> None:
     result = made_up(3, notes=4, suites=4)
     small, large = (after_keys(ResultApp(result), size=(60, rows))[0] for rows in (16, 40))
     assert small.count("/exact  0.0000") == 1
-    assert "and 3 more, 3 FAIL" in small
+    assert "and 3 more, 3 FAIL (n)" in small
     assert "warning 1" in small
     assert "warning 2" not in small
     for shown in (small, large):
@@ -188,7 +188,7 @@ def test_a_small_window_shows_two_scores_and_the_first_note() -> None:
         assert set(starts) == {4}
     assert large.count("/exact  0.0000") == 4
     assert "warning 2" in large
-    assert "and 2 more" in large
+    assert "and 2 more (n)" in large
 
 
 @pytest.mark.parametrize("size", [(59, 16), (60, 15), (10, 3), (1, 1)])
@@ -376,14 +376,63 @@ def test_ctrl_c_opens_no_message_and_the_mouse_marks_no_text(project: Path) -> N
     assert chosen is None
 
 
-@pytest.mark.parametrize("width", [60, 80, 89, 90, 110, 160])
-def test_no_row_loses_its_end(project: Path, width: int) -> None:
-    """The parts of the window have the width that the rows are made for."""
+@pytest.mark.parametrize("size", [(60, 16), (80, 24), (89, 30), (90, 30), (110, 30), (160, 50)])
+def test_the_last_cell_of_each_part(size: tuple[int, int]) -> None:
+    """Each part ends 2 cells before the edge. There is no scroll bar, also with more rows."""
+    width = size[0]
+    end = width - 2
+    prompt = "Z" * 9999
+    shown = after_keys(ResultApp(made_up(200, prompt=prompt)), "space", size=size)[1]
+    lines = shown.split("\n")
+    assert next(line for line in lines if "q quit" in line).endswith("1 of 200")
+    assert max(map(len, lines)) == end
+    assert "more rows" in shown
+    left = 2 if width < 90 else 39  # the list has 34 cells and a gap of 3
+    rows = [line for line in lines if "ZZ" in line]
+    assert rows
+    assert {len(line) for line in rows} == {min(end, left + 100)}
+    [page] = after_keys(ResultApp(made_up(1)), "n", size=size)[1:]
+    assert max(map(len, page.split("\n"))) <= end
+
+
+@pytest.mark.parametrize("size", [(60, 16), (80, 24), (89, 30), (90, 30), (110, 30), (160, 50)])
+def test_the_number_of_a_change_is_in_the_last_cell_of_the_list(
+    project: Path, size: tuple[int, int]
+) -> None:
     path = project / "prompts/qa.yaml"
     path.write_text(path.read_text("utf-8").replace("Answer briefly.", "Be brief."), "utf-8")
-    [shown] = after_keys(ResultApp(result_of(project)), size=(width, 40))
+    [shown] = after_keys(ResultApp(result_of(project)), size=size)
     row = next(line for line in shown.split("\n") if "› qa: prompt" in line)  # noqa: RUF001
-    assert re.search(r"qa: prompt +4( |$)", row), shown
+    assert row[size[0] - 3 if size[0] < 90 else 35] == "4"
+
+
+def commit(root: Path) -> None:
+    for args in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-qm", "base"]):
+        identity = ["-c", "user.name=test", "-c", "user.email=test@example.invalid"]
+        subprocess.run(["git", *identity, *args], cwd=root, check=True)  # noqa: S603, S607
+
+
+def test_a_reply_that_changed_from_the_base_shows_both_replies(project: Path) -> None:
+    commit(project)
+    config = str(project / "evalpin.yaml")
+    same = collect(load_project(project / "evalpin.yaml", suites=()), (), "main")
+    replace(project, 'reply: "7"', "reply: Seven days")
+    path = project / "prompts/qa.yaml"
+    path.write_text(path.read_text("utf-8").replace("Answer briefly.", "Be brief."), "utf-8")
+    assert cli.main(["record", "--config", config]) == 0
+    assert cli.main(["check", "--config", config, "--write-scores"]) == 1
+    result = collect(load_project(project / "evalpin.yaml", suites=()), (), "main")
+    assert "changed from main" not in after_keys(ResultApp(same))[0]
+    [shown] = after_keys(ResultApp(result))
+    assert "1 now wrong" in shown
+    assert "changed from main: now wrong" in shown
+    assert re.search(r"was +7\n", shown)
+    assert re.search(r"now +Seven days\n", shown)
+
+
+@pytest.mark.parametrize("width", [60, 80, 89, 90, 110, 160])
+def test_no_row_loses_its_end(width: int) -> None:
+    """The parts of the window have the width that the rows are made for."""
     for prompt in ("Z" * 700, " ".join(f"word-{n}" for n in range(100, 200))):
         [shown] = after_keys(ResultApp(made_up(2, prompt=prompt)), size=(width, 60))
         assert shown.count("Z") == prompt.count("Z")

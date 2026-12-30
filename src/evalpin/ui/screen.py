@@ -207,9 +207,9 @@ class ResultApp(App[None]):
         self.screen.set_class(window.width >= _BESIDE, "beside")
         self.screen.set_class(height < _LOW, "low")
         most_scores, most_notes = (2, 1) if height < _LOW else (4, 2) if height < 30 else (6, 3)
-        notes = self.view.notes(width - _MARGIN, max(most_notes, 2))[:most_notes]
+        notes = self.view.notes(width - _MARGIN, max(most_notes, 2), "n")[:most_notes]
         self._write("head", [self.view.head(width)])
-        self._write("scores", self.view.scores(width - _MARGIN, most_scores))
+        self._write("scores", self.view.scores(width - _MARGIN, most_scores, "n"))
         self._write("notes", notes)
         self._draw_body()
 

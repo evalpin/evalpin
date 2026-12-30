@@ -434,6 +434,7 @@ def test_the_score_rows_have_a_limit_and_name_what_fails_below_it() -> None:
         "  and 4",
     ]
     assert plain(view.scores(80, limit=4))[-1] == "  and 4 more, 1 FAIL"
+    assert plain(view.scores(80, limit=4, key="n"))[-1] == "  and 4 more, 1 FAIL (n)"
     assert len(view.scores(80, limit=7)) == 7
 
 

@@ -132,8 +132,11 @@ class View:
             row.append(f" {text}")
         return row
 
-    def scores(self, width: int, limit: int = 6) -> list[Text]:
-        """Return a row for each score, at most ``limit`` rows. The scores that fail are first."""
+    def scores(self, width: int, limit: int = 6, key: str = "") -> list[Text]:
+        """Return a row for each score, at most ``limit`` rows. The scores that fail are first.
+
+        ``key`` is the key that shows all of them. The last row names it if there are more.
+        """
         items = named_scores(self.result)
         shown = items if len(items) <= limit else items[: max(limit - 1, 0)]
         bar = 20 if width >= _WIDE else 10
@@ -146,19 +149,22 @@ class View:
         if len(items) > len(shown):
             failed = sum(item.result == "FAIL" for _, item in items[len(shown) :])
             more = f"  and {len(items) - len(shown)} more" + (f", {failed} FAIL" if failed else "")
+            more += f" ({key})" if key else ""
             rows.append(Text(cut(more, width), SOFT))
         return rows
 
-    def notes(self, width: int, limit: int = 3) -> list[Text]:
+    def notes(self, width: int, limit: int = 3, key: str = "") -> list[Text]:
         """Return what makes the gate weaker, the warnings, and the notices, one row for each.
 
-        There are at most ``limit`` rows. The last one says how many notes it leaves out.
+        There are at most ``limit`` rows. The last one says how many notes it leaves out, and which
+        ``key`` shows them.
         """
         found = self._notes(short=True)
         shown = found if len(found) <= limit else found[: max(limit - 1, 0)]
         rows = [_note_row(word, tone, text, width) for word, tone, text in shown]
         if len(found) > len(shown):
-            rows.append(Text(cut(f"and {len(found) - len(shown)} more", width), SOFT))
+            more = f"and {len(found) - len(shown)} more" + (f" ({key})" if key else "")
+            rows.append(Text(cut(more, width), SOFT))
         return rows
 
     def all_notes(self, width: int) -> list[Text]:
