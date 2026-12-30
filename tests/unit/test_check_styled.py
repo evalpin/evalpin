@@ -640,7 +640,7 @@ TRUE_COLOR: Final = {"COLORTERM": "truecolor", "TERM": "xterm-256color"}
 def _columns(monkeypatch: pytest.MonkeyPatch, columns: int) -> None:
     size = os.terminal_size((columns, 40))
     monkeypatch.setattr(os, "get_terminal_size", lambda _fd: size)
-    monkeypatch.setattr(styled, "_is_file", lambda _stream: False)
+    monkeypatch.setattr(styled, "is_file", lambda _stream: False)
 
 
 @pytest.mark.usefixtures("_columns")

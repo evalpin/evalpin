@@ -32,7 +32,7 @@ from evalpin.check_result import (
     WeakerGate,
     WeakerKind,
 )
-from evalpin.check_styled import terminal_rows
+from evalpin.check_styled import terminal_lines
 from evalpin.config import Case, OpenAICompatibleProviderConfig
 from evalpin.errors import EvalpinError, register_secret
 from evalpin.graders.rubric import LlmRubricGrader
@@ -82,7 +82,7 @@ def shown(old: Mapping[str, JsonValue], new: Mapping[str, JsonValue]) -> str:
 
 
 def rows(result: CheckResult, width: int) -> str:
-    return "\n".join(row.plain for row in terminal_rows(result, width))
+    return re.sub(r"\x1b\[[0-9;]*m", "", "\n".join(terminal_lines(result, width)))
 
 
 def stale(old: Mapping[str, JsonValue], new: Mapping[str, JsonValue]) -> CheckResult:
