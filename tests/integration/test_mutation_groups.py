@@ -37,6 +37,8 @@ LEFT_OUT: Final = {
     "run_init": "copies the example project",
     "styled": "makes text",
     "ui.__init__": "has no code",
+    "ui.screen": "needs Textual, which this job does not have",
+    "ui.start": "checks the terminal and calls the other modules: its faults need tests with Textual and a terminal",
     "ui.view": "makes text",
 }
 

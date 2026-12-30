@@ -550,6 +550,11 @@ dependencies = [
     { name = "typer" },
 ]
 
+[package.optional-dependencies]
+ui = [
+    { name = "textual" },
+]
+
 [package.dev-dependencies]
 dev = [
     { name = "hypothesis" },
@@ -585,8 +590,10 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.14.4,<3" },
     { name = "pyyaml", specifier = ">=6.0.4,<7" },
     { name = "rich", specifier = ">=15" },
+    { name = "textual", marker = "extra == 'ui'", specifier = ">=8.2.8,<9" },
     { name = "typer", specifier = ">=0.29.3,<0.30" },
 ]
+provides-extras = ["ui"]
 
 [package.metadata.requires-dev]
 dev = [

@@ -101,6 +101,10 @@ There is no code of the app yet, and no released version has the extra `ui`. The
 - When the first part of the app is in evalpin, [ADR-0003](ADR-0003-minimal-dependencies.md) and
   [ADR-0004](ADR-0004-check-record-split.md) each get a sentence about it.
 
+Added on 2026-12-30: the code has the first part of the app. It shows the result of `check` and has the key `q`. It
+starts no run and asks no question, so points 7 to 11 are not in the code yet. ADR-0003 and ADR-0004 have their
+sentences. No released version has the extra `ui` yet.
+
 ## Sources
 
 | No. | Fact | Source | Checked |

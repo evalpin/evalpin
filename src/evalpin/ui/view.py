@@ -1,8 +1,8 @@
 """What the app shows, as rows of text. Pure code: no I/O, and no import of Textual.
 
-The words, marks, and colors are those of ``check``. ``_case_rows`` and ``_clean_group`` remove the
-keys from each text of a project or a provider first: after a cut, a search, or a diff, a half of a
-key could be left, and it is still a secret. ``safe`` then removes each code for the terminal. The
+The words, marks, and colors are those of ``check``. ``_case_rows`` removes the keys from each text
+of a case first: after a cut or a search, a half of a key could be left, and it is still a secret.
+``stale.diff_lines`` does the same for a diff. ``safe`` then removes each code for the terminal. The
 rows are ``Text`` and not ``str``, because Textual can read a ``str`` as markup.
 """
 
@@ -119,7 +119,7 @@ class View:
     def head(self, width: int) -> Text:
         """Return the result and what it means, in one row. The second sentence can be missing."""
         state = state_of(self.result)
-        title, text = map(safe, headline(self.result))
+        title, text = headline(self.result)
         lead = f"{state.symbol} {state.word}  "
         room = width - len(lead)
         row = Text.assemble((lead, style(state.tone.front, bold=True)), (cut(title, room), BOLD))
@@ -132,7 +132,7 @@ class View:
         items = named_scores(self.result)
         shown = items if len(items) <= limit else items[: max(limit - 1, 0)]
         bar = 20 if width >= _WIDE else 10
-        names = [safe(name) for name, _ in shown]
+        names = [name for name, _ in shown]
         name_width = min(max(map(cell_len, names), default=0), max(width - bar - 38, 8))
         rows = [
             _score_row(name, item, name_width, bar, width)
@@ -195,7 +195,7 @@ class View:
 
     def _parts(self) -> list[tuple[str, Sequence[Row]]]:
         result = self.result
-        groups = [GroupRow(_clean_group(group)) for group in stale_groups(result.stale)]
+        groups = [GroupRow(group) for group in stale_groups(result.stale)]
         missing = self._pick(result.missing, set())
         seen: set[str] = set()  # a case is in the first part of the list that it fits in
         moves = {move: [x.label for x in result.reply_changes if x.move is move] for move in Move}
@@ -413,14 +413,6 @@ def _clean_facts(facts: CaseFacts) -> CaseFacts:
 
 def _clean_grade(grade: JudgeGrade) -> JudgeGrade:
     return replace(grade, reason=_hidden(grade.reason))
-
-
-def _clean_group(group: StaleGroup) -> StaleGroup:
-    changes = tuple(
-        replace(x, path=redact(x.path), old=_hidden(x.old), new=_hidden(x.new))
-        for x in group.changes
-    )
-    return replace(group, reason=redact(group.reason), changes=changes)
 
 
 def _wrong(suite: SuiteResult) -> tuple[dict[str, list[GatedMetric]], set[str]]:

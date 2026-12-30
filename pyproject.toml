@@ -38,6 +38,12 @@ dependencies = [
   "typer>=0.29.3,<0.30",  # cli.py imports a private module of typer
 ]
 
+[project.optional-dependencies]
+# Only src/evalpin/ui/screen.py imports it. ui/start.py has the same range.
+ui = [
+  "textual>=8.2.8,<9",
+]
+
 [project.scripts]
 evalpin = "evalpin.__main__:main"
 
@@ -148,6 +154,15 @@ enable_error_code = ["ignore-without-code", "redundant-expr", "truthy-bool"]
 files = ["src", "tests"]
 plugins = ["pydantic.mypy"]
 
+# The extra `ui` is not in the normal jobs. The job `ui` in ci.yml has it, and there mypy reads its types.
+[[tool.mypy.overrides]]
+module = ["textual.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["evalpin.ui.screen"]
+disallow_subclassing_any = false
+
 # ---------------------------------------------------------------- pytest
 [tool.pytest.ini_options]
 minversion = "9.0"
@@ -160,7 +175,8 @@ filterwarnings = ["error"]
 [tool.coverage.run]
 branch = true
 source = ["evalpin"]
-omit = ["*/evalpin/__main__.py"]
+# The job of the coverage limit does not have Textual, so it cannot import the screen.
+omit = ["*/evalpin/__main__.py", "*/evalpin/ui/screen.py"]
 
 [tool.coverage.report]
 # With no precision, 89.5 becomes 90 before the comparison, and the gate passes.

@@ -63,6 +63,8 @@ Bad:
   different test renders the same templates in two processes and compares the results.
 - Added on 2026-12-26: `record` has retries ([#94](https://github.com/evalpin/evalpin/issues/94)). They are a small
   loop in evalpin, with no new dependency.
+- Added on 2026-12-30: the command `evalpin ui` needs Textual. Textual is not a runtime dependency: it is in the
+  extra `ui`, so the six dependencies of a normal installation are the same ([ADR-0014](ADR-0014-terminal-app-as-an-extra.md)).
 - evalpin has no size limits for YAML files and templates. They are planned
   ([#101](https://github.com/evalpin/evalpin/issues/101),
   [#105](https://github.com/evalpin/evalpin/issues/105)).
