@@ -10,6 +10,8 @@ from typing import TYPE_CHECKING
 import pytest
 
 import evalpin.providers
+from evalpin.cli import main
+from evalpin.config import load_project
 from evalpin.errors import (
     BudgetExceeded,
     CliUsageError,
@@ -25,7 +27,8 @@ from evalpin.messages import ProviderRequest, ProviderResponse, Usage
 from evalpin.paths import recording_path
 from evalpin.providers import ServerError
 from evalpin.record_text import RecordOutput
-from evalpin.recordings import Fresh, classify, read_recording
+from evalpin.recordings import Fresh, classify, make_recording, read_recording, write_recording
+from evalpin.run_check import prepare
 from evalpin.run_record import run_record
 
 if TYPE_CHECKING:
@@ -630,3 +633,41 @@ def test_the_provider_is_closed_on_the_budget_path(
     with pytest.raises(BudgetExceeded):
         go(config, [], max_calls=1)
     assert stub.closed == 1
+
+
+def _project_with_a_live_suite(root: Path) -> None:
+    """Write a fake and a live suite. Their prompts have words that are also in the keys below."""
+    config = _config(suites=["fake", "remote"], extra_provider=True)
+    price = "    prices: {m-1: {input_per_mtok: 1, output_per_mtok: 1}}\n"
+    config = config.replace("EXAMPLE_KEY\n", f"EXAMPLE_KEY\n{price}")
+    config = config.replace("    prompt:", "    params: {max_tokens: 10}\n    prompt:")
+    _write(root, "evalpin.yaml", config)
+    for name in ("fake", "remote"):
+        _suite_files(root, name, 1, word="Answer my key")
+
+
+@pytest.mark.parametrize("key", ["my key-123", "Answer key", "my\nkey-123", "good-key-123"])
+def test_a_word_of_a_key_does_not_change_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], key: str
+) -> None:
+    """``record`` refuses a key with a space only if a live call needs it."""
+    _project_with_a_live_suite(tmp_path)
+    args = ["record", "--config", str(tmp_path / "evalpin.yaml")]
+    monkeypatch.setenv("EXAMPLE_KEY", key)
+    assert main([*args, "--dry-run"]) == 0
+    out, err = capsys.readouterr()
+    assert "key from providers.remote.api_key_env\n" in out
+    assert "result: exit 0 OK (dry run, 2 calls," in out
+    assert ("***" in out, err) == (False, "")
+
+    if key != "good-key-123":
+        assert main([*args, "--max-cost", "1"]) == 2
+        err = capsys.readouterr().err
+        assert 'the API key of the provider "remote" cannot be used' in err
+        assert "***" not in err
+
+    live = prepare(load_project(tmp_path / "evalpin.yaml", suites=["remote"]))[0]
+    reply = ProviderResponse("x", usage=None, finish_reason="stop", model=None, raw={})
+    write_recording(live.path, make_recording(live.material, reply, Decimal(0)))
+    assert main(args) == 0  # only the fake suite needs a call
+    assert "1 of 1 recording written" in capsys.readouterr().out

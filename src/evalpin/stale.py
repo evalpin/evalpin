@@ -2,6 +2,9 @@
 
 The old side comes from a recording, and a pull request from a fork can control it. So every
 printed text is escaped, and the number and the length of the lines have a limit.
+
+A text can also hold an API key. If a key is registered, it is hidden in the raw text, before an
+escape changes it and before a cut leaves a part of it.
 """
 
 import json
@@ -13,6 +16,7 @@ from enum import StrEnum
 from typing import Any, Final
 
 from evalpin.config import one_line
+from evalpin.errors import redact
 from evalpin.keys import canonical_bytes
 from evalpin.messages import JsonValue
 
@@ -91,12 +95,30 @@ def _json(value: object) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True)
 
 
+def _hidden(value: object) -> object:
+    """Hide the keys in each text of a JSON value. A text can hold JSON too, as for a judge.
+
+    ``crop`` hides a key in a name.
+    """
+    if isinstance(value, str):
+        return redact(value)
+    if isinstance(value, list):
+        return [_hidden(item) for item in value]
+    if isinstance(value, dict):
+        return {name: _hidden(item) for name, item in value.items()}
+    return value
+
+
 def _value_change(path: str, old: object, new: object) -> Iterator[Change]:
     """Yield one change if the values differ. JSON text is compared: ``True == 1`` in Python."""
     old_text = None if old is _MISSING else _json(old)
     new_text = None if new is _MISSING else _json(new)
     if old_text != new_text:
-        yield Change(path, old_text, new_text)
+        yield Change(
+            path,
+            None if old is _MISSING else _json(_hidden(old)),
+            None if new is _MISSING else _json(_hidden(new)),
+        )
 
 
 def _material_changes(old: dict[str, Any], new: dict[str, Any]) -> Iterator[Change]:
@@ -162,7 +184,7 @@ def _message_changes(path: str, old: object, new: object) -> Iterator[Change]:
             yield from _value_change(f"{path}.{key}", a, b)
 
 
-def _line_blocks(old: list[str], new: list[str]) -> list[_Block]:
+def _line_blocks(old: list[str], new: list[str]) -> list[tuple[list[str], list[str]]]:
     """Return the changed ranges of lines. The time is linear, except for a small range."""
     start, end = 0, 0
     shortest = min(len(old), len(new))
@@ -179,11 +201,16 @@ def _line_blocks(old: list[str], new: list[str]) -> list[_Block]:
     ]
 
 
+def _shown(line: str) -> str:
+    """Hide the keys. Double a backslash, as in JSON: else ``\\t`` and a tab print the same text."""
+    return redact(line).replace("\\", "\\\\")
+
+
 def _blocks(change: Change) -> list[_Block]:
     if change.is_text and change.old is not None and change.new is not None:
-        # A literal backslash is doubled, as in JSON. Else ``\\t`` and a tab print the same text.
-        old, new = (text.replace("\\", "\\\\") for text in (change.old, change.new))
-        return _line_blocks(old.split("\n"), new.split("\n"))
+        # The raw lines are compared, so a key that replaces a key is a change too.
+        blocks = _line_blocks(change.old.split("\n"), change.new.split("\n"))
+        return [([_shown(x) for x in old], [_shown(x) for x in new]) for old, new in blocks]
     return [([change.old], [change.new])]
 
 
@@ -214,6 +241,8 @@ def crop(text: str | None, other: str | None = None) -> str:
         return "(not set)"
     if text == "":
         return "(empty line)"
+    text = redact(text)  # before the cut, because a part of a key is not found
+    other = None if other is None else redact(other)
     if len(text) <= MAX_TEXT:
         whole = escape(text, at_end=True)
         if len(whole) <= MAX_TEXT:

@@ -105,6 +105,30 @@ jobs:
       - run: uv sync --locked
       - run: uv run pytest tests/integration
 
+  ui:
+    # The only job with the extra `ui`. The other jobs prove that evalpin works without it.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: "3.13"
+          enable-cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+      - run: uv sync --locked --extra ui
+      # Without the package, the tests of the screen are skipped. This step fails then.
+      - run: uv run --locked --extra ui python -c "import evalpin.ui.screen"
+      - run: uv run --locked --extra ui mypy
+      - run: >-
+          uv run --locked --extra ui pytest tests/unit/test_import_rules.py tests/integration/test_import_isolation.py
+          tests/integration/test_ui_start.py tests/integration/test_ui_screen.py
+
   example-check:
     # Installs the tool from the commit, as a user does. Then it runs the exact quickstart
     # commands of the README. It needs no API key. fetch-depth 0 gives origin/<base>.
@@ -193,7 +217,7 @@ jobs:
   ci-result:
     # The one required check for the build jobs. A skipped or failed job counts as a failure.
     if: always()
-    needs: [lint, typecheck, test, integration, example-check, docs-build, dogfood]
+    needs: [lint, typecheck, test, integration, ui, example-check, docs-build, dogfood]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}

@@ -16,7 +16,7 @@ trap 'rm -rf "$work"' EXIT
 
 audit_all() {
   local code=0 file
-  uv export --locked --all-groups --no-emit-project --no-hashes --format requirements-txt --quiet |
+  uv export --locked --all-groups --all-extras --no-emit-project --no-hashes --format requirements-txt --quiet |
     grep -E '^[A-Za-z0-9._-]+==' | sed -E 's/[[:space:]]*;.*$//' | sort -u >"$work/export.txt"
 
   # Each version in uv.lock must be in the export, or no one audits it.

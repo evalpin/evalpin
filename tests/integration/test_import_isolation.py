@@ -1,7 +1,7 @@
 """Import isolation in a fresh interpreter.
 
 The child process imports every ``evalpin`` module except ``evalpin.providers``
-and its submodules. Then it reports which network clients and which provider
+and its submodules, and ``evalpin.ui.screen``, which needs the extra ``ui``. Then it reports which network clients and which provider
 modules are in ``sys.modules``. Both lists must be empty.
 
 ``socket`` is not asserted because the standard library (``email.utils``, used by
@@ -35,6 +35,7 @@ WATCHED = (
     "anthropic",
     "litellm",
     "evalpin.providers",
+    "textual",
 )
 
 
@@ -45,7 +46,7 @@ def is_providers(name):
 def import_all(package):
     imported = [package.__name__]
     for info in pkgutil.iter_modules(package.__path__, package.__name__ + "."):
-        if is_providers(info.name):
+        if is_providers(info.name) or info.name == "evalpin.ui.screen":
             continue
         module = importlib.import_module(info.name)
         if info.ispkg:
@@ -77,7 +78,7 @@ def test_check_side_modules_do_not_load_a_network_client_or_the_providers() -> N
     )
     assert result.returncode == 0, result.stderr
     report = json.loads(result.stdout)
-    assert "evalpin.messages" in report["imported"]
+    assert {"evalpin.messages", "evalpin.ui.start"} <= set(report["imported"])
     assert report["loaded"] == []
 
 

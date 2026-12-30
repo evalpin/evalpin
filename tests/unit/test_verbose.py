@@ -135,7 +135,8 @@ def test_a_key_with_a_quote_is_hidden_in_each_repr(key: str) -> None:
 def test_no_model_shows_its_input_in_an_error() -> None:
     """The error text of pydantic has the input, and a file can hold a key."""
     for module in pkgutil.walk_packages(evalpin.__path__, "evalpin."):
-        if not module.name.endswith("__main__"):
+        # The screen needs the extra `ui`, and it has no model.
+        if not module.name.endswith(("__main__", ".ui.screen")):
             importlib.import_module(module.name)
     models: list[type[BaseModel]] = []
     todo = [BaseModel]
