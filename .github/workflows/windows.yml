@@ -53,7 +53,14 @@ jobs:
       - run: uv sync --locked
       - run: uv run pytest tests/unit
 
+  # Two jobs, because these tests take 7 to 11 minutes on Windows. The two values of "tests" are opposites, so
+  # each test runs in exactly one job.
   windows-integration:
+    name: windows-integration (${{ matrix.tests }})
+    strategy:
+      fail-fast: false
+      matrix:
+        tests: ["check", "not check"]
     runs-on: windows-latest
     timeout-minutes: 15
     permissions:
@@ -70,4 +77,4 @@ jobs:
           enable-cache: true
           save-cache: ${{ github.ref == 'refs/heads/main' }}
       - run: uv sync --locked
-      - run: uv run pytest tests/integration
+      - run: uv run pytest tests/integration -k "${{ matrix.tests }}"
