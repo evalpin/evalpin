@@ -237,9 +237,10 @@ def test_an_input_at_its_end_is_a_terminal_that_is_gone(monkeypatch: pytest.Monk
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows ends the process with its console")
-def test_a_key_that_textual_reads_during_the_look_is_not_the_end(
+def test_keys_that_textual_reads_during_the_looks_are_not_the_end(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """With many keys in a short time, Textual can be quicker some times in a row."""
     import select
 
     read, write = os.pipe()
@@ -252,6 +253,12 @@ def test_a_key_that_textual_reads_during_the_look_is_not_the_end(
             os.read(read, 1)  # Textual was quicker
         return found
 
+    def next_key(_seconds: float) -> None:
+        if keys:
+            os.write(write, keys.pop())
+
+    keys = [b"y"] * 5
+    monkeypatch.setattr("time.sleep", next_key)
     monkeypatch.setattr(start, "is_terminal", lambda _stream: True)
     monkeypatch.setattr(select, "select", quick)
     with os.fdopen(read, encoding="utf-8") as stream:
@@ -360,7 +367,8 @@ def test_each_run_has_the_same_caps_and_the_money_of_the_session() -> None:
 
 @pytest.mark.parametrize(
     "flag",
-    [f"--max-cost={x}" for x in ("0", "NaN", "1_5", "-1", "")] + ["--max-calls=0", "--max-calls=x"],
+    [f"--max-cost={x}" for x in ("0", "NaN", "1_5", "-1", "")]
+    + [f"--max-calls={x}" for x in ("0", "x", "1_5", "+5", "1.0", "5 ", "-1", "")],
 )
 def test_a_wrong_cap_is_exit_2_with_the_text_of_record(
     flag: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]

@@ -32,7 +32,7 @@ _KEPT_VARIABLE: Final = "TEXTUAL_ANIMATIONS"
 _SHORT_S: Final = 0.3  # most runs end so fast that a line about the wait has no use
 _STEP_S: Final = 0.5  # a wait with no end could stop Ctrl-C on Windows
 _LAST_S: Final = 1.0  # after Ctrl-C: a file that is written now becomes complete
-_LOOKS: Final = 3  # so often the input must be at its end
+_LOOKS: Final = 10  # so often the input must be at its end. With 3, a quick paste can look like it
 _BETWEEN_LOOKS_S: Final = 0.005
 _WAITS_NO_CALL: Final = (
     "evalpin: the app is closed. This waits for the end of the run. No call is open"

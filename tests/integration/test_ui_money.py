@@ -756,6 +756,7 @@ def test_a_real_yes_in_a_terminal_makes_the_calls(terminal: Start, server: Serve
     assert TITLE not in app.read()
     agree(app, "y\r")  # `enter` after the `y` is a habit
     app.shows("4 of 4 recordings written, 4 calls, $0.50")
+    app.shows("The result above is new.")  # the run is over, and not only its last call
     assert server.calls == CASES
     app.press("q")
     assert app.end() == 0

@@ -368,12 +368,13 @@ def ui(
         typer.Option("--max-cost", metavar="USD", help="Spend cap for each run."),
     ] = None,
     max_calls: Annotated[
-        int | None,
-        typer.Option("--max-calls", metavar="N", min=1, help="Call cap for each run."),
+        str | None,
+        typer.Option("--max-calls", metavar="N", help="Call cap for each run."),
     ] = None,
 ) -> int:
     """Show the result of check in a terminal app. It needs the extra evalpin[ui]. Not for CI."""
     cost = None if max_cost is None else _parse_max_cost(max_cost)
+    calls = None if max_calls is None else _parse_max_calls(max_calls)
     from evalpin.ui.start import run_ui
 
     bug = run_ui(
@@ -383,7 +384,7 @@ def ui(
         environ=os.environ,
         write=_write_stderr,
         max_cost=cost,
-        max_calls=max_calls,
+        max_calls=calls,
     )
     if bug is not None:
         # Not `raise`: an error of a library in the app is a bug too, also if its type has a different code.
