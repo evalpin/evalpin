@@ -220,7 +220,7 @@ class ResultApp(App[None]):
 
     @property
     def _too_small(self) -> bool:
-        return self.window.width < _LEAST[0] or self.window.height < _LEAST[1]
+        return bool(self.window.width < _LEAST[0] or self.window.height < _LEAST[1])
 
     @property
     def _covered(self) -> bool:

@@ -282,7 +282,8 @@ def test_the_help_names_each_key() -> None:
     """A key that is in the help or in the last row must do something, and the other way round."""
     names = {"question_mark": "?", "escape": "esc", "pagedown": "pgdn", "pageup": "pgup"}
     names |= {"up": "↑", "down": "↓"}
-    keys = {key for item in ResultApp.BINDINGS for key in item[0].split(",")}  # type: ignore[index]
+    keys = {key for item in ResultApp.BINDINGS if type(item) is tuple for key in item[0].split(",")}
+    assert len(keys) > 10
     app = ResultApp(made_up(2))
     text = after_keys(app, "question_mark", size=(100, 40))[1]
     rows = text[text.index("Keys") : text.index("Marks")].split("\n")[1:]
@@ -295,6 +296,23 @@ def test_the_arrows_scroll_the_help_and_do_not_move_the_selection() -> None:
     assert shown[1] != shown[2]
     assert "more rows" in shown[1]
     assert shown[3] == shown[0]
+
+
+def test_a_page_and_the_details_start_at_their_first_row() -> None:
+    prompt = "\n".join(f"line {n} of the prompt" for n in range(1, 101))
+    first, down, text, below, back = after_keys(
+        ResultApp(made_up(3, prompt=prompt)),
+        "end space",
+        "question_mark",
+        "space",
+        "escape",
+        size=(60, 16),
+    )
+    assert "Keys" in text
+    assert "Keys" not in below
+    assert "input 3" not in down
+    assert "input 1" in first
+    assert "input 3" in back
 
 
 def test_the_mouse_selects_a_case_and_scrolls() -> None:
@@ -417,6 +435,7 @@ def test_a_reply_that_changed_from_the_base_shows_both_replies(project: Path) ->
     config = str(project / "evalpin.yaml")
     same = collect(load_project(project / "evalpin.yaml", suites=()), (), "main")
     replace(project, 'reply: "7"', "reply: Seven days")
+    replace(project, "reply: Venus", "reply: Mercury")
     path = project / "prompts/qa.yaml"
     path.write_text(path.read_text("utf-8").replace("Answer briefly.", "Be brief."), "utf-8")
     assert cli.main(["record", "--config", config]) == 0
@@ -430,6 +449,8 @@ def test_a_reply_that_changed_from_the_base_shows_both_replies(project: Path) ->
     for size in ((80, 24), (110, 30)):
         [shown] = after_keys(ResultApp(result), size=size)
         assert "1 now wrong" in shown
+        lines = [line[:36].strip() for line in shown.split("\n")]
+        assert lines[lines.index("1 changed") - 1] == ""  # an empty row before the next title
         assert "changed from main: now wrong" in shown
         assert re.search(r"was +7\n", shown)
         assert re.search(r"now +Seven days\n", shown)
