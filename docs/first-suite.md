@@ -6,8 +6,7 @@ provider with an OpenAI-compatible API. For an example with no key, use the [qui
 Install evalpin with [`uv`](https://docs.astral.sh/uv/): `uv tool install evalpin`. The
 [quickstart](../README.md#quickstart) has a different way, and the solution if your shell does not find the command.
 
-> Version 0.1.0 of evalpin does not have `record --dry-run`, and it prints different text. With this version, go from
-> step 3 to step 5. The page describes the `main` branch.
+> This page needs evalpin 0.2.0 or newer. `evalpin --version` shows your version.
 
 CI runs the commands of this page with a local server in the place of the provider. So the replies on this page are
 scripted. The replies, the tokens, and the costs of your model are different.

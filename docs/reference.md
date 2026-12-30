@@ -1094,7 +1094,7 @@ in an object, a number that is not finite, and more than 64 nested levels.
 ```json
 {
   "cost_usd": 0,
-  "evalpin_version": "0.1.0",
+  "evalpin_version": "0.2.0",
   "format_version": 1,
   "key_material": {
     "base_url": null,
@@ -1187,7 +1187,7 @@ same reply gives the same bytes.
 <!-- example: scores -->
 ```json
 {
-  "evalpin_version": "0.1.0",
+  "evalpin_version": "0.2.0",
   "format_version": 1,
   "suites": {
     "math": {
