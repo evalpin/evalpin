@@ -101,7 +101,7 @@ class MalformedResponse(FatalProviderError):  # noqa: N818  (the name is part of
 
     ``usage`` holds the token counts if the body has them. The ledger then adds their cost.
     ``no_text``: the body is correct, but the model gave no text, for example a refusal. ``cut``: the
-    output limit ended the answer.
+    output limit ended the answer. ``is_error``: the body is an error of the provider.
     """
 
     def __init__(
@@ -112,11 +112,13 @@ class MalformedResponse(FatalProviderError):  # noqa: N818  (the name is part of
         status_code: int | None = None,
         no_text: bool = False,
         cut: bool = False,
+        is_error: bool = False,
     ) -> None:
         super().__init__(message, status_code=status_code)
         self.usage = usage
         self.no_text = no_text
         self.cut = cut
+        self.is_error = is_error
 
 
 def build_provider(

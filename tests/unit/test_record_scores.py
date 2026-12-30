@@ -214,9 +214,10 @@ def test_exit_5_writes_no_score_file(tmp_path: Path, monkeypatch: pytest.MonkeyP
     )
     # The same request can give the same reply, and the user pays for each one.
     assert info.value.fix == (
-        "Raise the output limit (max_tokens or max_completion_tokens) or change the prompt. "
-        "A new run calls the provider for this case again, "
-        "and you pay for the call again."
+        "Remove the case, change the prompt, or raise the output limit (max_tokens or "
+        "max_completion_tokens) of the suite. Run record again to continue. "
+        "You can pay for this call again, and a changed prompt or param makes a new call necessary "
+        "for each case of the suite."
     )
     assert lines[2:] == [
         "STOP   qa/q-1  no recording  $0.00",

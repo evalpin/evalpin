@@ -378,6 +378,27 @@ def test_malformed_2xx_json(body: Any, with_usage: bool) -> None:
     assert str(info.value).startswith("HTTP 200 from api.openai.com: ")
 
 
+@pytest.mark.parametrize(
+    ("error", "text"),
+    [
+        ({"message": "model overloaded"}, ": model overloaded"),
+        ({"message": f"no access for {KEY}"}, ""),
+        ({"code": 1}, ""),
+        ("model overloaded", ""),
+    ],
+)
+def test_an_error_with_http_200_is_not_a_wrong_url(error: object, text: str) -> None:
+    with (
+        _provider(_json_reply({"error": error, "usage": _USAGE})) as provider,
+        pytest.raises(MalformedResponse) as info,
+    ):
+        provider.complete(_request())
+    found = "the body has an error and no choices"
+    assert str(info.value) == f"HTTP 200 from api.openai.com: {found}{text}"
+    assert info.value.is_error
+    assert info.value.usage == Usage(3, 4)
+
+
 @pytest.mark.parametrize("content", [b"", b"not json", b"\xff\xfe", b"{"])
 def test_malformed_2xx_not_json(content: bytes) -> None:
     with (

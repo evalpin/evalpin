@@ -341,7 +341,7 @@ class OpenAICompatibleProvider:
         usage: Usage | None = None
 
         def malformed(
-            reason: str, *, no_text: bool = False, cut: bool = False
+            reason: str, *, no_text: bool = False, cut: bool = False, is_error: bool = False
         ) -> MalformedResponse:
             return MalformedResponse(
                 f"{self._prefix(status)}: {reason}",
@@ -349,6 +349,7 @@ class OpenAICompatibleProvider:
                 status_code=status,
                 no_text=no_text,
                 cut=cut,
+                is_error=is_error,
             )
 
         try:
@@ -359,6 +360,9 @@ class OpenAICompatibleProvider:
             raise malformed("the body is not a JSON object")
         usage = _usage_of(data)
         choices = data.get("choices")
+        if not choices and data.get("error"):
+            text = self._error_text(status, raw_body)
+            raise malformed(f"the body has an error and no choices{text}", is_error=True)
         if not isinstance(choices, list) or not choices:
             raise malformed("the body has no choices")
         choice = choices[0]

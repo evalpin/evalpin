@@ -53,6 +53,18 @@ if TYPE_CHECKING:
 D = Decimal
 KEY = "fake-key-for-tests"  # gitleaks:allow
 ENV = {"TEST_LLM_KEY": KEY}  # gitleaks:allow
+PAID = "You can pay for this call again"
+NEW_CALLS = {  # what a change of these parts of the request costs
+    what: f"A changed {what} makes a new call necessary for each {each}."
+    for what, each in {
+        "prompt": "case of the suite",
+        "param": "case of the suite",
+        "prompt or param": "case of the suite",
+        "prompt, model, or param": "case of the suite",
+        "base_url": "recording that uses it",
+        "model or base_url": "recording that uses it",
+    }.items()
+}
 WORST = D("0.0003948")  # 2 messages, 2,400 bytes, max_tokens 300, price 0.10 / 0.50
 
 
@@ -514,8 +526,10 @@ def test_auth_and_rate_limit_errors_cost_nothing(
     assert exc_info.value.exit_code == 5
     assert isinstance(exc_info.value.cause, error)
     key = "Check the API key in the environment variable that providers.llm.api_key_env names. "
-    first = {401: key, 403: key, 404: "Correct the model or base_url in the config. "}
-    assert exc_info.value.fix == first.get(status, "") + "Run record again to continue."
+    model = "Correct the model or base_url in the config. "
+    first = {401: key, 403: key, 404: model}.get(status, "")
+    last = f" {NEW_CALLS['model or base_url']}" if status == 404 else ""
+    assert exc_info.value.fix == f"{first}Run record again to continue.{last}"
     assert len(fake_openai_server.requests) == 1
     assert lines[-1] == ("result: exit 5 PROVIDER_ERROR (0 of 2 recordings written, 1 call, $0.00)")
     assert recordings(tmp_path) == []
@@ -535,28 +549,40 @@ def test_every_other_status_costs_the_worst_case(
     assert lines[-1].endswith("(0 of 1 recording written, 1 call, $0.0003948)")
 
 
+def _cost_text(*, paid: bool, changed: str) -> str:
+    """Return the last sentence of a message, with the cost of a new run."""
+    change = NEW_CALLS.get(changed, "")
+    if not paid:
+        return change
+    return f"{PAID}, and a{change[1:]}" if change else f"{PAID}."
+
+
+REQUEST = "Correct or remove the case, or correct the model, the params, or the prompt. "
+
+
 @pytest.mark.parametrize(
-    ("status", "step"),
+    ("status", "step", "changed"),
     [
-        (302, "Correct base_url in the config. "),
-        (405, "Correct the model or base_url in the config. "),
-        (501, "Correct the model or base_url in the config. "),
-        (400, "Correct the model, the params, or the prompt. "),
-        (413, "Correct the model, the params, or the prompt. "),
-        (422, "Correct the model, the params, or the prompt. "),
-        (402, "Look for this status in the docs of the provider. "),
-        (408, ""),
-        (500, ""),
+        (302, "Correct base_url in the config. ", "base_url"),
+        (405, "Correct the model or base_url in the config. ", "model or base_url"),
+        (501, "Correct the model or base_url in the config. ", "model or base_url"),
+        (400, REQUEST, "prompt, model, or param"),
+        (413, REQUEST, "prompt, model, or param"),
+        (422, REQUEST, "prompt, model, or param"),
+        (402, "Look for this status in the docs of the provider. ", ""),
+        (408, "", ""),
+        (500, "", ""),
     ],
 )
-def test_the_next_step_after_a_status_that_a_new_run_does_not_change(
-    tmp_path: Path, fake_openai_server: FakeOpenAIServer, status: int, step: str
+def test_the_next_step_after_a_status_names_the_step_and_its_cost(
+    tmp_path: Path, fake_openai_server: FakeOpenAIServer, status: int, step: str, changed: str
 ) -> None:
     config = make_project(tmp_path, fake_openai_server.base_url, live="  retries: 0\n")
     fake_openai_server.enqueue(ScriptedReply(status=status, json_body={"error": {"message": "no"}}))
     with pytest.raises(ProviderFailure) as exc_info:
         go(config, [], max_cost=D("0.01"))
-    assert exc_info.value.fix == f"{step}Run record again to continue."
+    cost = _cost_text(paid=status != 400, changed=changed)
+    assert exc_info.value.fix == f"{step}Run record again to continue. {cost}"
 
 
 def _choice(message: object, finish_reason: str) -> bytes:
@@ -565,45 +591,48 @@ def _choice(message: object, finish_reason: str) -> bytes:
     return json.dumps({"choices": [choice], "usage": usage}).encode()
 
 
+REFUSED = _choice({"content": None, "refusal": "No."}, "stop")
+CUT = _choice({"content": None}, "length")
+NOT_THE_CASE = "Remove the case, or change the prompt. "
+RAISE = "Raise the output limit (max_tokens or max_completion_tokens) of the suite. "
+URL = "Check base_url in the config. "
+
+
 @pytest.mark.parametrize(
-    ("body", "step", "cost"),
+    ("body", "step", "changed", "cost"),
     [
-        (
-            _choice({"content": None, "refusal": "No."}, "stop"),
-            "Change the prompt, or remove the case.",
-            "$0.00015",
-        ),
-        (_choice({"refusal": "No."}, "stop"), "Change the prompt, or remove the case.", "$0.00015"),
-        (
-            _choice({"content": None}, "length"),
-            "Raise the output limit (max_tokens or max_completion_tokens) of the suite.",
-            "$0.00015",
-        ),
-        (_choice({"content": ["a"]}, "stop"), "Check base_url in the config.", "$0.00015"),
-        (_choice(None, "stop"), "Check base_url in the config.", "$0.00015"),
-        (b"<html>Sign in</html>", "Check base_url in the config.", "$0.0003948"),
+        (REFUSED, NOT_THE_CASE, "prompt", "$0.00015"),
+        (_choice({"refusal": "No."}, "stop"), NOT_THE_CASE, "prompt", "$0.00015"),
+        (CUT, RAISE, "param", "$0.00015"),
+        (_choice({"content": ["a"]}, "stop"), URL, "base_url", "$0.00015"),
+        (_choice(None, "stop"), URL, "base_url", "$0.00015"),
+        (b"<html>Sign in</html>", URL, "base_url", "$0.0003948"),
+        (b'{"error": null}', URL, "base_url", "$0.0003948"),
+        (b'{"error": {"message": "model overloaded"}}', "", "", "$0.0003948"),
+        (b'{"error": "model overloaded", "choices": []}', "", "", "$0.0003948"),
     ],
 )
-def test_after_a_reply_with_no_text_the_message_says_that_a_new_run_can_cost_money(
-    tmp_path: Path, fake_openai_server: FakeOpenAIServer, body: bytes, step: str, cost: str
+def test_after_a_reply_with_no_text_the_message_names_the_step_and_its_cost(
+    tmp_path: Path,
+    fake_openai_server: FakeOpenAIServer,
+    body: bytes,
+    step: str,
+    changed: str,
+    cost: str,
 ) -> None:
     config = make_project(tmp_path, fake_openai_server.base_url)
     fake_openai_server.enqueue(ScriptedReply(raw_body=body))
     lines: list[str] = []
     with pytest.raises(ProviderFailure) as exc_info:
         go(config, lines, max_cost=D("0.01"))
-    assert exc_info.value.fix == (
-        f"{step} Run record again to continue. "
-        "A new run makes this call again, and you can pay for it again."
-    )
+    text = _cost_text(paid=True, changed=changed)
+    assert exc_info.value.fix == f"{step}Run record again to continue. {text}"
     assert lines[-1].endswith(f"(0 of 1 recording written, 1 call, {cost})")
 
 
-@pytest.mark.parametrize(
-    ("bad", "step"), [(True, "Correct base_url, or the certificate of the host. "), (False, "")]
-)
+@pytest.mark.parametrize("bad", [True, False])
 def test_the_next_step_after_a_failed_connection(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, bad: bool, step: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, bad: bool
 ) -> None:
     def fail(_self: object, _request: object) -> None:
         raise ConnectionFailed("connection failed to api.openai.com", bad_certificate=bad)
@@ -612,7 +641,57 @@ def test_the_next_step_after_a_failed_connection(
     config = make_project(tmp_path, "https://api.openai.com/v1")
     with pytest.raises(ProviderFailure) as exc_info:
         go(config, [], max_cost=D("0.01"))
-    assert exc_info.value.fix == f"{step}Run record again to continue."
+    # With a certificate that is not valid, the request did not go out.
+    step = "Correct base_url, or the certificate of the host. " if bad else ""
+    cost = _cost_text(paid=not bad, changed="base_url" if bad else "")
+    assert exc_info.value.fix == f"{step}Run record again to continue. {cost}"
+
+
+@pytest.mark.parametrize(
+    ("bad", "change", "calls"),
+    [
+        (ScriptedReply(raw_body=REFUSED), {}, 1),
+        (ScriptedReply(raw_body=REFUSED), {"cases": 3}, 0),
+        (ScriptedReply(raw_body=REFUSED), {"user": "short"}, 4),
+        (ScriptedReply(raw_body=CUT), {"params": "{max_tokens: 400}"}, 4),
+        (ScriptedReply(raw_body=b"<html>"), {"base_url": "/v2"}, 4),
+        (ScriptedReply(status=302), {"base_url": "/v2"}, 4),
+        (ScriptedReply(status=404), {"base_url": "/v2"}, 4),
+        (ScriptedReply(status=400), {}, 1),
+        (ScriptedReply(status=400), {"cases": 3}, 0),
+        (ScriptedReply(status=400), {"params": "{max_tokens: 300, top_p: 0.5}"}, 4),
+        (ScriptedReply(status=422), {"user": "short"}, 4),
+        (ScriptedReply(status=408), {}, 1),
+    ],
+)
+def test_the_message_says_how_many_calls_the_named_step_makes(
+    tmp_path: Path,
+    fake_openai_server: FakeOpenAIServer,
+    bad: ScriptedReply,
+    change: dict[str, Any],
+    calls: int,
+) -> None:
+    """Three cases have a recording, and the last one failed. Then a person does what the message says."""
+    url = fake_openai_server.base_url
+    config = make_project(tmp_path, url, cases=4)
+    for reply in (_reply(), _reply(), _reply(), bad):
+        fake_openai_server.enqueue(reply)
+    with pytest.raises(ProviderFailure) as exc_info:
+        go(config, [], max_cost=D("0.01"))
+    fix = exc_info.value.fix or ""
+    assert len(fake_openai_server.requests) == 4
+    # Only a change that is in the request of each case makes all calls again.
+    assert calls < 4 or " makes a new call necessary for each " in fix
+    if change == {"cases": 3}:
+        assert fix.startswith(("Remove the case", "Correct or remove the case"))
+    new = {"base_url": url, "cases": 4, **change}
+    if "base_url" in change:
+        new["base_url"] = url + change["base_url"]
+    make_project(tmp_path, new.pop("base_url"), **new)
+    for _ in range(calls):
+        fake_openai_server.enqueue(_reply())
+    go(config, [], max_cost=D("0.01"))
+    assert len(fake_openai_server.requests) == 4 + calls
 
 
 def test_a_long_response_format_is_in_the_estimate(

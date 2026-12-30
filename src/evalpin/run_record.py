@@ -100,7 +100,7 @@ _GRADE_SIZE_FIX: Final = "Use a shorter rubric or case, smaller params of the gr
 # The provider refused each request with HTTP 400, for example because of a param or a filter.
 _REFUSED_FIX: Final = (
     "If the message names a param, correct the params of the grader. "
-    "If not, change the rubric, or remove the case."
+    "If not, remove the case, or change the rubric."
 )
 # A test replaces it, so that no test waits.
 _sleep = time.sleep
@@ -173,15 +173,20 @@ class _Plan:
         return again_text(self.replace_all)
 
 
+def _is_free(exc: Exception) -> bool:
+    """Return True if the provider refused the request, so that it bills nothing."""
+    import evalpin.providers as providers  # lazy import
+
+    return isinstance(exc, providers.ProviderError) and exc.status_code in _FREE_STATUSES
+
+
 def _failed_attempt_cost(exc: Exception, worst: Decimal, price: ModelPrice) -> Decimal:
     """Cost of one failed attempt: what the provider can have charged."""
     import evalpin.providers as providers  # lazy import
 
     if isinstance(exc, providers.MalformedResponse):
         return usage_cost(exc.usage, price) if exc.usage is not None else worst
-    if isinstance(exc, providers.ProviderError) and exc.status_code in _FREE_STATUSES:
-        return Decimal(0)
-    return worst
+    return Decimal(0) if _is_free(exc) else worst
 
 
 def _key_field(provider_id: str) -> str:
@@ -541,33 +546,51 @@ def _gives_no_text(call: _PlannedCall, exc: Exception) -> bool:
 
 
 def _next_step(call: _PlannedCall, exc: Exception, again: str) -> str:
-    """Return what the user can do after a failed call. ``again`` is the text about a new run."""
+    """Return what the user can do after a failed call, and what this costs.
+
+    ``again`` is the text about a new run. The parts of ``changed`` are in the request key, so a
+    change of one of them makes more recordings stale than the one of this call.
+    """
     import evalpin.providers as providers  # lazy import
 
+    text, each = ("rubric", "grade") if isinstance(call, _GradeCall) else ("prompt", "case")
+    each_call = f"{each} of the {call.owner}"
+    step = changed = ""
     match exc:
         case providers.AuthError():
             variable = f"the environment variable that {_key_field(call.provider_id)} names"
-            return f"Check the API key in {variable}. {again}"
+            step = f"Check the API key in {variable}."
+        case RecordingDataError():
+            step = f"Remove the case, change the prompt, or raise {OUTPUT_LIMIT} of the suite."
+            changed = "prompt or param"
+        case providers.MalformedResponse(is_error=True):
+            pass  # for example, the model is overloaded: only a new run can help
+        case providers.MalformedResponse(no_text=True, cut=True):
+            step, changed = f"Raise {OUTPUT_LIMIT} of the suite.", "param"
+        case providers.MalformedResponse(no_text=True):
+            step, changed = "Remove the case, or change the prompt.", "prompt"
         case providers.MalformedResponse():
-            if not exc.no_text:
-                step = "Check base_url in the config."
-            elif exc.cut:
-                step = f"Raise {OUTPUT_LIMIT} of the {call.owner}."
-            else:
-                step = "Change the prompt, or remove the case."
-            return f"{step} {again} A new run makes this call again, and you can pay for it again."
+            step, changed = "Check base_url in the config.", "base_url"
         case providers.UnexpectedRedirect():
-            return f"Correct base_url in the config. {again}"
+            step, changed = "Correct base_url in the config.", "base_url"
         case providers.ConnectionFailed(bad_certificate=True):
-            return f"Correct base_url, or the certificate of the host. {again}"
+            step, changed = "Correct base_url, or the certificate of the host.", "base_url"
         case providers.BadRequest(status_code=404 | 405 | 501):
-            return f"Correct the model or base_url in the config. {again}"
+            step = "Correct the model or base_url in the config."
+            changed = "model or base_url"
         case providers.BadRequest(status_code=400 | 413 | 422):
-            text = "rubric" if isinstance(call, _GradeCall) else "prompt"
-            return f"Correct the model, the params, or the {text}. {again}"
+            step = f"Correct or remove the case, or correct the model, the params, or the {text}."
+            changed = f"{text}, model, or param"
         case providers.BadRequest():
-            return f"Look for this status in the docs of the provider. {again}"
-    return again
+            step = "Look for this status in the docs of the provider."
+    if "base_url" in changed:  # more than one suite can have it
+        each_call = "recording that uses it"
+    not_sent = isinstance(exc, providers.ConnectionFailed) and exc.bad_certificate
+    cost = "" if not_sent or _is_free(exc) else "You can pay for this call again"
+    if changed:
+        new = f"changed {changed} makes a new call necessary for each {each_call}"
+        cost = f"{cost}, and a {new}" if cost else f"A {new}"
+    return " ".join(filter(None, [step, again, cost and f"{cost}."]))
 
 
 def _is_refused(call: _PlannedCall, exc: ProviderFailure) -> bool:
@@ -624,8 +647,7 @@ def _call(
                 f"{where}: the provider response cannot be stored",
                 cause=exc,
                 why=str(exc),
-                fix=f"Raise {OUTPUT_LIMIT} or change the prompt. A new run calls the provider for "
-                "this case again, and you pay for the call again.",
+                fix=_next_step(call, exc, again),
             ) from exc
         problem = str(exc)
         response = _no_text(response.usage)
@@ -917,12 +939,15 @@ def _no_valid_grades(
 ) -> ProviderFailure:
     """Return the error. ``fixes`` has one text for each paid answer, and none for a refused request."""
     first = grade_fix(fixes) if fixes else _REFUSED_FIX
+    changed = "a changed rubric, model, or param"
+    each = "for each grade of the grader"
+    if fixes:
+        cost = f"you pay for these grades again, and {each} after {changed}"
+    else:
+        cost = f"{changed} makes a new call necessary {each}"
     return ProviderFailure(
         what,
         cause=cause,
         why=f"Grades {path_list(invalid)}; the last problem: {cause.problem}",
-        fix=(
-            f"{first} Then run record again{' without --all' if plan.replace_all else ''}. "
-            f"It asks for these grades again{', and you pay for each answer' if fixes else ''}."
-        ),
+        fix=f"{first} Then run record again{' without --all' if plan.replace_all else ''}: {cost}.",
     )

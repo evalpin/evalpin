@@ -56,6 +56,10 @@ suites:
         options: {rubric: The answer is polite.}
 """
 GOOD = '{"score": 5}'
+PAY_AGAIN = (
+    "you pay for these grades again, and for each grade of the grader "
+    "after a changed rubric, model, or param."
+)
 
 
 class Models:
@@ -279,8 +283,9 @@ def test_refused_requests_do_not_block_the_other_grades(
     # A refused request costs nothing, so the message says nothing about money.
     assert (
         "If the message names a param, correct the params of the grader. "
-        "If not, change the rubric, or remove the case. "
-        "Then run record again. It asks for these grades again.\n"
+        "If not, remove the case, or change the rubric. "
+        "Then run record again: a changed rubric, model, or param makes a new call necessary "
+        "for each grade of the grader.\n"
     ) in text
     assert "pay" not in text
     names = {f"q-{n}.tone.json" for n in range(1, 7) if n not in bad}
@@ -298,7 +303,26 @@ def test_with_a_refused_request_and_a_paid_answer_the_message_is_about_the_paid_
     code, text = project.run("record")
     assert code == 5, text
     assert "Set response_format in the params of the grader" in text
-    assert "It asks for these grades again, and you pay for each answer." in text
+    assert PAY_AGAIN in text
+
+
+@pytest.mark.parametrize("answer", ["I refuse.", BadRequest("HTTP 400", status_code=400)])
+@pytest.mark.parametrize(
+    ("old", "new", "calls"),
+    [("", "", 1), ("is polite", "is short", 3), ("max_tokens: 20", "max_tokens: 30", 3)],
+)
+def test_a_change_of_the_judge_makes_each_grade_again(
+    project: Project, models: Models, answer: str | Exception, old: str, new: str, calls: int
+) -> None:
+    models.answers = lambda n: answer if n == 3 else GOOD
+    code, text = project.run("record")
+    assert code == 5, text
+    assert "each grade of the grader" in text
+    models.calls.clear()
+    models.answers = lambda _n: GOOD
+    project.write(CONFIG.replace(old, new) if old else CONFIG)
+    code, text = project.run("record")
+    assert (code, len(models.calls)) == (0, calls), text
 
 
 def test_a_refused_request_does_not_start_the_count_again(project: Project, models: Models) -> None:
@@ -327,7 +351,9 @@ def test_a_problem_of_the_provider_stops_at_the_first_grade(
     code, text = project.run("record")
     assert (code, models.calls[3:]) == (5, ["grade 1"]), text
     assert project.files() == ["q-1.json", "q-2.json", "q-3.json"]
-    assert ("Correct the model, the params, or the rubric." in text) == ("422" in str(error))
+    step = "Correct or remove the case, or correct the model, the params, or the rubric."
+    new = "a changed rubric, model, or param makes a new call necessary for each grade"
+    assert (step in text and new in text) == ("422" in str(error))
 
 
 @pytest.mark.parametrize("error", [REFUSED, FILTERED])
@@ -353,7 +379,7 @@ def test_the_way_out_after_all_is_a_run_without_all(
     models.answers = lambda n: "I refuse." if n == 1 else GOOD
     text = project.run("record", *flags)[1]
     assert ("run record again without --all" in text) == bool(flags)
-    assert "you pay for each answer" in text
+    assert PAY_AGAIN in text
     models.reply = "x" * 9000 + " {}"
     models.answers = lambda _n: GOOD
     project.write(CONFIG.replace("max_tokens: 50", "max_tokens: 60"))
@@ -375,8 +401,8 @@ def test_an_answer_with_no_valid_score_does_not_stop_the_other_grades(
     assert "changed during the run" not in text
     assert (
         "Set response_format in the params of the grader to {type: json_object} if the server knows it, "
-        "or use a different judge model. You can also change the rubric, or remove the case. "
-        "Then run record again. It asks for these grades again, and you pay for each answer."
+        "or use a different judge model. You can also remove the case, or change the rubric. "
+        f"Then run record again: {PAY_AGAIN}"
     ) in " ".join(text.split())
     assert "max_tokens" not in text
     models.calls.clear()
@@ -393,7 +419,7 @@ def test_the_next_step_names_each_cause(project: Project, models: Models) -> Non
     assert (
         "Read the reply: it can be an attempt to influence the judge. "
         "Raise the output limit (max_tokens or max_completion_tokens) of the grader. "
-        "You can also change the rubric, or remove the case. Then run record again."
+        "You can also remove the case, or change the rubric. Then run record again"
     ) in " ".join(text.split())
 
 
