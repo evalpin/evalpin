@@ -38,6 +38,7 @@ _PATIENCE = 2.0  # seconds for the app to close after a signal
 _LEAST = (60, 16)  # the smallest window for the list and the details
 _BESIDE = 90  # from this width, the details are at the right side of the list
 _LOW = 20  # with fewer rows, the scores, the notes, and the details are shorter
+_TALL = 30  # with fewer rows, there are fewer scores and notes
 _LIST = 34
 _GAP = 3
 _WIDEST = 100  # a longer row of a text is hard to read
@@ -206,7 +207,7 @@ class ResultApp(App[None]):
         width, height = self._width, window.height
         self.screen.set_class(window.width >= _BESIDE, "beside")
         self.screen.set_class(height < _LOW, "low")
-        most_scores, most_notes = (2, 1) if height < _LOW else (4, 2) if height < 30 else (6, 3)
+        most_scores, most_notes = (2, 1) if height < _LOW else (4, 2) if height < _TALL else (6, 3)
         notes = self.view.notes(width - _MARGIN, max(most_notes, 2), "n")[:most_notes]
         self._write("head", [self.view.head(width)])
         self._write("scores", self.view.scores(width - _MARGIN, most_scores, "n"))
@@ -253,7 +254,8 @@ class ResultApp(App[None]):
         items.display = bool(self.items) and not self._covered
         items.show(len(self.items), line, keep)
         rows = self._text(min(text_width, _WIDEST))
-        if self.window.height < _LOW:
+        few = self.window.height < _TALL and not beside and not self.page
+        if few or self.window.height < _LOW:  # so that both replies are in the window
             rows = [row for row in rows if row.plain]
         self.query_one(Details).show(len(rows), rows.__getitem__)
         self._write("keys", [self._keys_row()])
@@ -274,7 +276,7 @@ class ResultApp(App[None]):
             row = self.items[self.places[self.place]]
             return [] if row is None else view.detail(row, width)
         empty = [Text(line) for line in wrap(view.empty().plain, width)]
-        return _parts(empty, view.all_notes(width), view.next_step(width))
+        return _parts(empty, view.next_step(width))
 
     def _keys_row(self) -> Text:
         keys = [("↑↓", "move"), ("space", "scroll"), ("n", "notes"), ("?", "help"), ("q", "quit")]

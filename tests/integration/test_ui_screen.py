@@ -350,12 +350,12 @@ def test_a_new_size_keeps_the_selection_and_the_page() -> None:
     assert "Marks" in text
 
 
-def test_an_empty_list_says_why_and_shows_the_notes() -> None:
+def test_an_empty_list_says_why() -> None:
     app = ResultApp(replace_fields(made_up(1), suites=(), notes=(Note(NoteKind.NOTICE, "a note"),)))
     shown, moved, *_ = after_keys(app, "down up home end space b", "n", "escape")
     assert "There is no base branch, so no reply is compared." in shown
     assert shown == moved
-    assert "a note" in shown
+    assert shown.count("a note") == 1
     assert "1 of" not in shown
 
 
@@ -423,11 +423,12 @@ def test_a_reply_that_changed_from_the_base_shows_both_replies(project: Path) ->
     assert cli.main(["check", "--config", config, "--write-scores"]) == 1
     result = collect(load_project(project / "evalpin.yaml", suites=()), (), "main")
     assert "changed from main" not in after_keys(ResultApp(same))[0]
-    [shown] = after_keys(ResultApp(result))
-    assert "1 now wrong" in shown
-    assert "changed from main: now wrong" in shown
-    assert re.search(r"was +7\n", shown)
-    assert re.search(r"now +Seven days\n", shown)
+    for size in ((80, 24), (110, 30)):
+        [shown] = after_keys(ResultApp(result), size=size)
+        assert "1 now wrong" in shown
+        assert "changed from main: now wrong" in shown
+        assert re.search(r"was +7\n", shown)
+        assert re.search(r"now +Seven days\n", shown)
 
 
 @pytest.mark.parametrize("width", [60, 80, 89, 90, 110, 160])
