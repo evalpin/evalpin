@@ -180,8 +180,39 @@ def test_the_failed_score_has_a_headline_a_row_and_its_replies() -> None:
 def test_the_headline_keeps_only_whole_sentences() -> None:
     view = View(FAIL)
     assert view.head(63).plain.endswith("It needs 0.9000 or more.")
-    assert view.head(62).plain == "✕ FAIL  qa fell from 0.7500 to 0.5000."
+    short = "✕ FAIL  qa fell from 0.7500 to 0.5000. 1 reply is wrong now."
+    assert view.head(62).plain == view.head(60).plain == short
+    assert cell_len(short) == 60
+    assert view.head(59).plain == "✕ FAIL  qa fell from 0.7500 to 0.5000."
     assert view.head(20).plain == "✕ FAIL  qa fell fro…"
+
+
+@pytest.mark.parametrize("number", [1, 2])
+def test_a_pass_says_in_each_window_that_a_good_reply_is_wrong_now(number: int) -> None:
+    changes = tuple(
+        ReplyChange(f"qa/c-{n}", move=Move.WORSE, before="yes", after="no")
+        for n in range(1, number + 1)
+    )
+    cases = [case(f"c-{n}") for n in (1, 2, 3)]
+    found = result(suite(cases, [metric([0, 0, 1], GateUnits(min_e4=1000), 3333)]))
+    view = View(replace(found, reply_changes=changes))
+    title = "✓ PASS  Every score is high enough."
+    replies = "1 reply is" if number == 1 else "2 replies are"
+    was = "1 reply that was" if number == 1 else "2 replies that were"
+    now = replies.split()[-1]
+    long = f"{title} But {was} right on origin/main {now} wrong now."
+    assert view.head(cell_len(long)).plain == long
+    short = f"{title} But {replies} wrong now."
+    assert view.head(cell_len(long) - 1).plain == view.head(76).plain == short
+    assert view.head(cell_len(short) - 1).plain == f"✓ PASS  But {replies} wrong now."
+
+
+def test_a_good_reply_that_is_wrong_now_does_not_hide_that_a_recording_is_stale() -> None:
+    change = ReplyChange("qa/c-4", move=Move.WORSE, before="yes", after="no")
+    view = View(replace(OUTDATED, reply_changes=(change,)))
+    for width in range(30, 100):
+        assert "wrong now" not in view.head(width).plain
+    assert "STALE" in view.head(30).plain
 
 
 def test_a_pass_with_no_change_has_an_empty_list_and_all_cases() -> None:

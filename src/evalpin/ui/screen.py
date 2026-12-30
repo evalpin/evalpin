@@ -41,7 +41,7 @@ _BESIDE = 90  # from this width, the details are at the right side of the list
 _LOW = 20  # with fewer rows, the scores, the notes, and the details are shorter
 _TALL = 30  # with fewer rows, there are fewer scores and notes
 _LIST = 34
-_GAP = 3
+_GAP = 3  # an empty cell, the line, and an empty cell
 _WIDEST = 100  # a longer row of a text is hard to read
 _WHEEL = 3  # rows for one step of the mouse wheel
 _ALL = 1_000_000
@@ -66,8 +66,9 @@ _MARKS: Final = (
     (MARKS["FAIL"], BAD, "The reply is wrong, or the score fails."),
     ("◷", OLD, "The case needs a new recording."),
     (MARKS["NOT CHECKED"], OLD, "A limit of the score is not checked."),
-    (MARKS["no gate"], NEUTRAL, "The score has no limit, or the grade is between the two."),
+    (MARKS["no gate"], NEUTRAL, "The score has no limit, or a judge gave a middle grade."),
     ("┃", NEUTRAL, "The score that is needed."),
+    ("›", NEXT, "The selected item."),  # noqa: RUF001
 )
 
 
@@ -158,7 +159,7 @@ class ResultApp(App[None]):
     ]
     CSS = f"""
     Screen, Container, Static, Pane {{ background: ansi_default; color: ansi_default; }}
-    Screen {{ padding: 1 {_MARGIN} 0 {_MARGIN}; }}
+    Screen {{ padding: 1 {_MARGIN} 0 {_MARGIN}; overflow: hidden; }}
     Static, Pane {{ width: 100%; text-wrap: nowrap; }}
     #scores, #notes {{ height: auto; margin: 1 0 0 {_MARGIN}; }}
     #body {{ width: 100%; height: 1fr; margin: 1 0 0 0; layout: vertical; }}
@@ -167,7 +168,8 @@ class ResultApp(App[None]):
     #keys {{ height: 1; margin: 1 0 0 0; }}
     .low #notes {{ margin: 0 0 0 {_MARGIN}; }}
     .beside #body {{ layout: horizontal; }}
-    .beside #list {{ width: {_LIST}; height: 1fr; max-height: 100%; margin: 0 {_GAP} 0 0; }}
+    .beside #list {{ width: {_LIST}; height: 1fr; max-height: 100%; margin: 0; }}
+    #line {{ width: 1; height: 1fr; margin: 0 1; }}
     .beside #text {{ width: 1fr; }}
     """
 
@@ -193,6 +195,7 @@ class ResultApp(App[None]):
         yield Static(id="notes")
         with Container(id="body"):
             yield ItemList("list")
+            yield Pane("line")
             yield Details("text")
         yield Static(id="keys")
 
@@ -271,6 +274,9 @@ class ResultApp(App[None]):
         items = self.query_one(ItemList)
         items.display = bool(self.items) and not self._covered
         items.show(len(self.items), line, keep)
+        between = self.query_one("#line", Pane)
+        between.display = beside and items.display
+        between.show(self.window.height, lambda _number: Text("│", SOFT), (0, 0))
         rows = self._text(min(text_width, _WIDEST))
         few = self.window.height < _TALL and not beside and not self.page
         if few or self.window.height < _LOW:  # so that both replies are in the window
@@ -294,7 +300,7 @@ class ResultApp(App[None]):
             row = self.items[self.places[self.place]]
             return [] if row is None else view.detail(row, width)
         term = self.term.strip()
-        sentence = view.empty(term=term, key="" if self.every else "a")
+        sentence = view.empty(term=term, key="a")
         empty = [Text(line) for line in wrap(sentence.plain, width)]
         return empty if term else _parts(empty, view.next_step(width))
 
@@ -314,7 +320,8 @@ class ResultApp(App[None]):
             return _keys([("↑↓", "scroll"), ("esc", "back"), ("q", "quit")])
         keys = [("↑↓", "move"), ("space", "scroll"), ("/", "search")]
         keys += [("esc", "back") if self.every or self.term else ("a", "all")]
-        keys += [("n", "notes"), ("?", "help"), ("q", "quit")]
+        keys += [("n", "next step" if self.view.next_step(self._width) else "notes")]
+        keys += [("?", "help"), ("q", "quit")]
         place = f"{self.place + 1} of {len(self.places)}" if self.places else ""
         for name in ("space", "↑↓"):  # the help has them too
             if _keys(keys).cell_len + 2 + len(place) > self._width:

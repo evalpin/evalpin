@@ -48,6 +48,12 @@ LOCAL = "value-of-a-local-variable"
 
 
 @pytest.fixture
+def allow_loopback() -> bool:
+    """Windows has no socket pair, so each loop of asyncio connects to its own computer there."""
+    return sys.platform == "win32"
+
+
+@pytest.fixture
 def project(tmp_path: Path) -> Path:
     """Return the example with a higher limit, so that its score 0.7500 fails."""
     root = Path(shutil.copytree(QUICKSTART, tmp_path / "quickstart"))
@@ -171,6 +177,39 @@ def test_each_part_is_on_the_screen(project: Path, size: tuple[int, int]) -> Non
         assert row["case"] < row["expected"]
 
 
+@pytest.mark.parametrize("width", [89, 90, 120])
+def test_a_thin_line_is_between_the_list_and_the_details(width: int) -> None:
+    rows = after_keys(ResultApp(made_up(3)), "n", size=(width, 30))
+    lines = rows[0].split("\n")
+    first = next(n for n, line in enumerate(lines) if "3 wrong replies" in line)
+    last = next(n for n, line in enumerate(lines) if "q quit" in line) - 1
+    if width < 90:
+        assert "│" not in rows[0]
+    else:  # 2 cells at the edge, the list, one cell, the line, one cell, the details
+        assert {line[36:39] for line in lines[first:last]} == {" │ ", " │"}
+        assert rows[0].count("│") == last - first
+        assert lines[first][39:] == "s1/c-1"
+    assert "│" not in rows[1]
+
+
+def test_the_last_row_names_the_next_step_if_there_is_one(project: Path) -> None:
+    assert "n next step" in after_keys(ResultApp(result_of(project)))[0]
+    replace(project, "min: 0.9", "min: 0.7")
+    assert cli.main(["check", "--config", str(project / "evalpin.yaml"), "--write-scores"]) == 0
+    assert "n notes" in after_keys(ResultApp(result_of(project)))[0]
+    for width in (60, 100):
+        last = after_keys(ResultApp(made_up(120)), size=(width, 30))[0].split("\n")[-1]
+        assert "n next step  ? help  q quit" in last
+        assert last.endswith("1 of 120")
+        assert ("space scroll" in last) == (width == 100)
+
+
+def test_a_very_low_window_has_no_scroll_bar() -> None:
+    for size in ((58, 5), (135, 5), (80, 3)):
+        [shown] = after_keys(ResultApp(made_up(3)), size=size)
+        assert not re.search("[▁-█▔-▟]", shown), shown
+
+
 def test_a_small_window_shows_two_scores_and_the_first_note() -> None:
     result = made_up(3, notes=4, suites=4)
     small, large = (after_keys(ResultApp(result), size=(60, rows))[0] for rows in (16, 40))
@@ -266,9 +305,9 @@ def test_the_help_and_the_notes_open_and_close() -> None:
     first, text, back, notes, again, other, last = after_keys(
         app, "question_mark", "escape", "n", "n", "n question_mark", "question_mark", size=(100, 40)
     )
-    for part in ("Keys", "Marks", "✕", "◷", "┃", "esc"):
+    for part in ("Keys", "Marks", "✕", "◷", "┃", "esc", "›", "The selected item."):  # noqa: RUF001
         assert part in text
-    assert "›" not in text  # noqa: RUF001
+    assert "s1/c-" not in text
     assert back == again == last == first
     assert "warning 9" not in first
     assert notes.count("/exact  0.0000") == 9
@@ -444,6 +483,12 @@ def test_a_second_search_starts_with_the_old_text() -> None:
     assert "a all" in empty
 
 
+def test_all_cases_also_ends_a_search() -> None:
+    _, kept, every = after_keys(ResultApp(made_up(30)), "slash 1 2 enter", "a home")
+    assert "1 of 30 cases" in kept
+    assert "all 30 cases" in every
+
+
 def test_a_page_closes_for_the_search_and_for_all_cases() -> None:
     for key, text in (("slash", "Search in"), ("a", "all 3 cases")):
         _, page, shown = after_keys(ResultApp(made_up(3)), "question_mark", key)
@@ -467,6 +512,8 @@ def test_a_pasted_text_is_only_text(text: str) -> None:
     assert "\u202e" not in shown
     assert ("[red]x[/]" in shown) == (text == "[red]x[/]")
     assert app.bug is None
+    if text == "x\ny":
+        assert shown.split("\n")[-1].strip() == "/ x"  # only the first line
 
 
 def test_the_search_does_not_find_a_part_of_a_key() -> None:
@@ -481,11 +528,11 @@ def test_the_last_row_fits_and_names_the_keys_of_now() -> None:
         shown = after_keys(app, "a", "a", "slash", "7 enter", "escape", size=(width, 30))
         rows = [text.split("\n")[-1].strip() for text in shown]
         for row in (rows[0], rows[2], rows[5]):
-            assert "/ search  a all  n notes  ? help  q quit" in row
+            assert "/ search  a all  n next step  ? help  q quit" in row
             assert row.endswith(" of 120")
         for row in (rows[1], rows[4]):
-            assert "/ search  esc back  n notes  ? help  q quit" in row
-        assert ("space scroll" in rows[0]) == (width >= 80)
+            assert "/ search  esc back  n next step  ? help  q quit" in row
+        assert ("space scroll" in rows[0]) == (width == 100)
 
 
 def test_ctrl_c_opens_no_message_and_the_mouse_marks_no_text(project: Path) -> None:
