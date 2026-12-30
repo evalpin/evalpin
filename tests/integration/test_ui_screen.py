@@ -10,6 +10,8 @@ import shutil
 import subprocess
 import sys
 import time
+from dataclasses import replace as replace_fields
+from fractions import Fraction
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -17,22 +19,31 @@ import pytest
 
 pytest.importorskip("textual", reason="needs the extra `ui`")
 
-from textual.widgets import Static
+from textual.events import MouseScrollDown
 
 from evalpin import cli
+from evalpin.check_result import (
+    CaseFacts,
+    CaseState,
+    CheckResult,
+    Note,
+    NoteKind,
+    Reply,
+    SuiteResult,
+)
 from evalpin.config import load_project
 from evalpin.errors import register_secret
+from evalpin.messages import Message
 from evalpin.run_check import collect
+from evalpin.scoring import GatedMetric, GateUnits, MetricScore
 from evalpin.ui import screen
 from evalpin.ui.screen import ResultApp
+from evalpin.ui.view import Row, View
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
-    from evalpin.check_result import CheckResult
-
 QUICKSTART = Path(__file__).parents[2] / "examples" / "quickstart"
-FAILS = "✕ FAIL  qa has the score 0.7500. It needs 0.9000 or more."
 LOCAL = "value-of-a-local-variable"
 
 
@@ -56,8 +67,68 @@ def result_of(root: Path) -> CheckResult:
     return collect(load_project(root / "evalpin.yaml", suites=()), (), None)
 
 
+def made_up(cases: int, *, notes: int = 0, suites: int = 1, prompt: str = "Do it.") -> CheckResult:
+    """Return a result where each reply is wrong. The reply of ``c-7`` is ``reply 7``."""
+    found = []
+    for name in [f"s{n}" for n in range(1, suites + 1)]:
+        facts = tuple(
+            CaseFacts(
+                f"c-{n}",
+                CaseState.FRESH,
+                (Message("system", prompt), Message("user", f"input {n}")),
+                f"text {n}",
+                f"reply {n}",
+            )
+            for n in range(1, cases + 1)
+        )
+        scores = tuple((item.id, Fraction(0)) for item in facts)
+        score = MetricScore(name, "exact", 0, cases, "sha256:0", GateUnits(min_e4=9000), scores)
+        replies = {x.id: Reply(x.input, x.expected, x.reply or "") for x in facts}
+        found.append(
+            SuiteResult(name, cases, (GatedMetric(score, None, None),), replies, cases=facts)
+        )
+    warnings = tuple(Note(NoteKind.WARNING, f"warning {n}") for n in range(1, notes + 1))
+    return CheckResult(
+        suites=tuple(found),
+        base_ref=None,
+        stale=(),
+        missing=(),
+        differences=(),
+        changed=(),
+        notes=warnings,
+        fix=None,
+    )
+
+
+def lines_of(app: ResultApp) -> list[str]:
+    """Return the rows that are on the screen now."""
+    return [strip.text.rstrip() for strip in app.screen._compositor.render_strips()]
+
+
 def text_of(app: ResultApp) -> str:
-    return str(app.query_one("#result", Static).render())
+    return "\n".join(lines_of(app))
+
+
+def after_keys(app: ResultApp, *steps: str, size: tuple[int, int] = (100, 30)) -> list[str]:
+    """Return the screen at the start and after each step. A step is keys with spaces."""
+
+    async def use(pilot: Any) -> list[str]:
+        shown = [text_of(app)]
+        for step in steps:
+            await pilot.press(*step.split())
+            await pilot.pause()
+            shown.append(text_of(app))
+        return shown
+
+    found: list[str] = with_pilot(app, use, size)
+    return found
+
+
+def selected(shown: str) -> str:
+    """Return the name of the one row with the mark."""
+    rows = [line for line in shown.split("\n") if "›" in line]  # noqa: RUF001
+    assert len(rows) == 1, shown
+    return rows[0].split()[2]
 
 
 def with_pilot(app: ResultApp, use: Callable[[Any], Any], size: tuple[int, int] = (100, 30)) -> Any:
@@ -72,22 +143,216 @@ def with_pilot(app: ResultApp, use: Callable[[Any], Any], size: tuple[int, int] 
 # ------------------------------------------------------------------ with no terminal
 
 
-def test_the_screen_has_the_rows_of_check(project: Path) -> None:
+@pytest.mark.parametrize("size", [(60, 16), (80, 24), (89, 30), (90, 30), (120, 30), (200, 60)])
+def test_each_part_is_on_the_screen(project: Path, size: tuple[int, int]) -> None:
     app = ResultApp(result_of(project))
+    [shown] = after_keys(app, size=size)
+    lines = shown.split("\n")
+    assert len(lines) == size[1]
+    assert max(map(len, lines)) <= size[0] - 2
+    assert lines[1].strip().startswith("✕ FAIL  qa has the score 0.7500.")
+    row = {
+        name: next(n for n, line in enumerate(lines) if text in line)
+        for name, text in {
+            "score": "needs 0.9000",
+            "title": "1 wrong reply",
+            "case": "› ✕ qa/q-4",  # noqa: RUF001
+            "expected": "expected  Mercury",
+            "reply": "reply     Venus",
+            "keys": "q quit",
+        }.items()
+    }
+    assert row["score"] < row["title"] < row["case"] < row["keys"]
+    assert row["title"] <= row["expected"] < row["reply"] < row["keys"]
+    # The details are at the right side of the list, or below it.
+    beside = lines[row["title"]].strip() != "1 wrong reply"
+    assert beside == (size[0] >= 90)
+    if not beside:
+        assert row["case"] < row["expected"]
+
+
+def test_a_small_window_shows_two_scores_and_the_first_note() -> None:
+    app = ResultApp(made_up(3, notes=4, suites=4))
+    small, large = (after_keys(app, size=(60, rows))[0] for rows in (16, 40))
+    assert small.count("needs 0.9000") == 1
+    assert "and 3 more, 3 FAIL" in small
+    assert "warning 1" in small
+    assert "warning 2" not in small
+    assert large.count("needs 0.9000") == 4
+    assert "warning 2" in large
+    assert "and 2 more" in large
+
+
+@pytest.mark.parametrize("size", [(59, 16), (60, 15), (10, 3), (1, 1)])
+def test_a_window_that_is_too_small_says_so(size: tuple[int, int]) -> None:
+    app = ResultApp(made_up(3))
 
     async def use(pilot: Any) -> tuple[str, str]:
-        wide = text_of(app)
-        await pilot.resize_terminal(80, 24)
+        await pilot.press("down", "space", "n", "escape", "question_mark", "escape")
+        before = text_of(app)
+        await pilot.resize_terminal(60, 16)
         await pilot.pause()
-        return wide, text_of(app)
+        return before, text_of(app)
 
-    wide, small = with_pilot(app, use, (120, 30))
-    for text, width in ((wide, 100), (small, 76)):
-        assert text.startswith(FAILS)
-        assert '"Venus"' in text
-        assert "0.9000" in text
-        assert max(map(len, text.split("\n"))) <= width
-    assert max(map(len, wide.split("\n"))) > 76
+    before, after = with_pilot(app, use, size)
+    assert "›" not in before  # noqa: RUF001
+    if size[0] > 50:
+        assert "The window is too small. The app needs 60 columns" in before
+    assert selected(after) == "s1/c-1"
+    assert "too small" not in after
+
+
+def test_the_keys_move_the_selection_and_the_details_follow() -> None:
+    steps = ["down", "j", "down", "up", "k", "k", "end", "home"]
+    shown = after_keys(ResultApp(made_up(3)), *steps)
+    places = [1, 2, 3, 3, 2, 1, 1, 3, 1]
+    assert [selected(text) for text in shown] == [f"s1/c-{n}" for n in places]
+    for text, place in zip(shown, places, strict=True):
+        assert f"{place} of 3" in text
+        assert f"expected  text {place}" in text
+        assert text.count("expected  ") == 1
+
+
+def test_a_long_list_draws_only_the_rows_that_a_person_sees(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    drawn: list[object] = []
+    real = View.line
+
+    def count(self: View, row: Row, width: int, *, selected: bool = False) -> Any:
+        drawn.append(row)
+        return real(self, row, width, selected=selected)
+
+    monkeypatch.setattr(View, "line", count)
+    steps = [" ".join(["down"] * 40), "end", "up", "home"]
+    shown = after_keys(ResultApp(made_up(3000)), *steps)
+    assert [selected(text) for text in shown] == [f"s1/c-{n}" for n in (1, 41, 3000, 2999, 1)]
+    assert "3000 wrong replies" in shown[0]
+    assert "3000 wrong replies" in shown[-1]  # the title is above the first case again
+    assert len(drawn) < 60 * 30
+
+
+def test_a_long_text_says_how_much_is_below_and_a_key_scrolls_it() -> None:
+    prompt = "\n".join(f"line {n} of the prompt" for n in range(1, 101))
+    app = ResultApp(made_up(3, prompt=prompt))
+    first, second, *_, last, back, top, other = after_keys(
+        app, "space", *["pagedown"] * 9, "b", " ".join(["pageup"] * 9), "space down"
+    )
+    seen = [int(n) for n in re.findall(r"line (\d+) of", first)]
+    below = re.search(r"↓ (\d+) more rows", first)
+    assert seen[0] == 1
+    assert below is not None
+    assert int(below[1]) == 100 - seen[-1]
+    then = [int(n) for n in re.findall(r"line (\d+) of", second)]
+    assert seen[0] < then[0] <= seen[-1] + 1  # no row is lost between two pages
+    assert "line 100 of" in last
+    assert "more rows" not in last
+    assert "line 100 of" not in back
+    assert top == first
+    assert "expected  text 2" in other  # a new case starts at its first row
+    assert "line 1 of" in other
+
+
+def test_the_help_and_the_notes_open_and_close() -> None:
+    app = ResultApp(made_up(2, notes=9, suites=9))
+    first, text, back, notes, again, other, last = after_keys(
+        app, "question_mark", "escape", "n", "n", "n question_mark", "question_mark", size=(100, 40)
+    )
+    for part in ("Keys", "Marks", "✕", "◷", "┃", "esc"):
+        assert part in text
+    assert "›" not in text  # noqa: RUF001
+    assert back == again == last == first
+    assert "warning 9" not in first
+    assert notes.count("needs 0.9000") == 9
+    for n in range(1, 10):
+        assert f"warning {n}" in notes
+    assert "next" in notes
+    assert "Keys" in other
+
+
+def test_the_help_names_each_key() -> None:
+    """A key that is in the help or in the last row must do something, and the other way round."""
+    names = {"question_mark": "?", "escape": "esc", "pagedown": "pgdn", "pageup": "pgup"}
+    names |= {"up": "↑", "down": "↓"}
+    keys = {key for item in ResultApp.BINDINGS for key in item[0].split(",")}  # type: ignore[index]
+    app = ResultApp(made_up(2))
+    text = after_keys(app, "question_mark", size=(100, 40))[1]
+    rows = text[text.index("Keys") : text.index("Marks")].split("\n")[1:]
+    found = {word for row in rows for word in re.split(r"\s{2,}", row.strip())[0].split()}
+    assert found == {names.get(key, key) for key in keys}
+
+
+def test_the_arrows_scroll_the_help_and_do_not_move_the_selection() -> None:
+    shown = after_keys(ResultApp(made_up(3)), "question_mark", "down", "escape", size=(60, 16))
+    assert shown[1] != shown[2]
+    assert "more rows" in shown[1]
+    assert shown[3] == shown[0]
+
+
+def test_the_mouse_selects_a_case_and_scrolls() -> None:
+    prompt = "\n".join(f"line {n} of the prompt" for n in range(1, 101))
+    app = ResultApp(made_up(200, prompt=prompt))
+
+    async def use(pilot: Any) -> list[str]:
+        shown = []
+        for offset in ((5, 3), (5, 0)):  # the third case, and then the title
+            await pilot.click("#list", offset=offset)
+            await pilot.pause()
+            shown.append(text_of(app))
+        for name in ("#list", "#text"):
+            place = app.query_one(name).region.offset
+            await pilot._post_mouse_events([MouseScrollDown], name, offset=(2, 2), button=0)
+            await pilot.pause()
+            assert place == app.query_one(name).region.offset
+            shown.append(text_of(app))
+        await pilot.press("end")
+        await pilot.click("#list", offset=(5, 0))
+        await pilot.pause()
+        return [*shown, text_of(app), str(app.query_one("#list").size.height)]
+
+    third, title, wheel, text, far, height = with_pilot(app, use)
+    assert selected(third) == "s1/c-3"
+    assert title == third
+    assert selected(wheel) == selected(text) == "s1/c-4"
+    assert "line 1 of" in wheel
+    assert "line 1 of" not in text
+    assert selected(far) == f"s1/c-{200 - int(height) + 1}"
+
+
+def test_a_new_size_keeps_the_selection_and_the_page() -> None:
+    app = ResultApp(made_up(50))
+
+    async def use(pilot: Any) -> list[str]:
+        shown = []
+        await pilot.press(*["down"] * 30)
+        for size in ((60, 16), (120, 30), (80, 24)):
+            await pilot.resize_terminal(*size)
+            await pilot.pause()
+            shown.append(text_of(app))
+        await pilot.press("question_mark")
+        await pilot.resize_terminal(100, 40)
+        await pilot.pause()
+        return [*shown, text_of(app)]
+
+    *shown, text = with_pilot(app, use)
+    for part in shown:
+        assert selected(part) == "s1/c-31"
+        assert "expected  text 31" in part
+    assert "Marks" in text
+
+
+def test_an_empty_list_says_why_and_shows_the_notes() -> None:
+    app = ResultApp(replace_fields(made_up(1), suites=(), notes=(Note(NoteKind.NOTICE, "a note"),)))
+    shown, moved, *_ = after_keys(app, "down up home end space b", "n", "escape")
+    assert "There is no base branch, so no reply is compared." in shown
+    assert shown == moved
+    assert "a note" in shown
+    assert "1 of" not in shown
+
+
+def test_ctrl_c_opens_no_message(project: Path) -> None:
+    before, after = after_keys(ResultApp(result_of(project)), "ctrl+c")
+    assert before == after
 
 
 @pytest.mark.parametrize("key", ["q", "ctrl+q"])
@@ -136,7 +401,7 @@ async def _text(app: ResultApp) -> str:
 def test_a_registered_key_is_hidden(project: Path) -> None:
     register_secret("Venus")
     shown = with_pilot(app := ResultApp(result_of(project)), lambda _pilot: _text(app))
-    assert '"***"' in shown
+    assert "reply     ***" in shown
     assert "Venus" not in shown
 
 
@@ -495,7 +760,7 @@ def test_the_keys_of_the_config_are_hidden_from_the_start(
     assert "***" in app.text
     assert not [i for i in range(len(LONG_KEY) - 5) if LONG_KEY[i : i + 6] in app.text]
     path.write_text(path.read_text("utf-8").replace(f"{long} Now.{long * 2}", "Answer briefly."))
-    for key, shown in (("Venus", '"***"'), ("n", '"Ve***us"')):
+    for key, shown in (("Venus", "reply     ***"), ("n", "Ve***us")):
         app = terminal("-m", "evalpin", "ui", LOCAL_KEY=key)
         app.shows(shown)
         app.press("q")
