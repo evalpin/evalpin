@@ -21,6 +21,8 @@ from evalpin import (
     weaker_gate,
 )
 from evalpin.check_result import (
+    CaseFacts,
+    CaseState,
     CheckResult,
     JudgeGrade,
     Move,
@@ -630,6 +632,19 @@ def _stale_recording(prepared: PreparedCase | PreparedGrade, status: Stale) -> S
     return StaleRecording(prepared.label, status.reason, changes, stored, prepared.request_key)
 
 
+def _case_facts(item: EvaluatedCase) -> CaseFacts:
+    prepared, recording = item.prepared, None
+    match item.status:
+        case Fresh():
+            state, recording = CaseState.FRESH, item.status.recording
+        case Stale():
+            state, recording = CaseState.STALE, item.status.recording
+        case Missing():
+            state = CaseState.MISSING
+    reply = None if recording is None else recording.response.text
+    return CaseFacts(prepared.case.id, state, prepared.messages, prepared.case.expected, reply)
+
+
 def _suite_results(
     project: Project, evaluation: Evaluation, gated: Sequence[GatedMetric]
 ) -> tuple[SuiteResult, ...]:
@@ -640,7 +655,9 @@ def _suite_results(
             of, grader = judged.prepared.case, judged.prepared.config.id
             grades.setdefault((of.suite.name, grader), {})[of.case.id] = grade
     replies: dict[str, dict[str, Reply]] = {files.suite.name: {} for files in project.suites}
+    cases: dict[str, list[CaseFacts]] = {files.suite.name: [] for files in project.suites}
     for item in evaluation.cases:
+        cases[item.prepared.suite.name].append(_case_facts(item))
         if isinstance(item.status, Fresh):
             case = item.prepared.case
             text = item.status.recording.response.text
@@ -661,6 +678,7 @@ def _suite_results(
             len(files.suite.judges),
             {j.id: grades.get((files.suite.name, j.id), {}) for j in files.suite.judges},
             frozenset(g.id for g in files.suite.graders if g.type == "regex"),
+            tuple(cases[files.suite.name]),
         )
         for files in project.suites
     )
