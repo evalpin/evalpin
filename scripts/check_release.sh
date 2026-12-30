@@ -12,6 +12,8 @@
 #   d. project.version in pyproject.toml equals X.Y.Z.
 #   e. CHANGELOG.md has a "## [X.Y.Z]" or "## X.Y.Z" section with a body.
 #      The body is written to notes.md in the current directory.
+#   f. README.md and the pages in docs/ have no sentence such as "No release has the app yet". Each release makes
+#      it false. The decision records in docs/adr/ are not checked, because they describe the day of the decision.
 # Exit codes: 0 all checks passed, 1 a check failed, 2 wrong usage.
 # A wrong version on PyPI cannot be undone, so this script is the only gate before upload.
 set -euo pipefail
@@ -124,6 +126,29 @@ with open("pyproject.toml", "rb") as f:
       pass "CHANGELOG.md has a section for $version"
     fi
   fi
+fi
+
+# f. No page says that something is not in a release yet.
+if old_pages=$(python3 -c '
+import re
+from pathlib import Path
+pages = [Path("README.md"), *sorted(Path("docs").rglob("*.md"))]
+for page in pages:
+    if page.is_file() and page.parts[:2] != ("docs", "adr"):
+        # One line, with no Markdown mark for bold text or a quote.
+        text = re.sub(r"[\s*_>]+", " ", page.read_text(encoding="utf-8"))
+        for found in re.findall(r"\bno release\b[^.!?]{0,100}?\byet\b", text, re.IGNORECASE):
+            print(f"{page}: \"{found}\"")
+'); then
+  if [[ -z "$old_pages" ]]; then
+    pass "no page says that something is not in a release yet"
+  else
+    while IFS= read -r line; do
+      fail "$line is false after this release. Fix: change the sentence in the release pull request."
+    done <<<"$old_pages"
+  fi
+else
+  fail "cannot read README.md and the pages in docs/."
 fi
 
 if [[ $failed -ne 0 ]]; then
