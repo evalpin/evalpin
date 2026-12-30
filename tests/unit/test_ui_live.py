@@ -371,6 +371,8 @@ def test_a_stop_keeps_the_current_call_and_a_new_run_asks_again(
     status = screen.end()
     assert status.state is RunState.STOPPED
     assert status.last_lines() == ["record: 2 of 4 recordings written, 2 calls, $0.00004"]
+    # The screen gets no message about a call that does not go out.
+    assert {x.current for x in screen.history} == {"", "qa/q-1", "qa/q-2"}
     names = sorted(x.name for x in (tmp_path / ".evalpin/recordings/qa").iterdir())
     assert names == ["q-1.json", "q-2.json"]
     assert not (tmp_path / ".evalpin/scores.json").exists()
@@ -603,6 +605,17 @@ def test_the_run_stops_at_the_cap_also_with_retries(
     assert any("the spend cap is reached" in line for line in status.last_lines())
 
 
+def test_with_no_question_there_is_no_call(
+    tmp_path: Path, server: Server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """If a plan has no question by mistake, nobody said yes, so the first call must not go out."""
+    monkeypatch.setattr("evalpin.ui.live._cannot_start", lambda _plan: True)
+    screen = Screen(project(tmp_path, server))
+    assert screen.end().state is RunState.DECLINED
+    assert RunState.ASKS not in screen.seen
+    assert server.calls == []
+
+
 def test_a_plan_above_the_cap_has_no_question(tmp_path: Path, server: Server) -> None:
     screen = Screen(project(tmp_path, server), max_cost=Decimal("0.000001"))
     status = screen.end()
@@ -742,6 +755,7 @@ def test_each_warning_goes_to_the_app(tmp_path: Path, server: Server) -> None:
         "qa/q-3.tone",
     ]
     assert status.state is RunState.FAILED
+    assert all(x.calling is bool(x.current) for x in screen.history)
     # After a call, there is no current call, also if the call failed and the run goes on.
     calls = [x.current for x in screen.history if x.state is RunState.RUNS]
     grades = [f"qa/q-{n}.tone" for n in range(1, 5)]
