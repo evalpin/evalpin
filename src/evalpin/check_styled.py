@@ -23,6 +23,7 @@ from evalpin.check_result import (
 )
 from evalpin.check_text import (
     GRADE_HINT,
+    NOT_COMPARED,
     WEAKER_HINT,
     StaleGroup,
     case_names,
@@ -225,7 +226,7 @@ def limits_text(item: GatedMetric) -> str:
     if item.base_e4 is not None:
         parts.append(f"base {format_units(item.base_e4)}")
     if item.not_compared is not None:
-        parts.append(str(item.not_compared))
+        parts.append(NOT_COMPARED[item.not_compared])
     return ", ".join(parts)
 
 
@@ -280,7 +281,11 @@ def terminal_lines(result: CheckResult, width: int) -> list[str]:
         _low_rows(result, width),
         _change_rows(result, width),
         _grade_rows(result, width),
-        [row for word, tone, text in _notes(result) for row in _note_rows(word, tone, text, width)],
+        [
+            row
+            for word, tone, text in note_texts(result)
+            for row in _note_rows(word, tone, text, width)
+        ],
         [] if step is None else next_rows(step, width),
         # As in the plain text, with no style, because scripts look for it.
         [Text(f"result: {result_text(result)}")],
@@ -534,8 +539,8 @@ def _grade_rows(result: CheckResult, width: int) -> list[Text]:
     return rows
 
 
-def _notes(result: CheckResult) -> list[tuple[str, Tone, str]]:
-    """Return the label and the text of each note: the warnings, and then the notices."""
+def note_texts(result: CheckResult) -> list[tuple[str, Tone, str]]:
+    """Return the label, its color, and the text of each note: the warnings, and then the notices."""
     notes = [
         (str(note.kind), OLD if note.kind is NoteKind.WARNING else NEUTRAL, note.text)
         for note in result.sorted_notes
@@ -575,7 +580,7 @@ def log_lines(result: CheckResult) -> list[str]:
     parts += [_log_replies(result), _log_low(result), _log_changes(result), _log_grades(result)]
     notes = Text("\n").join(
         Text.assemble(log_label(f"{word}:", tone.log), f" {text}")
-        for word, tone, text in _notes(result)
+        for word, tone, text in note_texts(result)
     )
     parts.append(list(notes.split("\n")) if notes.plain else [])
     if (step := next_step(result)) is not None:
@@ -626,8 +631,8 @@ def _log_scores(result: CheckResult) -> list[Text]:
         if result.has_max:
             row.append(" " * (len(head) + 10 - row.cell_len))
             row.append(units_or_dash(None if gate is None else gate.max_e4))
-        if item.max_drop_skipped:
-            row.append(f"  max_drop is not checked: {item.not_compared}")
+        if item.max_drop_skipped and item.not_compared is not None:
+            row.append(f"  max_drop is not checked: {NOT_COMPARED[item.not_compared]}")
         rows.append(row)
         if (step := step_text(item)) is not None:
             rows.append(Text(" " * first + step))
