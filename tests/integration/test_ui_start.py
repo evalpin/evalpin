@@ -8,9 +8,11 @@ import re
 import subprocess
 import sys
 import tomllib
+from decimal import Decimal
 from importlib.metadata import PackageNotFoundError, requires
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -128,6 +130,100 @@ def test_the_variables_of_textual_go_and_only_the_animations_stay() -> None:
     environ = kept | dict.fromkeys(gone, "r,y")
     start.remove_variables(environ)
     assert environ == kept
+
+
+# ------------------------------------------------------------------ the runs of the app
+#
+# The runs are made up, or they do not start. So these tests do not prove what a run does.
+
+
+class MadeUpRun:
+    """A run that ends after ``waits`` looks. ``None`` is Ctrl-C in the terminal."""
+
+    def __init__(self, *waits: bool | None) -> None:
+        self.waits, self.did = list(waits), []  # type: tuple[list[bool | None], list[str]]
+        self.status = SimpleNamespace(last_lines=lambda: ["record: 1 of 3", "second line"])
+
+    def close(self) -> None:
+        self.did.append("close")
+
+    def wait(self, timeout: float | None = None) -> bool:
+        assert timeout is not None  # a wait with no end could stop Ctrl-C on Windows
+        self.did.append("wait")
+        over = self.waits.pop(0) if self.waits else True
+        if over is None:
+            raise KeyboardInterrupt
+        return over
+
+
+def new_runs(run: Any = None, **caps: Any) -> start.Runs:
+    runs = start.Runs(config=Path("evalpin.yaml"), suites=(), base_ref=None, environ={}, **caps)
+    runs._last = run
+    return runs
+
+
+MONEY = ["record: 1 of 3", "second line"]
+
+
+def test_after_the_app_a_quick_end_shows_only_the_money() -> None:
+    written: list[str] = []
+    run = MadeUpRun(True)
+    new_runs(run).end(written.append)
+    assert run.did[0] == "close"
+    assert written == MONEY
+
+
+def test_after_the_app_a_line_says_that_it_waits_for_the_call() -> None:
+    written: list[str] = []
+    run = MadeUpRun(False, False, False, True)
+    new_runs(run).end(written.append)
+    assert run.did == ["close", "wait", "wait", "wait", "wait", "wait"]
+    assert written[1:] == MONEY
+    assert "waits for the end of the current call" in written[0]
+    assert "you can pay for it" in written[0]
+
+
+def test_ctrl_c_ends_the_wait_and_the_money_is_still_there() -> None:
+    written: list[str] = []
+    with pytest.raises(KeyboardInterrupt):
+        new_runs(MadeUpRun(False, False, None, False)).end(written.append)
+    assert written[1:] == MONEY
+    written.clear()
+    run = MadeUpRun(False)  # the signal came in the open app
+    new_runs(run).end(written.append, wait=False)
+    assert run.did == ["close", "wait"]
+    assert written == MONEY
+
+
+def test_with_no_run_the_end_says_nothing() -> None:
+    written: list[str] = []
+    new_runs().end(written.append)
+    assert written == []
+
+
+def test_each_run_has_the_same_caps_and_the_money_of_the_session() -> None:
+    runs = new_runs(max_cost=Decimal("0.01"), max_calls=1)
+    first, second = runs.new(lambda: None), runs.new(lambda: None)
+    assert first is not second
+    for run in (first, second):
+        assert (run.max_cost, run.max_calls) == (Decimal("0.01"), 1)
+    assert first.session is second.session
+
+
+@pytest.mark.parametrize(
+    "flag",
+    [f"--max-cost={x}" for x in ("0", "NaN", "1_5", "-1", "")] + ["--max-calls=0", "--max-calls=x"],
+)
+def test_a_wrong_cap_is_exit_2_with_the_text_of_record(
+    flag: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(start, "run_ui", lambda **_more: pytest.fail("the app starts"))
+    texts = []
+    for command in ("record", "ui"):
+        assert cli.main([command, flag]) == 2
+        texts.append(capsys.readouterr().err.replace(f"evalpin {command}", "evalpin X"))
+    assert texts[0] == texts[1]
+    assert texts[0]
 
 
 COMMANDS = """

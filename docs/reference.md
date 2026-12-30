@@ -527,14 +527,30 @@ The mouse can select a case and scroll.
   and notes. The key `n` shows all of them.
 - When you close the app, the exit code is 0, also if the result is `FAIL`. The gate of a pull request is
   `evalpin check`.
-- The app reads the files at the start and after a run. It changes no file and makes no call before you answer a
-  question with `y`.
+- The app reads the files at the start and after a run.
 - The app does not start without the extra, if the variable `CI` is set, or if the standard input, output, or error is
   not a terminal (exit 2). A terminal with `TERM=dumb` cannot show the app, so this is exit 2 too.
 - In the app, `Ctrl-C` does not stop evalpin. Press `q`.
 - The app shows `***` in place of each API key of the config that is in the environment. `check` loads no key, so it
   cannot do this. A short key, such as `x` for a local server, also hides the same letters in a reply. If a key has
   a space or a line break, each part of it is hidden, so a short part can hide a normal word.
+
+The key `r` starts a run of [`evalpin record`](#evalpin-record) for the recordings that are stale or missing:
+
+- **The question:** the app makes the plan, and then asks. The question has the number of calls, each provider and its
+  host, the highest possible cost with no retry, and the spend cap. With new replies for a judge, it is an estimated
+  cost. If there is nothing to call, the app asks before it writes the scores.
+- **The answer:** only `y` starts the run, and only after one second with no key. Each other key is a no. If the window
+  is too small for the complete question, the app does not take a `y`.
+- **Before a `y`,** the app makes no call and changes no file. After a no, an empty folder for recordings can stay.
+- **The caps:** each run has the complete spend cap and call cap again. If a run in the app had a cost before, the
+  question also has the money that the app spent until now.
+- **`s`** stops the run after the current call. The new recordings stay. To continue, press `r`. This is a new run with
+  a new question.
+- **After a run,** the app shows the result for the new files.
+- **`q` during a run:** no new call starts, and the app closes. evalpin then waits for the current call, writes its
+  recording, and prints the number of calls and the cost. `Ctrl-C` ends this wait. The reply is then lost, and the
+  provider can bill it.
 
 ## Files of a project
 

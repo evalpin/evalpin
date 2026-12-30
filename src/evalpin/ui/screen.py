@@ -229,9 +229,7 @@ class ResultApp(App[None]):
         self.places: list[int] = []  # the items that a person can select
         self.place = 0  # the index in `places`
         self._fill()
-        self.page = (
-            ""  # or `notes`, `help`, or `run`: a page is in place of the list and the details
-        )
+        self.page = ""  # or `notes`, `help`, `run`: it is in place of the list and the details
         self.window = Size(0, 0)
         self.bug: BaseException | None = None
         self.interrupted_at: float | None = None
@@ -712,6 +710,7 @@ def show(result: CheckResult, runs: Runs | None = None) -> BaseException | None:
 
     def close(_signum: int, _frame: FrameType | None) -> None:
         """Close the app, and do not raise: in the middle of a step, asyncio prints a traceback."""
+        app.permit_nothing()  # now, because the app can hang
         if app.interrupted_at is None:
             app.interrupted_at = time.monotonic()
             app.close_soon()

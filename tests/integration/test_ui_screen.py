@@ -7,6 +7,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -18,6 +19,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
 import pytest
+from rich.text import Text
 
 pytest.importorskip("textual", reason="needs the extra `ui`")
 
@@ -42,7 +44,7 @@ from evalpin.record_text import Progress
 from evalpin.run_check import collect
 from evalpin.scoring import GatedMetric, GateUnits, MetricScore
 from evalpin.ui import screen
-from evalpin.ui.live import Question, RunState, Status
+from evalpin.ui.live import Confirm, Question, RunState, Status
 from evalpin.ui.screen import Details, ResultApp, RunError
 from evalpin.ui.view import Row, View
 
@@ -333,7 +335,8 @@ def test_the_help_names_each_key() -> None:
     text = after_keys(app, "question_mark", size=(100, 40))[1]
     rows = text[text.index("Keys") : text.index("Marks")].split("\n")[1:]
     found = {word for row in rows for word in re.split(r"\s{2,}", row.strip())[0].split()}
-    assert found == {names.get(key, key) for key in keys}
+    # `s` is a key only while a run is open, so it is no binding.
+    assert found == {names.get(key, key) for key in keys} | {"s"}
 
 
 def test_the_arrows_scroll_the_help_and_do_not_move_the_selection() -> None:
@@ -892,13 +895,16 @@ def test_all_keys_in_one_write(terminal: Callable[..., Terminal], keys: str, row
 class MadeUpRun:
     """A run that does nothing. The test sets each status, in a thread as the real one."""
 
-    def __init__(self, changed: Callable[[], None]) -> None:
-        self.changed = changed
+    def __init__(self, changed: Callable[[], None], question: Question | None) -> None:
+        self.changed, self.question = changed, question
         self.status = Status(RunState.PLANS, Progress())
         self.did: list[str] = []
 
     def start(self) -> None:
         self.did.append("start")
+        if self.question is not None:
+            self.status = Status(RunState.ASKS, planned(), question=self.question)
+            threading.Thread(target=self.changed).start()
 
     def answer(self, *, yes: bool) -> None:
         self.did.append("yes" if yes else "no")
@@ -908,7 +914,8 @@ class MadeUpRun:
         self.status = replace_fields(self.status, stopping=True)
 
     def close(self) -> None:
-        self.did.append("close")
+        if "close" not in self.did:
+            self.did.append("close")
 
     def becomes(self, state: RunState, **more: Any) -> None:
         self.status = replace_fields(self.status, state=state, **more)
@@ -930,7 +937,7 @@ class MadeUpRuns:
         return self.result
 
     def new(self, changed: Callable[[], None]) -> MadeUpRun:
-        self.made.append(MadeUpRun(changed))
+        self.made.append(MadeUpRun(changed, self.question))
         return self.made[-1]
 
 
@@ -1142,10 +1149,10 @@ def test_a_question_that_does_not_fit_takes_no_yes() -> None:
             await player.key_at("y", ScreenMessage().time + 60)
             assert player.run.did == ["start"]
         await player.pilot.resize_terminal(100, 40)
-        await player.pilot.pause()
+        await player.until(lambda: "too small" not in player.shown)
+        since = await player.since()  # the second starts again
         for fact in long.facts:
             assert fact in player.shown
-        since = await player.since()  # the second starts again
         assert abs(ScreenMessage().time - since) < 1
         await player.key_at("y", since + 0.9)
         assert player.run.did == ["start"]
@@ -1157,6 +1164,23 @@ def test_a_question_that_does_not_fit_takes_no_yes() -> None:
         assert player.run.did == ["start", "no"]
 
     play(use, size=(60, 16))
+
+
+def test_a_yes_needs_the_complete_question_also_at_the_time_of_the_key() -> None:
+    """The size can change between the look at the question and the key."""
+
+    async def use(player: Player) -> None:
+        await player.press("r")
+        long = Question("Record? 3 calls", tuple(f"provider p{n}: host" for n in range(40)))
+        await player.becomes(RunState.ASKS, question=long, progress=planned())
+        await player.until(lambda: "The window is too small" in player.shown)
+        text = player.app.query_one(Details)
+        text.show(40, lambda _number: Text("a row of the question"))
+        player.app.confirm = Confirm(0.0)
+        await player.key_at("y", ScreenMessage().time)
+        assert player.run.did == ["start"]
+
+    play(use)
 
 
 @pytest.mark.parametrize("size", [(60, 16), (80, 24), (120, 30)])
@@ -1270,6 +1294,21 @@ def test_a_bug_in_the_screen_permits_nothing(monkeypatch: pytest.MonkeyPatch) ->
     assert runs.made[0].did[:2] == ["start", "close"]
 
 
+def test_a_signal_permits_nothing_also_if_the_app_hangs(monkeypatch: pytest.MonkeyPatch) -> None:
+    run = MadeUpRun(lambda: None, None)
+    before: list[str] = []
+
+    def hangs(app: ResultApp) -> None:
+        app.live = run
+        signal.raise_signal(signal.SIGINT)
+        before.extend(run.did)
+
+    monkeypatch.setattr(ResultApp, "run", hangs)
+    with pytest.raises(KeyboardInterrupt):
+        screen.show(made_up(1))
+    assert before == ["close"]
+
+
 def test_news_after_the_end_of_the_app_is_an_error_for_the_run() -> None:
     kept: list[MadeUpRun] = []
 
@@ -1280,6 +1319,53 @@ def test_news_after_the_end_of_the_app_is_an_error_for_the_run() -> None:
     play(use)
     with pytest.raises(RuntimeError):
         kept[0].changed()
+
+
+MADE_UP: Final = """
+import test_ui_screen as t
+runs = t.MadeUpRuns(t.made_up(3), t.ASKED)
+t.screen.show(runs.result, runs)
+print("did", [" ".join(run.did) for run in runs.made])
+"""
+
+
+@posix
+@pytest.mark.parametrize(
+    ("first", "then", "did"),
+    [
+        ("r", "y", "['start yes close']"),  # the control: a real yes
+        ("ry", "", "['start close']"),
+        ("ryyyyyyyyyyyyyyyyyyyyyyyyyyy", "", "['start close']"),
+        ("r\ry", "", None),  # `enter` can come before the question or after it
+        ("/ry", "", "[]"),
+        ("/try\ry", "", "[]"),
+        ("\x1b[200~r\ry\r\x1b[201~", "", "[]"),
+        ("/\x1b[200~r\ry\r\x1b[201~", "", "[]"),
+        ("r", "\x1b[200~y\ry\x1b[201~", "['start close']"),
+        ("r", "library", "['start no close']"),
+    ],
+)
+def test_only_a_real_yes_in_a_terminal_answers(
+    terminal: Callable[..., Terminal], first: str, then: str, did: str | None
+) -> None:
+    """The run is made up. The test proves the answer, and not that no call goes out."""
+    here = str(Path(__file__).parent)
+    app = terminal("-c", MADE_UP, PYTHONPATH=here)
+    app.shows("3 wrong replies")
+    time.sleep(0.3)
+    app.press(first)
+    if then:
+        app.shows(ASKED.title)
+        time.sleep(1.3)
+        app.press(then)
+    time.sleep(1.6)  # longer than the quiet second
+    app.press("\x11")
+    assert app.end() == 0
+    found = app.text.split("did ")[-1].strip()
+    if did is None:
+        assert "yes" not in found
+    else:
+        assert found == did
 
 
 def test_the_key_r_is_in_the_last_row_only_if_it_has_work(project: Path) -> None:
