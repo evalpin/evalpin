@@ -1,6 +1,7 @@
 """Rules for JSON text that evalpin does not trust: recordings, the score file, and a judge.
 
-The text can come from a fork or a model, so a value with two meanings is refused.
+The text can come from a fork or a model, so a value with two meanings is refused. ``config.py`` uses
+two of the rules for the config and the cases.
 """
 
 import re
