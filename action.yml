@@ -1,0 +1,66 @@
+name: evalpin check
+description: Compare the recordings and the scores of a pull request with the gate and with the base branch.
+author: The evalpin Authors
+branding:
+  icon: check-circle
+  color: green
+
+inputs:
+  config:
+    description: Path of the config file.
+    default: evalpin.yaml
+  version:
+    description: An exact version of evalpin on PyPI, such as 0.2.0. If it is empty, the Action installs its own code.
+    default: ""
+  base-ref:
+    description: The base for an event with no base branch, such as a merge queue. In a pull request, leave it empty.
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      with:
+        version: "0.13.15"
+        working-directory: ${{ runner.temp }}
+        enable-cache: false # a cache can hold files of a different job
+
+    # uv does not run in the checkout, so no file of the pull request changes the installation.
+    - name: Install evalpin
+      shell: bash
+      working-directory: ${{ runner.temp }}
+      env:
+        VERSION: ${{ inputs.version }}
+      run: |
+        if [[ -z "$VERSION" ]]; then
+          package="$GITHUB_ACTION_PATH"
+        elif [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          package="evalpin==$VERSION"
+        else
+          echo "error: the input version must be an exact version, such as 0.2.0"
+          exit 2
+        fi
+        export UV_TOOL_DIR="$RUNNER_TEMP/evalpin/tool" UV_TOOL_BIN_DIR="$RUNNER_TEMP/evalpin/bin"
+        uv tool install --no-config --force --python 3.13 "$package"
+
+    # --depth removes history, so it is only for a checkout that has one commit. If the base branch is missing after this step,
+    # check exits with 2 and shows the command.
+    - name: Fetch the base branch
+      if: github.base_ref != ''
+      shell: bash
+      run: |
+        depth=()
+        if [[ "$(git rev-parse --is-shallow-repository) $(git rev-list --count HEAD)" == "true 1" ]]; then
+          depth=(--depth=1)
+        fi
+        git fetch --no-tags --no-recurse-submodules ${depth[@]+"${depth[@]}"} origin \
+          "+refs/heads/$GITHUB_BASE_REF:refs/remotes/origin/$GITHUB_BASE_REF" ||
+          echo "warning: cannot fetch the base branch"
+
+    - name: Run evalpin check
+      shell: bash
+      env:
+        CONFIG: ${{ inputs.config }}
+        BASE_REF: ${{ inputs.base-ref }}
+      run: |
+        "$RUNNER_TEMP/evalpin/bin/evalpin" check --config "$CONFIG" ${BASE_REF:+--base-ref "$BASE_REF"}

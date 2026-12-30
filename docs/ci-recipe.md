@@ -51,6 +51,34 @@ Then make the job `check` a required status check in the branch rules of your re
 rule, a person can merge a pull request with a red check. Do not add a `paths` filter to the workflow. If
 GitHub skips the workflow, a required check stays in the state "Pending".
 
+### The GitHub Action
+
+The repository of evalpin is also a GitHub Action. It does the steps of the job above after the checkout: it
+installs `uv` and evalpin, gets the base branch, and runs `evalpin check`. The first release after 0.1.0
+contains it. Until then, use the job above.
+
+```yaml
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: evalpin/evalpin@COMMIT_SHA
+        with:
+          config: evalpin.yaml
+```
+
+- Replace `COMMIT_SHA` with the full commit SHA of a release. The Action then installs the code of this commit.
+- `config` is the path of the config file. The default is `evalpin.yaml`.
+- `version` installs an exact version from PyPI in place of the code of the Action, for example
+  `version: 0.2.0`.
+- `base-ref` is for an event with no base branch. In a merge queue, set it to
+  `${{ github.event.merge_group.base_sha }}` and add `fetch-depth: 0` to the checkout. In a pull request, this value
+  is empty, and the Action uses the base branch. With no base, `check` does not apply `max_drop`.
+- The Action runs only `check`. It needs no secret, and it fails with the exit code of `check`.
+- The checkout needs no `fetch-depth: 0`, because the Action gets the base branch. In a private repository, do
+  not set `persist-credentials: false`: the Action uses these credentials to get the base branch. Code that
+  runs later in the same job can read them, so give the job only `contents: read`.
+- Do not set `path` in the checkout step. The Action looks for the repository in the default folder.
+- The Action installs `uv`. The later steps of the same job then use this `uv`, and its folder for Python.
+
 ### The job summary and the report file
 
 On GitHub Actions, `check` adds its report to the job summary. No flag is necessary. The report has the
