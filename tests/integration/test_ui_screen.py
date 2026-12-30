@@ -497,7 +497,9 @@ def test_a_page_closes_for_the_search_and_for_all_cases() -> None:
         assert "Marks" not in shown
 
 
-@pytest.mark.parametrize("text", ["\x1b[31mred\x07", "[red]x[/]", "\u202eabc", "\n", "x\ny"])
+@pytest.mark.parametrize(
+    "text", ["\x1b[31mred\x07", "[red]x[/]", "\u202eabc", "\n", "x\ny", "x\ry", "x\r\ny"]
+)
 def test_a_pasted_text_is_only_text(text: str) -> None:
     app = ResultApp(made_up(3))
 
@@ -512,7 +514,7 @@ def test_a_pasted_text_is_only_text(text: str) -> None:
     assert "\u202e" not in shown
     assert ("[red]x[/]" in shown) == (text == "[red]x[/]")
     assert app.bug is None
-    if text == "x\ny":
+    if text.startswith("x"):
         assert shown.split("\n")[-1].strip() == "/ x"  # only the first line
 
 
@@ -853,7 +855,7 @@ def test_the_keys_and_a_new_size_work_in_a_terminal(terminal: Callable[..., Term
             "/\u00e9\u6f22e\u0301",
             "/ \u00e9\u6f22e\u0301",
         ),  # an accent, a wide letter, two characters
-        ("/\x1b[200~qan\r\nq\x1b[201~", "/ qan"),  # a paste with two lines
+        ("/\x1b[200~qan\rMarks\x1b[201~", "/ qan"),  # a terminal sends only `\r` between two lines
         ("/x\x1b[200~ay\x1b[201~z", "/ xayz"),
         ("/Venus\ra", "all 4 cases"),  # after enter, `a` is a key again
         ("/x\x1b", "1 of 1"),

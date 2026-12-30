@@ -404,9 +404,10 @@ class ResultApp(App[None]):
         self._show_list()
 
     def on_paste(self, event: Paste) -> None:
-        """Take the first line of the text."""
+        """Take the first line of the text. Many terminals send only ``\\r`` between two lines."""
         if self.typing:
-            self.term = (self.term + event.text.partition("\n")[0].rstrip("\r"))[:_LONGEST]
+            first = next(iter(event.text.splitlines()), "")
+            self.term = (self.term + first)[:_LONGEST]
             self._show_list()
 
     async def action_back(self) -> None:
