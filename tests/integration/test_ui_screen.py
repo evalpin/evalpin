@@ -1041,6 +1041,36 @@ def test_an_error_after_esc_in_the_plan_is_visible() -> None:
     play(use)
 
 
+def test_news_that_comes_while_the_app_reads_the_status_is_not_lost() -> None:
+    """If it is the last news of a run, the page would say "Recording." for ever."""
+
+    class Busy:
+        """The run of the app, but it ends at the moment when the app reads its status."""
+
+        def __init__(self, run: MadeUpRun) -> None:
+            self.run, self.ends = run, True
+
+        def __getattr__(self, name: str) -> Any:
+            found = getattr(self.run, name)
+            if name == "status" and self.ends:
+                self.ends = False
+                self.run.status = replace_fields(found, state=RunState.DONE)
+                self.run.changed()
+            return found
+
+    async def use(player: Player) -> None:
+        since = await player.ask()
+        await player.key_at("y", since + 1.5)
+        live: Any = Busy(player.run)
+        player.app.live = live
+        player.run.changed()
+        await player.until(lambda: not live.ends)
+        await player.until(lambda: player.app.live is None)
+        assert "Recording." not in player.shown
+
+    play(use)
+
+
 def test_late_news_of_an_old_run_does_not_block_the_new_one() -> None:
     async def use(player: Player) -> None:
         await player.press("r")

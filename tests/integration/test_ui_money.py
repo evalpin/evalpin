@@ -27,7 +27,7 @@ from textual.events import Key
 from textual.message import Message
 
 from evalpin import cli, run_record
-from evalpin.ui import start
+from evalpin.ui import screen, start
 from evalpin.ui.live import QUIET_S, LiveRun, RunState
 from evalpin.ui.screen import Details, ResultApp
 
@@ -633,6 +633,27 @@ def test_a_stop_in_the_wait_before_a_retry_makes_no_new_attempt(
 
     server.status = lambda _number: 503
     monkeypatch.setattr("evalpin.run_record._sleep", sleep)
+    play(project, server, use)
+
+
+def test_a_run_looks_for_the_terminal_before_each_call(
+    project: Path, server: Server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With a quick model, many calls can go out before the app looks again."""
+    gone = threading.Event()
+    monkeypatch.setattr(screen, "_TERMINAL_S", 3600)
+    monkeypatch.setattr(ResultApp, "_terminal_is_gone", property(lambda _app: gone.is_set()))
+
+    async def use(player: Player) -> None:
+        server.free.clear()
+        await player.agree()
+        await player.until(lambda: len(server.calls) == 1)
+        gone.set()
+        server.free.set()
+        await player.until(lambda: player.run.status.over)
+        assert server.calls == CASES[:1]
+        assert recorded(project) == 1
+
     play(project, server, use)
 
 
