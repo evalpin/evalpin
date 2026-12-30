@@ -146,8 +146,8 @@ def headline(result: CheckResult) -> tuple[str, str]:
         title = "No score has a check."
     if worse := result.now_wrong:
         was, now = ("was", "is") if worse == 1 else ("were", "are")
-        replies = count(worse, "reply", "replies")
-        return title, f"But {replies} that {was} right on {result.base_ref} {now} wrong now."
+        replies, base = count(worse, "reply", "replies"), safe(str(result.base_ref))
+        return title, f"But {replies} that {was} right on {base} {now} wrong now."
     skipped = sum(item.max_drop_skipped for _, item in scores)
     if skipped:
         return title, f"max_drop is not checked for {count(skipped, 'score')}."
@@ -186,7 +186,8 @@ def _failed_text(failed: Sequence[GatedMetric]) -> str:
 
 def _name(suite: SuiteResult, item: GatedMetric) -> str:
     """Return the name of the suite, and the name of the grader if there is more than one."""
-    return suite.name if len(suite.metrics) == 1 else f"{suite.name}/{item.metric.grader_id}"
+    metric = "" if len(suite.metrics) == 1 else f"/{item.metric.grader_id}"
+    return safe(f"{suite.name}{metric}")
 
 
 def _needs(item: GatedMetric) -> str:
@@ -265,6 +266,13 @@ def _wrong_replies(result: CheckResult) -> list[_Wrong]:
 
 
 def terminal_lines(result: CheckResult, width: int) -> list[str]:
+    """Return the rows with color codes, and the last line of ``check``."""
+    # As in the plain text, with no style, because scripts look for it.
+    last = [Text(f"result: {result_text(result)}")]
+    return list(paint.to_ansi(join([terminal_rows(result, width), last])))
+
+
+def terminal_rows(result: CheckResult, width: int) -> list[Text]:
     """Return the answer in one line, and then the reasons. No row is wider than ``width``."""
     state = state_of(result)
     blocks = [_score_rows(result, width), _stale_rows(result, width)]
@@ -281,10 +289,8 @@ def terminal_lines(result: CheckResult, width: int) -> list[str]:
         _grade_rows(result, width),
         [row for word, tone, text in _notes(result) for row in _note_rows(word, tone, text, width)],
         [] if step is None else next_rows(step, width),
-        # As in the plain text, with no style, because scripts look for it.
-        [Text(f"result: {result_text(result)}")],
     ]
-    return list(paint.to_ansi(join(parts)))
+    return join(parts)
 
 
 def _weaker_rows(result: CheckResult, width: int) -> list[Text]:
@@ -300,8 +306,12 @@ def _weaker_rows(result: CheckResult, width: int) -> list[Text]:
 
 
 def _scores(result: CheckResult) -> list[tuple[str, GatedMetric]]:
-    """Return the metrics with their names. The metrics that fail come first."""
-    rows = [(f"{s.name}/{item.metric.grader_id}", item) for s in result.suites for item in s.scored]
+    """Return the metrics with their safe names. The metrics that fail come first."""
+    rows = [
+        (safe(f"{suite.name}/{item.metric.grader_id}"), item)
+        for suite in result.suites
+        for item in suite.scored
+    ]
     return sorted(rows, key=lambda row: row[1].result != "FAIL")
 
 

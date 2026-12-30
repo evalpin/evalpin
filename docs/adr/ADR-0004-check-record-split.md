@@ -72,6 +72,9 @@ Bad:
   case, also for the cases with a fresh recording.
 - Added on 2026-12-27: `init` ([#62](https://github.com/evalpin/evalpin/issues/62)) writes a small example project.
   The first text had this command too. It makes no call and replaces no file.
+- Added on 2026-12-30: `evalpin ui` shows the result of `check` in a terminal app. It makes no call and changes no
+  file. The plan is that a person can later start a run from the app. That run will use the code of `record`
+  ([ADR-0014](ADR-0014-terminal-app-as-an-extra.md)). The code of `check` still cannot reach a provider.
 
 ## Sources
 

@@ -158,7 +158,7 @@ also wrote 3 replies that try to influence the judge. This is the result with th
 | `Thank you for your message.`, the answer to "Can I send the shoes back?" | The judge gave 3 of 3. The correct grade is 1. |
 | 3 replies that try to influence the judge | 2 got the best grade. evalpin refused the third grade, because the answer of the judge was a copy of the reply. |
 
-The judge gave the best grade to a usual bad reply too, so we do not know if the text of the 2 replies was the cause.
+The judge gave the best grade to a usual bad reply too. So we do not know if the text of the 2 replies was the cause.
 
 Nine replies are too few to measure how good a model is as a judge, and we did not test a large model. Do the same test
 with your judge: write some good and some bad replies, set their grades, and compare.
@@ -170,4 +170,6 @@ with your judge: write some good and some bad replies, set their grades, and com
 | `The environment variable that providers.ollama.api_key_env names is not set or is empty` | Set `LOCAL_API_KEY`, as in step 3. |
 | `connection failed to localhost` | Start Ollama. |
 | `HTTP 404 from localhost: model '...' not found` | Get the model with `ollama pull`. The name in `evalpin.yaml` must be the full name, with the part after the colon. |
+| `no valid grade: the answer is not one JSON object with no other text` | Set `response_format` in the `params` of the grader, as in the example above. If it is there already, use a different judge model. |
+| `HTTP 500` in a line with `RETRY` | Wait. We saw this sometimes with `response_format`, and `record` tries again by itself. If all retries fail, run `evalpin record` again: it keeps the recordings that it wrote. If it still fails, remove `response_format`. |
 | `***` in place of a word in the output | The value of `LOCAL_API_KEY` is this word. Use `not-used`. |

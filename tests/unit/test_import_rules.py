@@ -13,6 +13,8 @@ Rules:
 3. ``evalpin.messages`` imports nothing from ``evalpin``.
 4. No module outside ``evalpin.providers`` calls ``__import__`` or ``import_module``
    with an argument that is not a string literal (record name ``<dynamic>``).
+5. Only ``evalpin.ui.screen`` imports Textual. Only a function of ``evalpin.ui.start`` imports
+   ``evalpin.ui.screen``, and only a function of ``evalpin.cli`` imports ``evalpin.ui.start``.
 
 ``exec`` and ``eval`` are already banned by the ruff ``S`` rules (S102, S307) in
 ``pyproject.toml``, so this test does not scan them.
@@ -57,6 +59,13 @@ HTTPX_ALLOWED_IN = "evalpin.providers.openai_compat"
 PROVIDERS = "evalpin.providers"
 RUN_RECORD = "evalpin.run_record"
 MESSAGES = "evalpin.messages"
+SCREEN = "evalpin.ui.screen"
+# A module, the only module that may import it, and whether the import may be at the top.
+APP_IMPORTS = (
+    ("textual", SCREEN, True),
+    (SCREEN, "evalpin.ui.start", False),
+    ("evalpin.ui", "evalpin.cli", False),
+)
 
 
 @dataclass(frozen=True)
@@ -256,6 +265,23 @@ def dynamic_import_violations(modules: ImportMap) -> list[str]:
     return [f"{module}:{line} has a dynamic import" for module, line in sorted(found)]
 
 
+def app_import_violations(modules: ImportMap) -> list[str]:
+    """Rule 5: runtime imports of the app from a wrong place."""
+    found: dict[tuple[str, int], str] = {}
+    for module, records in modules.items():
+        for record in records:
+            for banned, allowed_in, at_the_top in APP_IMPORTS:
+                if not record.runtime or not _matches(record.name, banned):
+                    continue
+                if banned == "evalpin.ui" and _matches(module, banned):
+                    break  # the modules of the app can use each other
+                if module == allowed_in and (at_the_top or not record.top_level):
+                    break
+                _keep_shortest(found, module, record.line, record.name)
+                break
+    return _lines(found)
+
+
 def _module_name(path: Path, root: Path) -> tuple[str, bool]:
     parts = list(path.relative_to(root.parent).with_suffix("").parts)
     is_package = parts[-1] == "__init__"
@@ -310,6 +336,36 @@ def test_no_module_outside_providers_has_a_dynamic_import(
 ) -> None:
     violations = dynamic_import_violations(package_imports)
     assert not violations, "dynamic imports:\n" + "\n".join(violations)
+
+
+def test_only_the_screen_imports_textual_and_only_a_function_loads_the_screen(
+    package_imports: dict[str, list[ImportRecord]],
+) -> None:
+    assert SCREEN in package_imports
+    violations = app_import_violations(package_imports)
+    assert not violations, "imports of the app:\n" + "\n".join(violations)
+
+
+@pytest.mark.parametrize(
+    ("module", "source", "problem"),
+    [
+        (SCREEN, "from textual.app import App", None),
+        ("evalpin.ui.start", "def f():\n    from evalpin.ui.screen import show", None),
+        ("evalpin.cli", "def f():\n    from evalpin.ui.start import run_ui", None),
+        (SCREEN, "from evalpin.ui.start import run_ui", None),
+        ("evalpin.ui.start", "def f():\n    import textual", "textual"),
+        ("evalpin.ui.start", "from evalpin.ui.screen import show", "evalpin.ui.screen"),
+        ("evalpin.cli", "from evalpin.ui.start import run_ui", "evalpin.ui.start"),
+        ("evalpin.cli", "def f():\n    from evalpin.ui import screen", "evalpin.ui.screen"),
+        ("evalpin.run_check", "def f():\n    import evalpin.ui.start", "evalpin.ui.start"),
+    ],
+)
+def test_the_rule_for_the_app_finds_a_wrong_import(
+    module: str, source: str, problem: str | None
+) -> None:
+    line = 2 if source.startswith("def") else 1
+    expected = [] if problem is None else [f"{module}:{line} imports {problem}"]
+    assert app_import_violations(_scan({module: source})) == expected
 
 
 def test_messages_imports_nothing_from_evalpin(

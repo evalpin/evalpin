@@ -19,6 +19,7 @@ from evalpin.errors import (
     contains_secret,
     ensure_no_secret,
     error_lines,
+    hide_parts,
     internal_error_line,
     redact,
     register_secret,
@@ -69,6 +70,48 @@ def test_register_empty_string_is_ignored() -> None:
     register_secret("")
     assert redact("some text") == "some text"
     assert not contains_secret("some text")
+
+
+@pytest.mark.parametrize(
+    ("value", "text", "hidden"),
+    [
+        ("first\n", "the first line", "the *** line"),
+        ("first\r\n", "the first line", "the *** line"),
+        ("first\nsecond", "first\nsecond", "***"),
+        ("first\nsecond", "+ first\n+ second", "+ ***\n+ ***"),
+        ("first\r\nsecond", "first second", "*** ***"),
+        ("my key", "my key, my name", "***, *** name"),
+        ("  \r\n ", "a   b \r\n c", "a   b \r\n c"),
+    ],
+)
+def test_hide_parts(value: str, text: str, hidden: str) -> None:
+    if value.strip():
+        register_secret(value)
+    hide_parts(value)
+    assert redact(text) == hidden
+
+
+@pytest.mark.parametrize("value", ["my key-123", "my\nkey-123", "my\r\nkey-123"])
+def test_a_part_is_hidden_but_only_the_complete_value_is_the_secret(value: str) -> None:
+    hide_parts(value)
+    assert redact("Is my name key-123?") == "Is *** name ***?"
+    assert not contains_secret(f"Is my name key-123? {value}")
+    register_secret(value)
+    assert not contains_secret("Is my name key-123?")
+    assert contains_secret(f"a {value} b")
+
+
+def test_register_secret_does_not_hide_the_parts() -> None:
+    register_secret("Answer key")
+    assert redact("the API key, Answer") == "the API key, Answer"
+
+
+def test_clear_secrets_forgets_the_parts() -> None:
+    register_secret("my key-123")
+    hide_parts("my key-123")
+    clear_secrets()
+    assert redact("my key-123, my") == "my key-123, my"
+    assert not contains_secret("my key-123")
 
 
 def test_register_short_value_is_kept() -> None:
@@ -234,6 +277,7 @@ def test_redactor_names_are_public() -> None:
         "redact",
         "contains_secret",
         "ensure_no_secret",
+        "hide_parts",
     ):
         assert hasattr(errors, name)
 

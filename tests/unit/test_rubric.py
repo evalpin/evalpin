@@ -14,7 +14,7 @@ from hypothesis import strategies as st
 
 from evalpin.config import Case, FakeProviderConfig, OpenAICompatibleProviderConfig
 from evalpin.graders import rubric
-from evalpin.graders.rubric import Grade, InvalidGradeError, LlmRubricGrader
+from evalpin.graders.rubric import Grade, InvalidGradeError, LlmRubricGrader, grade_fix
 from evalpin.keys import canonical_bytes, grader_fingerprint, request_key
 from evalpin.messages import Message
 from evalpin.render import normalize
@@ -312,6 +312,54 @@ def test_a_judge_that_repeats_the_reply_gives_no_score(answer: str) -> None:
     with pytest.raises(InvalidGradeError, match="the answer is a copy of the reply"):
         grader().grade(answer, f" {answer.strip()}\r\n")
     assert grader().grade(answer, REPLY).points == 5
+
+
+LIMIT = "the output limit (max_tokens or max_completion_tokens) of the grader"
+RAISE = f"Raise {LIMIT}."
+JSON_FORMAT = (
+    "Set response_format in the params of the grader to {type: json_object} if the server knows it, "
+    "or use a different judge model."
+)
+OTHER_JUDGE = "Use a different judge model."
+THINKS = (
+    f"If the judge thinks before it answers, raise {LIMIT}. If not, use a different judge model."
+)
+READ = "Read the reply: it can be an attempt to influence the judge."
+
+
+@pytest.mark.parametrize("form", [None, "text", "json_object", "json_schema"])
+@pytest.mark.parametrize(
+    ("answer", "finish_reason", "fix"),
+    [
+        ('{"score": 5, "rea', "length", RAISE),
+        ("", "length", RAISE),
+        ("", None, THINKS),
+        ("", "stop", THINKS),
+        ("I refuse.", "stop", JSON_FORMAT),
+        ("I refuse.", None, JSON_FORMAT),
+        ("[5]", "stop", JSON_FORMAT),
+        ('{"score": 6}', "stop", OTHER_JUDGE),
+        ('{"score": 5, "score": 1}', "stop", OTHER_JUDGE),
+        (REPLY, "stop", READ),
+        (REPLY, "length", READ),
+    ],
+)
+def test_the_first_thing_to_do_depends_on_the_cause(
+    answer: str, finish_reason: str | None, fix: str, form: str | None
+) -> None:
+    judge = grader(params={} if form is None else {"response_format": {"type": form}})
+    if fix == JSON_FORMAT and form in ("json_object", "json_schema"):
+        fix = OTHER_JUDGE
+    with pytest.raises(InvalidGradeError) as caught:
+        judge.grade(answer, REPLY, finish_reason)
+    assert caught.value.fix == fix
+
+
+def test_the_next_step_has_each_thing_to_do_one_time() -> None:
+    last = "You can also change the rubric, or remove the case."
+    assert grade_fix([READ, "", RAISE, READ]) == f"{READ} {RAISE} {last}"
+    # The provider refused the request, so there is no answer.
+    assert grade_fix(["", ""]) == "Change the rubric, or remove the case."
 
 
 @given(st.text())
