@@ -1,0 +1,37 @@
+{
+  "cost_usd": 0,
+  "evalpin_version": "0.2.0",
+  "format_version": 1,
+  "key_material": {
+    "base_url": "http://localhost:11434/v1",
+    "key_version": 1,
+    "kind": "completion",
+    "messages": [
+      {
+        "content": "Find the order number in the message of a customer. Write only the number. If the message has no order number, write only the word none.",
+        "role": "system"
+      },
+      {
+        "content": "Where is my order 48213?",
+        "role": "user"
+      }
+    ],
+    "model": "qwen2.5:1.5b-instruct",
+    "params": {
+      "max_tokens": 20,
+      "seed": 1,
+      "temperature": 0
+    },
+    "provider_type": "openai-compatible"
+  },
+  "request_key": "sha256:5276acf1d0bd883a0aa81e573bcece132ab5bc0d1a874713597f32e39a14258c",
+  "response": {
+    "finish_reason": "stop",
+    "model": "qwen2.5:1.5b-instruct",
+    "text": "48213"
+  },
+  "usage": {
+    "input_tokens": 54,
+    "output_tokens": 6
+  }
+}
