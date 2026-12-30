@@ -38,9 +38,9 @@ from evalpin.errors import EvalpinError, register_secret
 from evalpin.graders.rubric import LlmRubricGrader
 from evalpin.messages import Message
 from evalpin.recordings import REQUEST_CHANGED
-from evalpin.run_record import register_keys
 from evalpin.scoring import GatedMetric, GateUnits, MetricScore
 from evalpin.stale import Change, crop, diff_lines, find_changes
+from evalpin.ui.start import register_keys
 from evalpin.ui.view import View
 
 if TYPE_CHECKING:
@@ -235,6 +235,15 @@ def test_a_key_with_a_line_break(value: str) -> None:
             assert "***" in result
             for part in value.split():
                 assert leaks(result, part) == []
+
+
+def test_a_key_with_only_spaces_hides_nothing() -> None:
+    provider = OpenAICompatibleProviderConfig(
+        type="openai-compatible", base_url="https://api.example.com/v1", api_key_env="A_KEY"
+    )
+    for value in ("", " ", " \r\n"):
+        register_keys([provider], {"A_KEY": value})
+    assert shown(material("a b"), material("a  c")) == "messages[0].content\na b\na  c"
 
 
 def test_two_keys_in_place_of_each_other_leave_a_visible_change() -> None:

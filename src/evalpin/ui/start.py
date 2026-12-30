@@ -10,12 +10,14 @@ import sys
 from importlib.metadata import PackageNotFoundError, version
 from typing import TYPE_CHECKING, Final
 
-from evalpin.errors import UsageError
+from evalpin.errors import UsageError, hide_parts, register_secret
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, MutableMapping, Sequence
+    from collections.abc import Iterable, Mapping, MutableMapping, Sequence
     from pathlib import Path
     from typing import TextIO
+
+    from evalpin.config import ProviderConfig
 
 # The range of the extra ``ui`` in pyproject.toml. Another package can bring a different version.
 FIRST_VERSION: Final = (8, 2, 8)
@@ -42,7 +44,6 @@ def run_ui(
     from evalpin import baseref
     from evalpin.config import load_project
     from evalpin.run_check import collect
-    from evalpin.run_record import register_keys
 
     ref = baseref.resolve_base_ref(base_ref, environ)
     project = load_project(config, suites=suites)
@@ -80,6 +81,18 @@ def refuse_start(environ: Mapping[str, str]) -> None:
             why="`TERM` is `dumb`: this terminal cannot show an app",
             fix="Use `evalpin check`.",
         )
+
+
+def register_keys(providers: Iterable[ProviderConfig], environ: Mapping[str, str]) -> None:
+    """Hide the key of each provider in the app, also a key that ``record`` refuses."""
+    from evalpin.config import OpenAICompatibleProviderConfig
+
+    for provider in providers:
+        if isinstance(provider, OpenAICompatibleProviderConfig):
+            key = environ.get(provider.api_key_env, "")
+            if key.strip():  # with only spaces, each space of the app would be hidden
+                register_secret(key)
+                hide_parts(key)
 
 
 def remove_variables(environ: MutableMapping[str, str]) -> None:
