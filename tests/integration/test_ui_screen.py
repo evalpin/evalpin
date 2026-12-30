@@ -48,6 +48,12 @@ LOCAL = "value-of-a-local-variable"
 
 
 @pytest.fixture
+def allow_loopback() -> bool:
+    """Windows has no socket pair, so each loop of asyncio connects to its own computer there."""
+    return sys.platform == "win32"
+
+
+@pytest.fixture
 def project(tmp_path: Path) -> Path:
     """Return the example with a higher limit, so that its score 0.7500 fails."""
     root = Path(shutil.copytree(QUICKSTART, tmp_path / "quickstart"))

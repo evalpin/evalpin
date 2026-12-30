@@ -72,6 +72,28 @@ jobs:
           config: examples/quickstart/evalpin.yaml
           version: 0.2.0
 
+  # The tests of the terminal app, as in the job "ui" of ci.yml. Windows has no pty module, so the tests that start the
+  # app in a real terminal are skipped here.
+  windows-ui:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: "3.13"
+          enable-cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+      - run: uv sync --locked --extra ui
+      # Without the package, the tests of the screen are skipped. This step fails then.
+      - run: uv run --locked --extra ui python -c "import evalpin.ui.screen"
+      - run: uv run --locked --extra ui pytest tests/integration/test_ui_start.py tests/integration/test_ui_screen.py
+
   # Two jobs, because these tests take 7 to 11 minutes on Windows. The two values of "tests" are opposites, so
   # each test runs in exactly one job.
   windows-integration:
