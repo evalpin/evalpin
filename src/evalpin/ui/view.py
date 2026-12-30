@@ -122,11 +122,22 @@ class View:
     # ---------------------------------------------------------------- above the list
 
     def head(self, width: int) -> Text:
-        """Return the result and what it means, in one row. The second sentence can be missing."""
+        """Return the result and what it means, in one row.
+
+        If the second sentence has no room, a short one says how many good replies are wrong now.
+        With a ``PASS``, this is more important than the title.
+        """
         state = state_of(self.result)
         title, text = headline(self.result)
         lead = f"{state.symbol} {state.word}  "
         room = width - len(lead)
+        worse, findings = self.result.now_wrong, self.result.findings
+        if worse and not findings.stale and cell_len(title) + 1 + cell_len(text) > room:
+            text = f"{count(worse, 'reply is', 'replies are')} wrong now."
+            if not findings.gate_failed:
+                text = f"But {text}"
+                if cell_len(title) + 1 + cell_len(text) > room:
+                    title, text = text, ""
         row = Text.assemble((lead, style(state.tone.front, bold=True)), (cut(title, room), BOLD))
         if text and row.cell_len + 1 + cell_len(text) <= width:
             row.append(f" {text}")
