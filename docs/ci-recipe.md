@@ -54,8 +54,8 @@ GitHub skips the workflow, a required check stays in the state "Pending".
 ### The GitHub Action
 
 The repository of evalpin is also a GitHub Action. It does the steps of the job above after the checkout: it
-installs `uv` and evalpin, gets the base branch, and runs `evalpin check`. The first release after 0.1.0
-contains it. Until then, use the job above.
+installs `uv` and evalpin, gets the base branch, and runs `evalpin check`. Version 0.2.0 is the first
+release that contains it.
 
 ```yaml
     steps:

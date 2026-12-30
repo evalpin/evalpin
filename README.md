@@ -307,9 +307,9 @@ jobs:
 
 Then make the job `check` a required status check. If not, a person can merge a red pull request.
 
-The [CI recipe](https://github.com/evalpin/evalpin/blob/main/docs/ci-recipe.md) has more: a config
-in a subfolder, the report file, a merge queue, pull requests from forks, and a workflow that makes
-new recordings.
+The [CI recipe](https://github.com/evalpin/evalpin/blob/main/docs/ci-recipe.md) has more: this
+job as a GitHub Action, a config in a subfolder, the report file, a merge queue, pull requests from
+forks, and a workflow that makes new recordings.
 
 ## Exit codes
 
