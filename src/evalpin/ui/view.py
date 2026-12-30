@@ -52,7 +52,7 @@ from evalpin.check_text import (
 )
 from evalpin.errors import redact
 from evalpin.paint import BAD, BOLD, GOOD, NEUTRAL, NEXT, OLD, SOFT, Tone, style
-from evalpin.scoring import GatedMetric, delta_text, format_units
+from evalpin.scoring import GatedMetric, NotCompared, delta_text, format_units
 from evalpin.stale import DiffMark, diff_lines
 from evalpin.styled import cut, cut_start, fill, safe, wrap
 
@@ -122,43 +122,66 @@ class View:
     # ---------------------------------------------------------------- above the list
 
     def head(self, width: int) -> Text:
-        """Return the result and what it means, in one row. The second sentence can be missing."""
+        """Return the result and what it means, in one row.
+
+        If the second sentence has no room, a short one says how many good replies are wrong now.
+        With a ``PASS``, this is more important than the title.
+        """
         state = state_of(self.result)
         title, text = headline(self.result)
         lead = f"{state.symbol} {state.word}  "
         room = width - len(lead)
+        worse, findings = self.result.now_wrong, self.result.findings
+        if worse and not findings.stale and cell_len(title) + 1 + cell_len(text) > room:
+            text = f"{count(worse, 'reply is', 'replies are')} wrong now."
+            if not findings.gate_failed:
+                text = f"But {text}"
+                if cell_len(title) + 1 + cell_len(text) > room:
+                    title, text = text, ""
         row = Text.assemble((lead, style(state.tone.front, bold=True)), (cut(title, room), BOLD))
         if text and row.cell_len + 1 + cell_len(text) <= width:
             row.append(f" {text}")
         return row
 
-    def scores(self, width: int, limit: int = 6) -> list[Text]:
-        """Return a row for each score, at most ``limit`` rows. The scores that fail are first."""
+    def scores(self, width: int, limit: int = 6, key: str = "") -> list[Text]:
+        """Return a row for each score, at most ``limit`` rows. The scores that fail are first.
+
+        ``key`` is the key that shows all of them. The last row names it if there are more.
+        """
         items = named_scores(self.result)
         shown = items if len(items) <= limit else items[: max(limit - 1, 0)]
         bar = 20 if width >= _WIDE else 10
-        names = [name for name, _ in shown]
-        name_width = min(max(map(cell_len, names), default=0), max(width - bar - 38, 8))
+        base = f" from {safe(str(self.result.base_ref))}"
+        facts = [_score_facts(item, bar, base) for _, item in shown]
+        name_width = max((cell_len(x) for x, _ in shown), default=0)
+        if 4 + name_width + max((x.cell_len for x in facts), default=0) > width:
+            facts = [_score_facts(item, bar) for _, item in shown]
+        # A long text about two limits must not take the room of all names. It is cut at its end.
+        used = 4 + min(max((x.cell_len for x in facts), default=0), bar + 34)
+        name_width = min(name_width, max(width - used, 8))
         rows = [
-            _score_row(name, item, name_width, bar, width)
-            for name, (_, item) in zip(names, shown, strict=True)
+            _score_row(name, item, name_width, fact, width)
+            for (name, item), fact in zip(shown, facts, strict=True)
         ]
         if len(items) > len(shown):
             failed = sum(item.result == "FAIL" for _, item in items[len(shown) :])
             more = f"  and {len(items) - len(shown)} more" + (f", {failed} FAIL" if failed else "")
+            more += f" ({key})" if key else ""
             rows.append(Text(cut(more, width), SOFT))
         return rows
 
-    def notes(self, width: int, limit: int = 3) -> list[Text]:
+    def notes(self, width: int, limit: int = 3, key: str = "") -> list[Text]:
         """Return what makes the gate weaker, the warnings, and the notices, one row for each.
 
-        There are at most ``limit`` rows. The last one says how many notes it leaves out.
+        There are at most ``limit`` rows. The last one says how many notes it leaves out, and which
+        ``key`` shows them.
         """
         found = self._notes(short=True)
         shown = found if len(found) <= limit else found[: max(limit - 1, 0)]
         rows = [_note_row(word, tone, text, width) for word, tone, text in shown]
         if len(found) > len(shown):
-            rows.append(Text(cut(f"and {len(found) - len(shown)} more", width), SOFT))
+            more = f"and {len(found) - len(shown)} more" + (f" ({key})" if key else "")
+            rows.append(Text(cut(more, width), SOFT))
         return rows
 
     def all_notes(self, width: int) -> list[Text]:
@@ -332,7 +355,7 @@ class View:
     def _word(self, case: CaseRow) -> tuple[str, Tone]:
         """Return what happened to the case, or an empty text.
 
-        ``CheckResult.changed`` does not have a new recording that git does not track. So a case
+        ``CheckResult.changed`` does not have a new recording that git ignores. So a case
         that is not in it can be new, and nothing here says that it is the same as on the base.
         """
         if case.facts.state is CaseState.MISSING:
@@ -476,23 +499,28 @@ def _mark(case: CaseRow) -> tuple[str, Tone]:
     return (MARKS["PASS"], GOOD) if case.right else (MARKS["no gate"], NEUTRAL)
 
 
-def _score_row(name: str, item: GatedMetric, name_width: int, bar: int, width: int) -> Text:
+def _score_row(name: str, item: GatedMetric, name_width: int, facts: Text, width: int) -> Text:
+    row = Text.assemble((MARKS[item.result], style(TONES[item.result].front, bold=True)), " ")
+    row.append(fill(cut_start(name, name_width), name_width)).append("  ").append(facts)
+    row.truncate(width, overflow="ellipsis")
+    return row
+
+
+def _score_facts(item: GatedMetric, bar: int, base: str = "") -> Text:
+    """Return the score, its bar, what it needs, and the change from the base if there is one."""
     failed = item.result == "FAIL"
-    tone = TONES[item.result]
-    row = Text.assemble((MARKS[item.result], style(tone.front, bold=True)), " ")
-    row.append(fill(cut_start(name, name_width), name_width)).append("  ")
     score = format_units(item.metric.score_e4)
-    row.append(score, style(BAD.front if failed else None, bold=True)).append("  ")
+    row = Text.assemble((score, style(BAD.front if failed else None, bold=True)), "  ")
     row.append(bar_text(item, bar))
-    delta = "" if item.delta_e4 is None else f"  {delta_text(item.delta_e4)}"
+    delta = f"  {delta_text(item.delta_e4)}{base}" if item.delta_e4 else ""
+    if item.not_compared not in (None, NotCompared.NO_BASE_REF):  # a notice says "no base ref"
+        delta = f"  {item.not_compared}"
     needs = f"  {needs_text(item):<12}{delta}"
     gate = item.metric.gate
     two_sides = gate is not None and gate.max_e4 is not None and item.needs_e4 is not None
     if two_sides or item.max_drop_skipped:
         needs = f"  {limits_text(item)}"  # the short text has only one limit
-    row.append(needs.rstrip(), style(BAD.front) if failed else SOFT)
-    row.truncate(width, overflow="ellipsis")
-    return row
+    return row.append(needs.rstrip(), style(BAD.front) if failed else SOFT)
 
 
 def _note_row(word: str, tone: Tone, text: str, width: int) -> Text:
