@@ -13,6 +13,7 @@ import textwrap
 import threading
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from itertools import pairwise
 from typing import TYPE_CHECKING, Final
 
 import pytest
@@ -173,6 +174,7 @@ class Screen:
     ) -> None:
         self.news = threading.Condition()
         self.seen: list[RunState] = []
+        self.history: list[Status] = []
         self.broken_in: RunState | None = None
         self.run = LiveRun(
             config=config,
@@ -187,7 +189,8 @@ class Screen:
 
     def changed(self) -> None:
         with self.news:
-            state = self.run.status.state
+            self.history.append(self.run.status)
+            state = self.history[-1].state
             if not self.seen or self.seen[-1] is not state:
                 self.seen.append(state)
             self.news.notify_all()
@@ -234,8 +237,12 @@ def test_with_no_answer_or_a_no_there_is_no_call_and_no_file(
     screen.run.answer(yes=True)  # only the first answer counts
     status = screen.end()
     assert status.state is RunState.DECLINED
+    assert status.question is None
     assert status.last_lines() == []
     assert (server.calls, files(tmp_path)) == ([], before)
+    # The test of the folders comes before the question, so they can stay with nothing in them.
+    folders = sorted(x.relative_to(tmp_path).as_posix() for x in tmp_path.rglob("*") if x.is_dir())
+    assert folders == [".evalpin", ".evalpin/recordings", ".evalpin/recordings/qa"]
 
 
 def test_a_yes_makes_the_calls_and_the_files_of_the_command(tmp_path: Path, server: Server) -> None:
@@ -412,6 +419,7 @@ def test_if_the_app_ends_in_a_run_no_new_call_starts(
         screen.broken_in = RunState.RUNS  # the message after the current call fails
     else:
         screen.run.close()
+        assert screen.run.status.stopping
     server.free.set()
     status = screen.end()
     assert status.state is RunState.STOPPED
@@ -618,11 +626,13 @@ def test_a_word_that_is_a_part_of_a_key_does_not_stop_the_run(
 """
     text = config.read_text(encoding="utf-8").replace("live:", f"{spare}live:")
     config.write_text(text, encoding="utf-8")
-    environ = {"LLM_KEY": KEY, "SPARE_KEY": "Case Hello."}  # words of the prompt and the reply
+    environ = {"LLM_KEY": KEY, "SPARE_KEY": "Case Hello. llm"}  # also the name of a provider
     register_keys(load_project(config).loaded.config.providers.values(), environ)
     assert redact("Case 1") == "*** 1"
     screen = Screen(config, environ=environ)
-    screen.until(RunState.ASKS)
+    question = screen.until(RunState.ASKS).question
+    assert question is not None
+    assert question.facts[1].startswith("provider ***: host 127.0.0.1, ")
     screen.run.answer(yes=True)
     assert screen.end().state is RunState.DONE
     recording = (tmp_path / ".evalpin/recordings/qa/q-1.json").read_text(encoding="utf-8")
@@ -630,15 +640,35 @@ def test_a_word_that_is_a_part_of_a_key_does_not_stop_the_run(
     assert '"Hello."' in recording
 
 
-def test_a_warning_goes_to_the_app(tmp_path: Path, server: Server) -> None:
-    server.status = lambda number: 400 if number == 5 else 200  # the first grade
+def test_each_warning_goes_to_the_app(tmp_path: Path, server: Server) -> None:
+    server.status = lambda number: 400 if number in (5, 7) else 200  # two of the grades
     screen = Screen(project(tmp_path, server, judge=True))
     screen.until(RunState.ASKS)
     screen.run.answer(yes=True)
     status = screen.end()
     assert len(server.calls) == 8
-    assert [text.partition(":")[0] for text in status.warnings] == ["qa/q-1.tone"]
+    assert [text.partition(":")[0] for text in status.warnings] == [
+        "qa/q-1.tone",
+        "qa/q-3.tone",
+    ]
     assert status.state is RunState.FAILED
+    # After a call, there is no current call, also if the call failed and the run goes on.
+    calls = [x.current for x in screen.history if x.state is RunState.RUNS]
+    grades = [f"qa/q-{n}.tone" for n in range(1, 5)]
+    names = [x for n, x in enumerate(calls) if x and calls[n - 1] != x]
+    assert names == [f"qa/q-{n}" for n in range(1, 5)] + grades
+    assert all("" in calls[calls.index(a) : calls.index(b)] for a, b in pairwise(names))
+
+
+def test_an_old_status_does_not_change(tmp_path: Path, server: Server) -> None:
+    """The screen can read a status while the run goes on."""
+    screen = Screen(project(tmp_path, server))
+    old = screen.until(RunState.ASKS)
+    screen.run.answer(yes=True)
+    assert screen.end().progress.suites["qa"].written == 4
+    assert old.progress.suites["qa"].written == 0
+    written = {x.progress.suites["qa"].written for x in screen.history if x.progress.suites}
+    assert written == {0, 1, 2, 3, 4}
 
 
 def test_after_the_end_a_stop_changes_nothing(tmp_path: Path, server: Server) -> None:

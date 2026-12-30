@@ -38,7 +38,9 @@ class RunState(StrEnum):
     ASKS = "asks"
     RUNS = "runs"
     DONE = "done"
-    DECLINED = "declined"  # the answer was no: no call, and no file is different
+    # The answer was no: no call, and no file is different. A new empty folder is possible, because
+    # record tests its folders before the question.
+    DECLINED = "declined"
     STOPPED = "stopped"
     FAILED = "failed"  # a normal error of record, for example the spend cap
     BUG = "bug"
