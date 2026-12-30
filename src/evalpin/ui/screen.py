@@ -8,6 +8,7 @@ import signal
 import time
 from typing import TYPE_CHECKING, ClassVar, Final
 
+from rich.style import Style
 from rich.text import Text
 from rich.traceback import Traceback
 from textual.app import App
@@ -19,7 +20,7 @@ from textual.worker import WorkerFailed
 
 from evalpin.check_styled import MARKS
 from evalpin.paint import BAD, BOLD, GOOD, NEUTRAL, NEXT, OLD, SOFT, style
-from evalpin.styled import wrap
+from evalpin.styled import cut_start, safe, wrap
 from evalpin.ui.view import CaseRow, GroupRow, Row, Title, View
 
 if TYPE_CHECKING:
@@ -29,7 +30,7 @@ if TYPE_CHECKING:
     from rich.console import RenderableType
     from textual.app import ComposeResult
     from textual.binding import BindingType
-    from textual.events import Click, Resize
+    from textual.events import Click, Key, Paste, Resize
 
     from evalpin.check_result import CheckResult
 
@@ -44,6 +45,8 @@ _GAP = 3  # an empty cell, the line, and an empty cell
 _WIDEST = 100  # a longer row of a text is hard to read
 _WHEEL = 3  # rows for one step of the mouse wheel
 _ALL = 1_000_000
+_HINT = "Search in names, inputs, and replies. esc: back"
+_LONGEST = 200  # characters of a search
 _KEY: Final = style(NEXT.front, bold=True)
 
 _KEYS: Final = (
@@ -51,9 +54,11 @@ _KEYS: Final = (
     ("home end", "Go to the first or the last item."),
     ("space pgdn", "Scroll down in the details."),
     ("b pgup", "Scroll up in the details."),
+    ("/", "Search in names, inputs, and replies. Then enter keeps the list."),
+    ("a", "Show all cases, or only what needs a look."),
     ("n", "Show all scores, all notes, and the next step."),
     ("?", "Show this help."),
-    ("esc", "Go back to the list."),
+    ("esc", "Go back."),
     ("q", "Quit."),
 )
 _MARKS: Final = (
@@ -145,9 +150,11 @@ class ResultApp(App[None]):
         ("end", "edge(-1)", "Last"),
         ("space,pagedown", "scroll_text(1)", "Scroll down"),
         ("b,pageup", "scroll_text(-1)", "Scroll up"),
+        ("slash", "search", "Search"),
+        ("a", "every", "All cases"),
         ("n", "page('notes')", "Notes"),
         ("question_mark", "page('help')", "Help"),
-        ("escape", "page('')", "Back"),
+        ("escape", "back", "Back"),
         ("q", "quit", "Quit"),
     ]
     CSS = f"""
@@ -169,14 +176,14 @@ class ResultApp(App[None]):
     def __init__(self, result: CheckResult) -> None:
         super().__init__(ansi_color=True)
         self.view = View(result)
+        self.every = False  # all cases, and not only what needs a look
+        self.term = ""  # the text of the search
+        self.typing = False  # a person writes the text of the search now
         self.items: list[Row | None] = []  # `None` is an empty row
-        for row in self.view.rows():
-            if self.items and isinstance(row, Title):
-                self.items.append(None)
-            self.items.append(row)
-        # Nobody can select a title or an empty row.
-        self.places = [n for n, row in enumerate(self.items) if isinstance(row, CaseRow | GroupRow)]
+        self.places: list[int] = []  # the items that a person can select
         self.place = 0  # the index in `places`
+        self.before: Row | None = None  # selected before the search, until the person selects more
+        self._fill()
         self.page = ""  # or `notes`, or `help`: a page is in place of the list and the details
         self.window = Size(0, 0)
         self.bug: BaseException | None = None
@@ -201,6 +208,22 @@ class ResultApp(App[None]):
 
     def on_resize(self, event: Resize) -> None:
         self.draw(event.size)  # `self.size` is still the old one here
+
+    def _fill(self, wanted: Row | None = None) -> None:
+        """Make the list again, and select ``wanted``, or the same item as now."""
+        wanted = wanted or self._selected
+        self.items = []
+        for row in self.view.rows(every=self.every, term=self.term.strip()):
+            if self.items and isinstance(row, Title):
+                self.items.append(None)
+            self.items.append(row)
+        self.places = [n for n, row in enumerate(self.items) if isinstance(row, CaseRow | GroupRow)]
+        same = (n for n, place in enumerate(self.places) if self.items[place] == wanted)
+        self.place = next(same, 0)
+
+    @property
+    def _selected(self) -> Row | None:
+        return self.items[self.places[self.place]] if self.places else None
 
     # ---------------------------------------------------------------- the parts of the window
 
@@ -264,7 +287,7 @@ class ResultApp(App[None]):
         if few or self.window.height < _LOW:  # so that both replies are in the window
             rows = [row for row in rows if row.plain]
         self.query_one(Details).show(len(rows), rows.__getitem__)
-        self._write("keys", [self._keys_row()])
+        self._write("keys", [self._field() if self.typing else self._keys_row()])
 
     def _text(self, width: int) -> list[Text]:
         """Return the rows of the details, or of the page that is open."""
@@ -281,22 +304,35 @@ class ResultApp(App[None]):
         if self.places:
             row = self.items[self.places[self.place]]
             return [] if row is None else view.detail(row, width)
-        empty = [Text(line) for line in wrap(view.empty().plain, width)]
-        return _parts(empty, view.next_step(width))
+        term = self.term.strip()
+        sentence = view.empty(term=term, key="a")
+        empty = [Text(line) for line in wrap(sentence.plain, width)]
+        return empty if term else _parts(empty, view.next_step(width))
+
+    def _field(self) -> Text:
+        """Return the row with the text of the search. The cell in reverse is the cursor."""
+        row = Text.assemble(("/ ", _KEY), cut_start(safe(self.term), max(self._width - 3, 1)))
+        row.append(" ", Style(reverse=True))
+        if not self.term:
+            row.append(f" {_HINT}", SOFT)
+        row.truncate(self._width, overflow="crop")
+        return row
 
     def _keys_row(self) -> Text:
-        keys = [("↑↓", "move"), ("space", "scroll"), ("?", "help"), ("q", "quit")]
-        keys.insert(2, ("n", "next step" if self.view.next_step(self._width) else "notes"))
         if self._too_small:
-            keys = keys[-1:]
-        elif self.page:
-            keys = [("↑↓", "scroll"), ("esc", "back"), ("q", "quit")]
-        place = f"{self.place + 1} of {len(self.places)}"
-        if _keys(keys).cell_len + 2 + len(place) > self._width:
-            keys = [item for item in keys if item[0] != "space"]  # the help has it too
+            return _keys([("q", "quit")])
+        if self.page:
+            return _keys([("↑↓", "scroll"), ("esc", "back"), ("q", "quit")])
+        keys = [("↑↓", "move"), ("space", "scroll"), ("/", "search")]
+        keys += [("esc", "back") if self.every or self.term else ("a", "all")]
+        keys += [("n", "next step" if self.view.next_step(self._width) else "notes")]
+        keys += [("?", "help"), ("q", "quit")]
+        place = f"{self.place + 1} of {len(self.places)}" if self.places else ""
+        for name in ("space", "↑↓"):  # the help has them too
+            if _keys(keys).cell_len + 2 + len(place) > self._width:
+                keys = [item for item in keys if item[0] != name]
         row = _keys(keys)
-        room = self._width - row.cell_len - len(place)
-        if self.places and not self._covered and room > 1:
+        if place and (room := self._width - row.cell_len - len(place)) > 1:
             row.append(" " * room).append(place, SOFT)
         row.truncate(self._width, overflow="ellipsis")
         return row
@@ -324,6 +360,7 @@ class ResultApp(App[None]):
 
     def _go(self, place: int) -> None:
         place = max(min(place, len(self.places) - 1), 0)
+        self.before = None
         if place != self.place:
             self.place = place
             self.query_one(Details).top = 0
@@ -341,6 +378,62 @@ class ResultApp(App[None]):
             self.page = name
             self.query_one(Details).top = 0
             self.draw(self.window)
+
+    def action_every(self) -> None:
+        """Show all cases, or only what needs a look."""
+        self.page, self.term, self.every = "", "", not self.every
+        self._show_list()
+
+    def action_search(self) -> None:
+        """Open the row for the text. It is at the place of the keys."""
+        if not self.term:
+            self.before = self._selected
+        self.page, self.typing = "", True
+        self._show_list()
+
+    def on_key(self, event: Key) -> None:
+        """Take each letter for the search, so that it is not a key of the app.
+
+        A text field of Textual gets the focus later, and the letters before that would be keys.
+        """
+        if not self.typing:
+            return
+        if event.key == "enter":
+            self.typing, self.term = False, self.term.strip()
+        elif event.key == "backspace":
+            self.term = self.term[:-1]
+        elif event.key == "ctrl+u":
+            self.term = ""
+        elif event.is_printable and event.character is not None:
+            self.term = (self.term + event.character)[:_LONGEST]
+        else:  # an arrow, for example
+            return
+        event.prevent_default()
+        self._show_list()
+
+    def on_paste(self, event: Paste) -> None:
+        """Take the first line of the text. Many terminals send only ``\\r`` between two lines."""
+        if self.typing:
+            first = next(iter(event.text.splitlines()), "")
+            self.term = (self.term + first)[:_LONGEST]
+            self._show_list()
+
+    async def action_back(self) -> None:
+        """Close one thing: the page, or the search, or the list of all cases."""
+        if self.page:
+            self.action_page("")
+            return
+        if self.typing or self.term:
+            self.typing, self.term = False, ""
+            self._show_list(self.before)
+        else:
+            self.every = False
+            self._show_list()
+
+    def _show_list(self, wanted: Row | None = None) -> None:
+        self._fill(wanted)
+        self.query_one(Details).top = 0
+        self.draw(self.window)
 
     def action_help_quit(self) -> None:
         """Do nothing for ``Ctrl-C``. Textual would open a message, and the last row has ``q``."""

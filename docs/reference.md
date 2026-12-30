@@ -527,9 +527,11 @@ the list, or below it in a window with less than 90 columns.
 | `home`, `end` | Go to the first or the last item. |
 | `space`, `pgdn` | Scroll down in the details. |
 | `b`, `pgup` | Scroll up in the details. |
+| `/` | Search in the names, the inputs, the expected texts, and the replies of all cases. `enter` keeps the list. |
+| `a` | Show all cases, or only what a person must look at. |
 | `n` | Show all scores, all notes, and the next step. |
 | `?` | Show the keys and the marks. |
-| `esc` | Go back to the list. |
+| `esc` | Close the page, the search, or the list of all cases. |
 | `q`, `ctrl+q` | Close the app. |
 
 The mouse can select a case and scroll.
