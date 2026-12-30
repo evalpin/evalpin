@@ -316,6 +316,36 @@ def test_the_order_of_the_graders_does_not_change_the_facts(project: Path) -> No
     assert line in forms(project, graders)["report"]
 
 
+def regex(name: str, pattern: str, gate: str) -> str:
+    return f"      - {{id: {name}, type: regex, options: {{pattern: '{pattern}'}}, gate: {{{gate}}}}}\n"
+
+
+def test_a_reply_that_fails_for_two_reasons_names_the_grader_of_each_reason(project: Path) -> None:
+    found = forms(project, regex("a", "^[a-z]+$", "min: 1") + regex("b", "Par", "max: 0"))
+    both = "does not match the pattern (a), matches the pattern (b)"
+    assert f'- `qa/q-1`: got `"Paris"`, {both}\n' in found["report"]
+    assert found["log"].count(f'got "Paris"  {both}') == 2
+    assert found["wide"].count(f'"Paris"  {both}') == 2
+    rows = """\
+    qa/q-1
+      reply     "Paris"
+      rule      does not match the pattern (a)
+      rule      matches the pattern (b)
+"""
+    assert rows in found["small"]
+    # This list belongs to one grader, so it needs no name.
+    assert '         q-1  got "Paris"  does not match the pattern\n' in found["plain"]
+    assert '         q-1  got "Paris"  matches the pattern\n' in found["plain"]
+
+
+def test_graders_with_the_same_reason_are_together(project: Path) -> None:
+    first, second = regex("a", "^[a-z]+$", "min: 1"), regex("c", "^[0-9]+$", "min: 1")
+    line = '- `qa/q-1`: got `"Paris"`, does not match the pattern'
+    assert f"{line}\n" in forms(project, first + second)["report"]
+    found = forms(project, first + regex("b", "Par", "max: 0") + second)
+    assert f"{line} (a, c), matches the pattern (b)\n" in found["report"]
+
+
 @pytest.mark.parametrize("kind", ["exact", "contains"])
 def test_a_regex_that_passes_is_not_in_the_next_step(project: Path, kind: str) -> None:
     graders = (
