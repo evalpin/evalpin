@@ -308,3 +308,19 @@ def test_a_closed_stream_does_not_change_the_exit_code(
     assert cli.main(["record", "--config", config, "--max-calls", "1"]) == 4
     assert cli.main(["record", "--config", config]) == 0
     assert cli.main(["check", "--config", config]) == 0
+
+
+@pytest.mark.parametrize(
+    "text", ["1_5", "0", "-1", "+5", " 5", "1.0", "x", "", "\u0665", "9" * 5000]
+)
+def test_the_call_cap_takes_only_plain_digits(
+    text: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    calls: list[object] = []
+    monkeypatch.setattr("evalpin.run_record.run_record", lambda **kwargs: calls.append(kwargs))
+    assert cli.main(["record", f"--max-calls={text}"]) == 2
+    assert capsys.readouterr().err == (
+        f'error: invalid value "{text}" for --max-calls. '
+        "Use a whole number of 1 or more, for example --max-calls 200.\n"
+    )
+    assert calls == []
