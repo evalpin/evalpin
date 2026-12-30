@@ -221,6 +221,17 @@ def test_with_no_open_call_the_line_does_not_speak_of_one() -> None:
     ]
 
 
+def test_with_no_terminal_evalpin_still_waits_for_the_call() -> None:
+    """The person pays for the reply, so it must come to the disk."""
+
+    def write(_line: str) -> None:
+        raise OSError(5, "Input/output error")
+
+    run = MadeUpRun(False, False, False, False, True, calling=True)
+    assert new_runs(run).end(write) is None
+    assert not run.status.calling  # the end of the call, and not only the last second
+
+
 def test_a_second_ctrl_c_does_not_hide_the_money() -> None:
     written: list[str] = []
     new_runs(MadeUpRun(None)).end(written.append, wait=False)
