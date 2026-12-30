@@ -137,11 +137,13 @@ class View:
         items = named_scores(self.result)
         shown = items if len(items) <= limit else items[: max(limit - 1, 0)]
         bar = 20 if width >= _WIDE else 10
-        names = [name for name, _ in shown]
-        name_width = min(max(map(cell_len, names), default=0), max(width - bar - 38, 8))
+        facts = [_score_facts(item, bar) for _, item in shown]
+        # A long text about two limits must not take the room of all names. It is cut at its end.
+        used = 4 + min(max((x.cell_len for x in facts), default=0), bar + 34)
+        name_width = min(max((cell_len(x) for x, _ in shown), default=0), max(width - used, 8))
         rows = [
-            _score_row(name, item, name_width, bar, width)
-            for name, (_, item) in zip(names, shown, strict=True)
+            _score_row(name, item, name_width, fact, width)
+            for (name, item), fact in zip(shown, facts, strict=True)
         ]
         if len(items) > len(shown):
             failed = sum(item.result == "FAIL" for _, item in items[len(shown) :])
@@ -476,13 +478,18 @@ def _mark(case: CaseRow) -> tuple[str, Tone]:
     return (MARKS["PASS"], GOOD) if case.right else (MARKS["no gate"], NEUTRAL)
 
 
-def _score_row(name: str, item: GatedMetric, name_width: int, bar: int, width: int) -> Text:
+def _score_row(name: str, item: GatedMetric, name_width: int, facts: Text, width: int) -> Text:
+    row = Text.assemble((MARKS[item.result], style(TONES[item.result].front, bold=True)), " ")
+    row.append(fill(cut_start(name, name_width), name_width)).append("  ").append(facts)
+    row.truncate(width, overflow="ellipsis")
+    return row
+
+
+def _score_facts(item: GatedMetric, bar: int) -> Text:
+    """Return the score, its bar, what it needs, and the change from the base."""
     failed = item.result == "FAIL"
-    tone = TONES[item.result]
-    row = Text.assemble((MARKS[item.result], style(tone.front, bold=True)), " ")
-    row.append(fill(cut_start(name, name_width), name_width)).append("  ")
     score = format_units(item.metric.score_e4)
-    row.append(score, style(BAD.front if failed else None, bold=True)).append("  ")
+    row = Text.assemble((score, style(BAD.front if failed else None, bold=True)), "  ")
     row.append(bar_text(item, bar))
     delta = "" if item.delta_e4 is None else f"  {delta_text(item.delta_e4)}"
     needs = f"  {needs_text(item):<12}{delta}"
@@ -490,9 +497,7 @@ def _score_row(name: str, item: GatedMetric, name_width: int, bar: int, width: i
     two_sides = gate is not None and gate.max_e4 is not None and item.needs_e4 is not None
     if two_sides or item.max_drop_skipped:
         needs = f"  {limits_text(item)}"  # the short text has only one limit
-    row.append(needs.rstrip(), style(BAD.front) if failed else SOFT)
-    row.truncate(width, overflow="ellipsis")
-    return row
+    return row.append(needs.rstrip(), style(BAD.front) if failed else SOFT)
 
 
 def _note_row(word: str, tone: Tone, text: str, width: int) -> Text:
