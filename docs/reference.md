@@ -527,12 +527,14 @@ the list, or below it in a window with less than 90 columns.
 | `home`, `end` | Go to the first or the last item. |
 | `space`, `pgdn` | Scroll down in the details. |
 | `b`, `pgup` | Scroll up in the details. |
+| `/` | Search in the names, the inputs, the expected texts, and the replies of all cases. `enter` keeps the list. |
+| `a` | Show all cases, or only what a person must look at. |
 | `n` | Show all scores, all notes, and the next step. |
 | `?` | Show the keys and the marks. |
-| `esc` | Go back to the list. |
+| `esc` | Close the page, the search, or the list of all cases. |
 | `q`, `ctrl+q` | Close the app. |
 
-The mouse can select a case and scroll.
+The mouse can select a case and scroll. The page [Use the terminal app](terminal-app.md) has an example.
 
 - The window must have 60 columns and 16 rows or more. In a window with less than 30 rows, the app shows fewer scores
   and notes. The key `n` shows all of them.
@@ -998,7 +1000,8 @@ Each other answer has no valid score, for example a refusal, or a text that the 
 - `record` writes the answer, continues with the other grades, and stops with exit 5 at the end. It does not write
   the score file. After 3 such answers of one judge, one after the other, it stops at once.
 - A new run asks the judge again, and you pay again. It makes these grades last. If the answer stays the same,
-  change the rubric, or remove the case. The message says what to do first, and this depends on the cause:
+  remove the case, or change the rubric. A changed rubric, model, or param makes all grades of the grader stale, so you
+  then pay for each of them again. The message says what to do first, and this depends on the cause:
 
   | Cause | First step |
   |-------|------------|
@@ -1010,7 +1013,8 @@ Each other answer has no valid score, for example a refusal, or a text that the 
 
 - The provider can refuse the request for one grade with HTTP 400, for example because of a filter. This costs
   nothing and gives no recording. `record` shows a warning, continues with the next grade, and stops with exit 5 at
-  the end. After each other error of the provider, the run stops as [for a reply](#retries).
+  the end. If the message names a param, for example `temperature`, correct the `params` of the grader. If not, remove
+  the case, or change the rubric. After each other error of the provider, the run stops as [for a reply](#retries).
 - An answer that is equal to the graded reply has no valid score, because a weak judge can repeat the reply. So do
   not use this grader for a prompt that itself gives an object with a `score`.
 - Some providers can make sure that the answer is JSON. For OpenAI, add `response_format: {type: json_object}` to
@@ -1379,8 +1383,14 @@ If the system stops the process in the middle of a write, a temporary file can s
 complete. Delete this file, so that you do not commit it.
 
 The provider can give no reply text for a case at each run, for example because of a refusal. Then `record`
-stops at this case each time (exit 5), and the provider can bill each call. Move the case to the end of the
-cases file, or remove it.
+stops at this case each time (exit 5), and the provider can bill each call. Remove the case, move it to the end of the
+cases file, or change the prompt. If the output limit ended the answer (`finish_reason` is `length`), increase the
+limit in the `params` of the suite.
+
+The message after an error names the first step. Look at the cost before you do it: a changed prompt, model, or param
+makes all recordings of the suite stale, and a changed `base_url` makes all recordings of the provider stale. The next
+run then makes a new call for each of them. `evalpin record --dry-run` shows the number of calls and the highest
+possible cost. If you only remove or move a case, the other recordings stay fresh.
 
 ## Request key
 

@@ -189,7 +189,11 @@ def max_drop_gate_fails(score_e4: int, base_e4: int, gate: GateUnits | None) -> 
 
 
 class NotCompared(StrEnum):
-    """Why a metric is not compared with the base branch. The value is the printed text."""
+    """Why a metric is not compared with the base branch.
+
+    The value is the text of the notes and the report. ``check_text.NOT_COMPARED`` has the words
+    for a person at a terminal.
+    """
 
     NO_BASE_REF = "no base ref"
     NO_BASE_SCORE = "no base score"

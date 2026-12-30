@@ -112,7 +112,6 @@ def _headline(output: RecordOutput, code: int, error: EvalpinError | None) -> tu
     if error is not None:
         return title, _sentence(safe(error.what))
     if code == INTERRUPTED_EXIT_CODE:
-        plan = output.progress.plan
         again = again_text(plan is not None and plan.replace_all)
         return title, f"You stopped the run. {again}"
     if code != ExitCode.OK:

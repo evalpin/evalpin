@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 from typing import Final
 
@@ -86,6 +87,62 @@ def test_a_link_of_a_published_readme_still_works(target: str) -> None:
     name, _, anchor = target.partition("#")
     assert (ROOT / name).is_file()
     assert not anchor or anchor in anchors(ROOT / name)
+
+
+def not_released(text: str) -> list[str]:
+    """Return each sentence such as "No release has the app yet", also with a line end in it."""
+    flat = re.sub(r"[\s*_>]+", " ", text)  # no line end, and no mark for bold text or a quote
+    inside = r"(?:[^.!?]|[.!?](?=\S)){0,100}?"  # a dot in "0.2.0" does not end the sentence
+    pattern = rf"\bno release\b{inside}\byet\b|\bnot in (?:a|any) release yet\b"
+    return re.findall(pattern, flat, re.IGNORECASE)
+
+
+@pytest.mark.parametrize(
+    ("text", "found"),
+    [
+        (
+            "**No release of evalpin has this app yet.** Next.",
+            "No release of evalpin has this app yet",
+        ),
+        (
+            "- [App](app.md): see it. No\n  release has the app yet\n- Next",
+            "No release has the app yet",
+        ),
+        ("> There is no release\n> with this flag yet.", "no release with this flag yet"),
+        (
+            "No release (0.2.0 is the newest) has it yet.",
+            "No release (0.2.0 is the newest) has it yet",
+        ),
+        ("This is not in a release yet.", "not in a release yet"),
+        ("There is no release on a Sunday. We did not test it yet.", None),
+        ("Version 0.2.0 does not have this command.", None),
+    ],
+)
+def test_the_search_for_a_sentence_about_no_release(text: str, found: str | None) -> None:
+    assert not_released(text) == ([found] if found else [])
+
+
+def test_no_page_says_that_a_released_feature_is_not_released() -> None:
+    """A new version in ``pyproject.toml`` is a release, and it makes these sentences false.
+
+    So the pull request of the release is red until they are gone. After the tag, it is too late.
+    The records in ``docs/adr/`` stay as they are: they describe the day of the decision.
+    """
+    pages = [ROOT / "README.md", *sorted((ROOT / "docs").glob("*.md"))]
+    old = [
+        f'{page.relative_to(ROOT).as_posix()}: "{sentence}"'
+        for page in pages
+        for sentence in not_released(page.read_text(encoding="utf-8"))
+    ]
+    version = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"][
+        "version"
+    ]
+    known = f"Version {version} does not know"
+    app = " ".join((ROOT / "docs" / "terminal-app.md").read_text(encoding="utf-8").split())
+    assert not old or known in app, (
+        f'docs/terminal-app.md does not say "{known}". If {version} has the app, '
+        f"change these sentences: {'; '.join(old)}"
+    )
 
 
 def evalpin(folder: Path, command: str) -> subprocess.CompletedProcess[str]:

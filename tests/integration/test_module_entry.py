@@ -123,6 +123,44 @@ def test_python_dash_m_stdout_on_a_full_disk_exits_2(args: list[str], tmp_path: 
         assert line in text
 
 
+@pytest.mark.parametrize("full_disk", [True, False])
+@pytest.mark.parametrize(
+    ("args", "code"),
+    [
+        (["check", "--config", "missing.yaml"], 2),
+        (["--verbose", "record", "--config", "missing.yaml"], 2),
+        (["nonsense"], 2),
+        (["check"], 0),
+    ],
+)
+def test_a_stderr_that_takes_no_text_keeps_the_exit_code(
+    args: list[str], code: int, tmp_path: Path, *, full_disk: bool
+) -> None:
+    """Python flushes stderr at its end too. An error there would give exit 120."""
+    project = tmp_path / "project"
+    shutil.copytree(Path(__file__).parents[2] / "examples/quickstart", project)
+    if full_disk:
+        if not Path("/dev/full").exists():
+            pytest.skip("no /dev/full on this system")
+        stderr = os.open("/dev/full", os.O_WRONLY)
+    else:
+        read_end, stderr = os.pipe()
+        os.close(read_end)
+    try:
+        result = subprocess.run(  # noqa: S603 - fixed command, arguments come from the tests
+            [sys.executable, "-m", "evalpin", *args],
+            cwd=project,
+            env={name: value for name, value in os.environ.items() if name != "GITHUB_BASE_REF"},
+            stdout=subprocess.DEVNULL,
+            stderr=stderr,
+            check=False,
+            timeout=60,
+        )
+    finally:
+        os.close(stderr)
+    assert result.returncode == code
+
+
 def _script() -> Path:
     script = Path(sys.executable).parent / ("evalpin.exe" if sys.platform == "win32" else "evalpin")
     if not script.exists():

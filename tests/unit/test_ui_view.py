@@ -207,10 +207,18 @@ def test_a_pass_says_in_each_window_that_a_good_reply_is_wrong_now(number: int) 
     assert view.head(cell_len(short) - 1).plain == f"✓ PASS  But {replies} wrong now."
 
 
+def test_a_good_reply_that_is_wrong_now_does_not_hide_that_a_recording_is_stale() -> None:
+    change = ReplyChange("qa/c-4", move=Move.WORSE, before="yes", after="no")
+    view = View(replace(OUTDATED, reply_changes=(change,)))
+    for width in range(30, 100):
+        assert "wrong now" not in view.head(width).plain
+    assert "STALE" in view.head(30).plain
+
+
 def test_a_pass_with_no_change_has_an_empty_list_and_all_cases() -> None:
     view = View(PASS)
     assert view.rows() == []
-    assert view.empty().plain == "There is nothing in the list that needs a look."
+    assert view.empty().plain == "Nothing needs a look."
     assert [view.line(row, 34).plain for row in view.rows(every=True)] == [
         "all 2 cases",
         "  ✓ qa/c-3             yes",
@@ -229,6 +237,19 @@ def test_an_empty_list_says_why() -> None:
     assert View(too_high).rows() == []
     assert View(too_high).empty().plain == "A score fails, but no single reply is the cause."
     assert View(PASS).empty(term="x").plain == "No case has this text."
+    assert View(PASS).empty().plain == "Nothing needs a look."
+
+
+def test_an_empty_list_names_the_key_that_shows_all_cases() -> None:
+    no_base = replace(PASS, base_ref=None, changed=None)
+    assert View(PASS).empty(key="a").plain == "Nothing needs a look. Press a to see all 2 cases."
+    assert View(no_base).empty(key="a").plain == (
+        "There is no base branch, so no reply is compared. Press a to see all 2 cases."
+    )
+    one = result(suite(FOUR[2:3], [metric([1])]))
+    assert View(one).empty(key="a").plain == "Nothing needs a look. Press a to see the case."
+    assert View(PASS).empty(term="x", key="a").plain == "No case has this text."
+    assert View(result()).empty(key="a").plain == "Nothing needs a look."
 
 
 def test_with_no_base_the_details_do_not_speak_of_one() -> None:
@@ -498,7 +519,7 @@ def test_a_score_that_is_not_compared_does_not_look_like_one_with_no_change() ->
     row = "✓ qa/exact  1.0000  ━━━━━━━━━┃  needs 0.9000"
     assert seen == {
         NotCompared.NO_BASE_SCORE: f"{row}  no base score",
-        NotCompared.GRADER_CHANGED: f"{row}  grader changed",
+        NotCompared.GRADER_CHANGED: f"{row}  the grader changed",
     }
     # With no base ref, it is the same for all scores, so a notice says it one time.
     alone = metric([1], gate, None, NotCompared.NO_BASE_REF)

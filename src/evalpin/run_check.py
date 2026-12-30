@@ -98,7 +98,8 @@ RECORD_HINT = "Run `evalpin record`, then commit the files in .evalpin/."
 INVALID_GRADE_HINT = (
     "A grade has no valid score. {fix} "
     "Then run `evalpin record`, and commit the files in .evalpin/. "
-    "With no change, the judge can give the same answer, and you pay again."
+    "You pay for this grade again, and for each grade of the grader after a changed rubric, "
+    "model, or param."
 )
 WRITE_HINT = "Run `evalpin check --write-scores`, then commit .evalpin/scores.json."
 
