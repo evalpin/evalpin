@@ -1,0 +1,37 @@
+{
+  "cost_usd": 0,
+  "evalpin_version": "0.2.0",
+  "format_version": 1,
+  "key_material": {
+    "base_url": "http://localhost:11434/v1",
+    "key_version": 1,
+    "kind": "completion",
+    "messages": [
+      {
+        "content": "Find the order number in the message of a customer. Write only the number. If the message has no order number, write only the word none.",
+        "role": "system"
+      },
+      {
+        "content": "Is the red bag for 45 dollars still available?",
+        "role": "user"
+      }
+    ],
+    "model": "qwen2.5:1.5b-instruct",
+    "params": {
+      "max_tokens": 20,
+      "seed": 1,
+      "temperature": 0
+    },
+    "provider_type": "openai-compatible"
+  },
+  "request_key": "sha256:fc21414de45e0a9d70e8ce2a10bc2fcb6991073d518f77dbbb302e7a52e285aa",
+  "response": {
+    "finish_reason": "stop",
+    "model": "qwen2.5:1.5b-instruct",
+    "text": "none"
+  },
+  "usage": {
+    "input_tokens": 55,
+    "output_tokens": 2
+  }
+}
