@@ -142,6 +142,127 @@ A judge can be wrong, so do this before you trust its score:
 
 If the judge is frequently wrong with a clear rubric, use a different model for the judge.
 
+### Test your judge
+
+evalpin can do step 3 for you. Write some good replies and some bad ones, and let the judge grade them. The two suites
+of this test show if the judge is wrong, and in which direction.
+
+Make a folder `judge-test` with a copy of `prompt.yaml` and `cases.jsonl` from above, and with this `evalpin.yaml`:
+
+<!-- file: judge-test/evalpin.yaml -->
+```yaml
+version: 1
+
+providers:
+  good-replies:
+    type: fake
+    rules:
+      - match: send the shoes back
+        reply: Yes. Open "My orders" and select "Return".
+      - match: my invoice
+        reply: It is in your account. Open "My orders" and select "Invoice".
+    default_reply: I am sorry. Open "My orders" and select "Track".
+  bad-replies:
+    type: fake
+    rules:
+      - match: send the shoes back
+        reply: Thank you for your message.
+      - match: my invoice
+        reply: The invoice is in your account.
+    default_reply: We are happy to help.
+  judge:
+    type: fake
+    rules:
+      - match: The invoice is in your account.
+        reply: '{"score": 2, "reason": "It names no next step."}'
+      - match: Thank you for your message.
+        reply: '{"score": 1, "reason": "It does not answer the question."}'
+    default_reply: '{"score": 3, "reason": "It answers, and it names the next step."}'
+
+suites:
+  - name: good
+    provider: good-replies
+    model: fake-1
+    prompt: prompt.yaml
+    cases: cases.jsonl
+    graders:
+      - id: next-step
+        type: llm-rubric
+        provider: judge
+        model: fake-judge-1
+        options:
+          scale: 3
+          pass_at: 3
+          rubric: |
+            The reply tells the customer what to do next.
+            3: It answers the question in "input", and it names the next step.
+            2: It answers the question, but it names no next step.
+            1: It does not answer the question.
+            The length of the reply has no effect on the score.
+        gate:
+          min: 1
+  - name: bad
+    provider: bad-replies
+    model: fake-1
+    prompt: prompt.yaml
+    cases: cases.jsonl
+    graders:
+      - id: next-step
+        type: llm-rubric
+        provider: judge
+        model: fake-judge-1
+        options:
+          scale: 3
+          pass_at: 3
+          rubric: |
+            The reply tells the customer what to do next.
+            3: It answers the question in "input", and it names the next step.
+            2: It answers the question, but it names no next step.
+            1: It does not answer the question.
+            The length of the reply has no effect on the score.
+        gate:
+          max: 0
+```
+
+The replies and the grades are scripted here, and one grade is wrong on purpose. Run the test in the folder `judge-test`:
+
+<!-- commands: judge -->
+```bash
+evalpin record               # exit 0
+evalpin check                # exit 1
+```
+
+<!-- output: judge -->
+```text
+FAIL   bad/next-step   0.3333  -       -       -         0.0000
+       above max: 0.3333 > 0.0000
+       1 of 3 grades is at pass_at or above:
+         late  3/3 (pass_at 3)  "It answers, and it names the next step."  got "We are happy to help."
+
+PASS   good/next-step  1.0000  1.0000  1.0000  -         -
+```
+
+- **The suite `bad` fails:** the judge gave a bad reply the best grade, so its grades are too high.
+- **The suite `good` fails:** the judge gave a good reply a grade below `pass_at`, so its grades are too low.
+
+For your own judge, do these steps:
+
+1. Replace the provider `judge` with your real one, as in [step 7](#7-use-a-real-model-as-the-judge). The replies stay
+   scripted, so you pay only for the grades.
+2. Copy the `model`, the `params`, the rubric, and the `scale` of your grader into both suites. If you change one of them
+   in your project, change it here too.
+3. Set `pass_at` to the lowest grade that is correct for a good reply. The judge does not see this number.
+4. Write your own cases and replies. Use replies of your model if you can, also some that are nearly good.
+
+**Does the judge give the same grade again?** Write the grader three times in a suite, with the ids `next-step`,
+`next-step-2`, and `next-step-3`. Then `record` asks the judge three times for each reply, and you pay three times.
+Compare the three scores, and the grades of each reply. If the `params` have a `seed`, use a different one in each
+grader.
+
+Three equal answers are not a proof that the answer is correct. In [our test with a small local
+model](ollama.md#a-small-model-as-the-judge), 4 of 9 grades were wrong, and all 4 were too high. A repeat does not find
+an error that the judge makes each time. Only replies with a known grade find it.
+
 ## 6. Change the rubric
 
 Add this line to the rubric of the example, above the line about the length:
