@@ -73,8 +73,8 @@ release that contains it.
   use only the package index of your company, set `version`. Also set it if a package has no wheel for your system.
 - `config` is the path of the config file. The default is `evalpin.yaml`.
 - `version` installs an exact version from PyPI in place of the code of the Action, for example
-  `version: 0.2.0`. Then the Action does not use `uv.lock`, and it does not
-  check the hashes. So use `version` only if you need it.
+  `version: 0.2.0`. Then the Action does not use `uv.lock`, and it does not check the hashes. So use
+  `version` only if you need it.
 - `base-ref` is for an event with no base branch. In a merge queue, set it to
   `${{ github.event.merge_group.base_sha }}` and add `fetch-depth: 0` to the checkout. In a pull request, this value
   is empty, and the Action uses the base branch. With no base, `check` does not apply `max_drop`.

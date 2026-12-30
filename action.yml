@@ -40,8 +40,9 @@ runs:
           # uv.lock has a hash for each package. Without the group and the option for the build, uv gets hatchling with no hash.
           # --no-build: a package with no wheel needs a build tool, and uv gets that with no hash.
           # --frozen, not --locked: the job can have its own settings for uv, such as UV_DEFAULT_INDEX, and then --locked fails.
-          # Our CI uses "uv sync --locked", so uv.lock is current. These two settings of a job stop this command, so remove them.
-          unset UV_NO_SOURCES UV_NO_GROUP
+          # Our CI uses "uv sync --locked", so uv.lock is current.
+          # The first two settings of a job stop this command. With the other two, uv gets a build tool with no hash.
+          unset UV_NO_SOURCES UV_NO_GROUP UV_NO_BINARY UV_NO_BINARY_PACKAGE
           export UV_PROJECT_ENVIRONMENT="$folder/env"
           uv sync --no-config --project "$GITHUB_ACTION_PATH" --python 3.13 --frozen --no-editable \
             --no-default-groups --group build --no-build --no-build-isolation-package evalpin

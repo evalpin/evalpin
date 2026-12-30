@@ -146,6 +146,7 @@ def false_uv(tmp_path: Path) -> dict[str, str]:
     uv.write_text(
         '#!/bin/sh\necho "$@" >> "$HOME/calls"\n'
         '[ "$1" = check ] && exit\n'
+        'env | grep "^UV_" >> "$HOME/settings"\n'
         'if [ "$1" = sync ]; then bin="$UV_PROJECT_ENVIRONMENT/$SCRIPTS"; else bin="$UV_TOOL_BIN_DIR"; fi\n'
         'mkdir -p "$bin" && cp "$0" "$bin/evalpin"\n',
         encoding="utf-8",
@@ -191,6 +192,29 @@ def test_install(
     result = step("Run evalpin check", tmp_path / "temp", **env)
     assert result.returncode == 0, result.stderr
     assert calls.read_text(encoding="utf-8") == f"{install}check --config a b.yaml\n"
+
+
+@needs_bash
+def test_the_settings_of_the_job_for_uv(false_uv: dict[str, str], tmp_path: Path) -> None:
+    """Some settings stop the installation, or uv then gets a build tool with no hash. The rest stays."""
+    job = {
+        "UV_CACHE_DIR": "/shared/cache",
+        "UV_HTTP_TIMEOUT": "60",
+        "UV_NO_BINARY": "1",
+        "UV_NO_BINARY_PACKAGE": "pyyaml",
+        "UV_NO_GROUP": "build",
+        "UV_NO_SOURCES": "1",
+    }
+    result = step("Install evalpin", tmp_path / "temp", VERSION="", **job, **false_uv)
+    assert result.returncode == 0, result.stderr
+    lines = (tmp_path / "settings").read_text(encoding="utf-8").splitlines()
+    settings = dict(line.split("=", 1) for line in lines)
+    assert settings.keys() == {"UV_CACHE_DIR", "UV_HTTP_TIMEOUT", "UV_PROJECT_ENVIRONMENT"}
+    folder = (
+        (tmp_path / "output").read_text(encoding="utf-8").strip()[len("bin=") : -len("/env/bin")]
+    )
+    assert settings["UV_CACHE_DIR"] == f"{folder}/cache"
+    assert settings["UV_PROJECT_ENVIRONMENT"] == f"{folder}/env"
 
 
 @needs_bash
