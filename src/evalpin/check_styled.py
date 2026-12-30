@@ -145,8 +145,8 @@ def headline(result: CheckResult) -> tuple[str, str]:
         title = "No score has a check."
     if worse := result.now_wrong:
         was, now = ("was", "is") if worse == 1 else ("were", "are")
-        replies = count(worse, "reply", "replies")
-        return title, f"But {replies} that {was} right on {result.base_ref} {now} wrong now."
+        replies, base = count(worse, "reply", "replies"), safe(str(result.base_ref))
+        return title, f"But {replies} that {was} right on {base} {now} wrong now."
     skipped = sum(item.max_drop_skipped for _, item in scores)
     if skipped:
         return title, f"max_drop is not checked for {count(skipped, 'score')}."
@@ -185,7 +185,8 @@ def _failed_text(failed: Sequence[GatedMetric]) -> str:
 
 def _name(suite: SuiteResult, item: GatedMetric) -> str:
     """Return the name of the suite, and the name of the grader if there is more than one."""
-    return suite.name if len(suite.metrics) == 1 else f"{suite.name}/{item.metric.grader_id}"
+    metric = "" if len(suite.metrics) == 1 else f"/{item.metric.grader_id}"
+    return safe(f"{suite.name}{metric}")
 
 
 def _needs(item: GatedMetric) -> str:
@@ -300,8 +301,12 @@ def _weaker_rows(result: CheckResult, width: int) -> list[Text]:
 
 
 def _scores(result: CheckResult) -> list[tuple[str, GatedMetric]]:
-    """Return the metrics with their names. The metrics that fail come first."""
-    rows = [(f"{s.name}/{item.metric.grader_id}", item) for s in result.suites for item in s.scored]
+    """Return the metrics with their safe names. The metrics that fail come first."""
+    rows = [
+        (safe(f"{suite.name}/{item.metric.grader_id}"), item)
+        for suite in result.suites
+        for item in suite.scored
+    ]
     return sorted(rows, key=lambda row: row[1].result != "FAIL")
 
 
