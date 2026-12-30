@@ -8,7 +8,7 @@ A change of `key_version` makes every recording stale. Such a change is always l
 
 ## [Unreleased]
 
-## [0.2.0]
+## [0.2.0] - 2026-12-30
 
 The `key_version` is still 1. The recordings and the score file of version 0.1.0 stay valid, and `record`
 makes no new call for them. The
@@ -64,6 +64,11 @@ These changes can cost money or stop a job that passed before:
 
 Version 0.1.0 stops with exit 2 if `evalpin.yaml` has one of the new keys or graders. So change the version
 in your CI job before you use them, or in the same pull request.
+
+- **A GitHub Action** runs `evalpin check` for a pull request. It installs `uv` and evalpin, and it gets the
+  base branch. Pin it to the full commit SHA of a release. The
+  [CI recipe](https://github.com/evalpin/evalpin/blob/main/docs/ci-recipe.md#the-github-action) shows how to
+  use it. (#200)
 
 New commands and options:
 
