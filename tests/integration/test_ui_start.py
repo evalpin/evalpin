@@ -165,11 +165,9 @@ class MadeUpRun:
 
 
 def new_runs(*made: MadeUpRun, **caps: Any) -> start.Runs:
-    """Return the runs of an app. The session has the money of each run that is over."""
+    """Return the runs of an app."""
     runs = start.Runs(config=Path("evalpin.yaml"), suites=(), base_ref=None, environ={}, **caps)
     runs._made.extend(made)  # type: ignore[arg-type]
-    over = [run.status.progress.spent_usd for run in made if run.status.over]
-    runs._session.spent_usd = sum(over, Decimal(0))
     return runs
 
 
@@ -215,7 +213,7 @@ TOTAL = "record: spent since the app started: $0.80"
     [
         ([("0.50", RunState.DONE), ("0", RunState.DECLINED)], [money("0.50")]),
         ([("0.50", RunState.DONE), ("0.30", RunState.DONE)], [money("0.30"), TOTAL]),
-        # A run with an open call after Ctrl-C: its money is not in the session yet.
+        # A run with an open call after Ctrl-C.
         ([("0.50", RunState.DONE), ("0.30", RunState.RUNS)], [money("0.30"), TOTAL]),
         (
             [("0.50", RunState.DONE), ("0.30", RunState.STOPPED), ("0", RunState.DECLINED)],

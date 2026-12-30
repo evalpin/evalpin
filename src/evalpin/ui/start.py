@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 import sys
+from decimal import Decimal
 from importlib.metadata import PackageNotFoundError, version
 from typing import TYPE_CHECKING, Final
 
@@ -14,7 +15,6 @@ from evalpin.errors import UsageError, hide_parts, register_secret
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, MutableMapping, Sequence
-    from decimal import Decimal
     from pathlib import Path
     from typing import TextIO
 
@@ -152,9 +152,8 @@ class Runs:
         shown = next((status for status in reversed(found) if status.last_lines()), None)
         if shown is None:
             return []
-        # The session has only the runs that are over.
-        spent = self._session.spent_usd
-        spent += sum(status.progress.spent_usd for status in found if not status.over)
+        # Not from the session: a run can end now, and then it would count two times.
+        spent = sum((status.progress.spent_usd for status in found), Decimal(0))
         lines = shown.last_lines()
         if spent > shown.progress.spent_usd:
             lines.append(f"record: spent since the app started: {usd(spent)}")
