@@ -32,7 +32,9 @@ from evalpin.run_check import evaluate, prepare
 KEY: Final = "MY_API_KEY"
 COMMAND: Final = Path(sys.executable).parent / "evalpin"
 # git commands that read only the local repository.
-LOCAL_GIT: Final = {"cat-file", "diff", "for-each-ref", "ls-tree", "rev-list", "rev-parse"}
+LOCAL_GIT: Final = {
+    *("cat-file", "diff", "for-each-ref", "ls-files", "ls-tree", "rev-list", "rev-parse"),
+}
 CLIENTS: Final = (
     *("aiohttp", "anthropic", "evalpin.providers", "h11", "http.client", "httpcore", "httpx"),
     *("litellm", "openai", "requests", "ssl", "urllib.request", "urllib3"),

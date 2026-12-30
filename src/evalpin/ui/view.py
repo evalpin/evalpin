@@ -355,7 +355,7 @@ class View:
     def _word(self, case: CaseRow) -> tuple[str, Tone]:
         """Return what happened to the case, or an empty text.
 
-        ``CheckResult.changed`` does not have a new recording that git does not track. So a case
+        ``CheckResult.changed`` does not have a new recording that git ignores. So a case
         that is not in it can be new, and nothing here says that it is the same as on the base.
         """
         if case.facts.state is CaseState.MISSING:
