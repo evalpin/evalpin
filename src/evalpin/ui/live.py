@@ -13,6 +13,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Final
 
+from evalpin.check_text import count
 from evalpin.errors import EvalpinError, ExitCode, error_lines
 from evalpin.ledger import usd
 from evalpin.record_events import (
@@ -24,7 +25,7 @@ from evalpin.record_events import (
     RecordEvent,
     Warned,
 )
-from evalpin.record_text import Progress, done_text, plan_facts, title_text
+from evalpin.record_text import Progress, done_text, plan_facts
 from evalpin.run_record import run_record
 from evalpin.styled import safe
 
@@ -307,4 +308,8 @@ def _question(plan: Planned, session: Session) -> Question:
     if session.spent_usd:
         spent = f"spent since the app started: {usd(session.spent_usd)}"
         facts.append(spent if plan.cap_usd is None else f"{spent}. This run has its own spend cap")
-    return Question(safe(f"Record? {title_text(plan)}"), tuple(map(safe, facts)))
+    calls = f"{'up to ' if plan.waiting else ''}{count(len(plan.cases), 'call')}"
+    title = f"Record now? This makes {calls}."
+    if plan.fresh:
+        title += f" {count(plan.fresh, 'recording is', 'recordings are')} fresh."
+    return Question(title, tuple(map(safe, facts)))

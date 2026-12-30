@@ -18,7 +18,10 @@ import pytest
 
 from evalpin import cli
 from evalpin.errors import UsageError
+from evalpin.record_events import Planned
+from evalpin.record_text import Progress
 from evalpin.ui import start
+from evalpin.ui.live import RunState, Status
 
 ROOT = Path(__file__).parents[2]
 
@@ -140,9 +143,14 @@ def test_the_variables_of_textual_go_and_only_the_animations_stay() -> None:
 class MadeUpRun:
     """A run that ends after ``waits`` looks. ``None`` is Ctrl-C in the terminal."""
 
-    def __init__(self, *waits: bool | None) -> None:
+    def __init__(
+        self, *waits: bool | None, cost: str = "0.50", state: RunState = RunState.STOPPED
+    ) -> None:
         self.waits, self.did = list(waits), []  # type: tuple[list[bool | None], list[str]]
-        self.status = SimpleNamespace(last_lines=lambda: ["record: 1 of 3", "second line"])
+        progress = Progress()
+        progress.add(Planned([("qa", "q-1")], 0, (), Decimal(1), Decimal(1)))
+        progress.spent_usd = Decimal(cost)
+        self.status = Status(state, progress)
 
     def close(self) -> None:
         self.did.append("close")
@@ -156,13 +164,17 @@ class MadeUpRun:
         return over
 
 
-def new_runs(run: Any = None, **caps: Any) -> start.Runs:
+def new_runs(*made: MadeUpRun, **caps: Any) -> start.Runs:
+    """Return the runs of an app. The session has the money of each run that is over."""
     runs = start.Runs(config=Path("evalpin.yaml"), suites=(), base_ref=None, environ={}, **caps)
-    runs._last = run
+    runs._made.extend(made)  # type: ignore[arg-type]
+    over = [run.status.progress.spent_usd for run in made if run.status.over]
+    runs._session.spent_usd = sum(over, Decimal(0))
     return runs
 
 
-MONEY = ["record: 1 of 3", "second line"]
+def money(cost: str) -> str:
+    return f"record: 0 of 1 recording written, 0 calls, ${cost}"
 
 
 def test_after_the_app_a_quick_end_shows_only_the_money() -> None:
@@ -170,7 +182,7 @@ def test_after_the_app_a_quick_end_shows_only_the_money() -> None:
     run = MadeUpRun(True)
     new_runs(run).end(written.append)
     assert run.did[0] == "close"
-    assert written == MONEY
+    assert written == [money("0.50")]
 
 
 def test_after_the_app_a_line_says_that_it_waits_for_the_call() -> None:
@@ -178,7 +190,7 @@ def test_after_the_app_a_line_says_that_it_waits_for_the_call() -> None:
     run = MadeUpRun(False, False, False, True)
     new_runs(run).end(written.append)
     assert run.did == ["close", "wait", "wait", "wait", "wait", "wait"]
-    assert written[1:] == MONEY
+    assert written[1:] == [money("0.50")]
     assert "waits for the end of the current call" in written[0]
     assert "you can pay for it" in written[0]
 
@@ -187,18 +199,56 @@ def test_ctrl_c_ends_the_wait_and_the_money_is_still_there() -> None:
     written: list[str] = []
     with pytest.raises(KeyboardInterrupt):
         new_runs(MadeUpRun(False, False, None, False)).end(written.append)
-    assert written[1:] == MONEY
+    assert written[1:] == [money("0.50")]
     written.clear()
     run = MadeUpRun(False)  # the signal came in the open app
     new_runs(run).end(written.append, wait=False)
     assert run.did == ["close", "wait"]
-    assert written == MONEY
+    assert written == [money("0.50")]
 
 
-def test_with_no_run_the_end_says_nothing() -> None:
+TOTAL = "record: spent since the app started: $0.80"
+
+
+@pytest.mark.parametrize(
+    ("made", "lines"),
+    [
+        ([("0.50", RunState.DONE), ("0", RunState.DECLINED)], [money("0.50")]),
+        ([("0.50", RunState.DONE), ("0.30", RunState.DONE)], [money("0.30"), TOTAL]),
+        # A run with an open call after Ctrl-C: its money is not in the session yet.
+        ([("0.50", RunState.DONE), ("0.30", RunState.RUNS)], [money("0.30"), TOTAL]),
+        (
+            [("0.50", RunState.DONE), ("0.30", RunState.STOPPED), ("0", RunState.DECLINED)],
+            [money("0.30"), TOTAL],
+        ),
+        ([("0", RunState.DECLINED)], []),
+        ([], []),
+    ],
+)
+def test_the_money_of_each_run_is_in_the_last_lines(
+    made: list[tuple[str, RunState]], lines: list[str]
+) -> None:
     written: list[str] = []
-    new_runs().end(written.append)
-    assert written == []
+    new_runs(*(MadeUpRun(cost=cost, state=state) for cost, state in made)).end(written.append)
+    assert written == lines
+
+
+@pytest.mark.parametrize("error", [KeyboardInterrupt(), OSError("the terminal is gone")])
+def test_each_error_of_the_app_ends_the_run_and_shows_the_money(
+    ready: None, monkeypatch: pytest.MonkeyPatch, error: BaseException
+) -> None:
+    del ready
+    ended: list[bool] = []
+
+    def show(_result: object, _runs: object) -> None:
+        raise error
+
+    monkeypatch.setitem(sys.modules, "evalpin.ui.screen", SimpleNamespace(show=show))
+    monkeypatch.setattr(start.Runs, "check", lambda _self: None)
+    monkeypatch.setattr(start.Runs, "end", lambda _self, _write, *, wait=True: ended.append(wait))
+    with pytest.raises(type(error)):
+        start.run_ui(config=Path("x"), suites=(), base_ref=None, environ={}, write=print)
+    assert ended == [False]
 
 
 def test_each_run_has_the_same_caps_and_the_money_of_the_session() -> None:

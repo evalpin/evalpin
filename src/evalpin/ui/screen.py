@@ -515,7 +515,7 @@ class ResultApp(App[None]):
         state = None if self.status is None else self.status.state
         if state is RunState.ASKS:
             start = [] if self.hidden else [("y", "start")]
-            return _keys([*start, ("esc", "no"), ("q", "quit")])
+            return _keys([*start, ("esc", "cancel"), ("q", "quit")])
         if state is RunState.RUNS and self.status is not None and not self.status.stopping:
             return _keys([("s", "stop"), ("q", "stop and quit")])
         return _keys([("q", "quit")])

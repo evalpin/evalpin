@@ -230,7 +230,7 @@ def test_the_question_has_the_calls_the_cost_and_the_host(tmp_path: Path, server
     screen = Screen(project(tmp_path, server))
     question = screen.until(RunState.ASKS).question
     assert question is not None
-    assert question.title == "Record? 4 calls"
+    assert question.title == "Record now? This makes 4 calls."
     cost, provider = question.facts
     assert cost.startswith("highest possible cost $0.00")
     assert cost.endswith(" with no retry, spend cap $1.00")
@@ -380,7 +380,7 @@ def test_a_stop_keeps_the_current_call_and_a_new_run_asks_again(
     again = Screen(config, session)
     question = again.until(RunState.ASKS).question
     assert question is not None
-    assert question.title == "Record? 2 calls, 2 recordings are fresh"
+    assert question.title == "Record now? This makes 2 calls. 2 recordings are fresh."
     assert question.facts[-1] == (
         "spent since the app started: $0.00004. This run has its own spend cap"
     )
@@ -639,7 +639,7 @@ def test_with_a_judge_the_cost_is_an_estimate(tmp_path: Path, server: Server) ->
     screen = Screen(project(tmp_path, server, judge=True))
     question = screen.until(RunState.ASKS).question
     assert question is not None
-    assert question.title == "Record? up to 8 calls"
+    assert question.title == "Record now? This makes up to 8 calls."
     assert question.facts[0].startswith("estimated cost $")
     assert question.facts[1] == "4 grades need a reply that is not known yet"
     server.held = {6}

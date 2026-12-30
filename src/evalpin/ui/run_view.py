@@ -23,10 +23,12 @@ if TYPE_CHECKING:
 
     from evalpin.ui.live import Status
 
-HIDDEN = "The window is too small for the complete question. Make it larger, or press esc for no."
-_EARLY = "This y was too early. Press y after one second with no key."
-_ASK = "Press y to start. Each other key is a no."
-_ASK_SCORES = "Press y to write them. Each other key is a no."
+HIDDEN = (
+    "The window is too small for the complete question. Make it larger, or press esc to cancel."
+)
+_EARLY = "Too early. Wait one second, then press y."
+_ASK = "Press y to start. Any other key cancels."
+_ASK_SCORES = "Press y to write them. Any other key cancels."
 
 
 def rows_of_run(
@@ -69,7 +71,7 @@ def _calls(status: Status, width: int) -> list[Text]:
     if len(progress.suites) > 1:
         suites += [(f"{safe(name)}: {written_text(x)}", "") for name, x in progress.suites.items()]
     if status.calling:
-        now = f"The call for {status.current} is open."
+        now = f"Waiting for the reply to {status.current}."
     elif status.current:
         now = f"{status.current}: waits before the next try."
     else:
@@ -97,6 +99,9 @@ def _end(status: Status, width: int, problem: Sequence[str]) -> list[Text]:
     }.get(status.state, "The run is over.")
     again = "" if status.state is RunState.DONE else "Press r to ask again, with the new cost."
     step = "The result above is new. Press esc to see it."
+    scored = status.progress.scored
+    if not status.progress.total.written and not (scored and scored.changed):
+        step = "The run changed no file. Press esc to go back."
     if problem:
         step = "The result above is old, because the check of the new files stopped:"
     return _join(

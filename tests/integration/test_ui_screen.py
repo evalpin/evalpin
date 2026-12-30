@@ -980,7 +980,7 @@ def planned(calls: int = 3) -> Progress:
 
 
 ASKED: Final = Question(
-    "Record? 3 calls",
+    "Record now? This makes 3 calls.",
     (
         "highest possible cost $12.50 with no retry, spend cap $20.00",
         "provider llm: host llm.example.invalid, key from providers.llm.api_key_env",
@@ -1049,12 +1049,12 @@ def play(
 def test_a_y_after_one_quiet_second_is_the_only_yes() -> None:
     async def use(player: Player) -> None:
         since = await player.ask()
-        for text in (*ASKED.facts, ASKED.title, "Press y to start.", "y start  esc no  q quit"):
+        for text in (*ASKED.facts, ASKED.title, "Press y to start.", "y start  esc cancel  q quit"):
             assert text in player.shown
         assert "3 wrong replies" not in player.shown
         await player.key_at("y", since + 0.9)
         assert player.run.did == ["start"]
-        assert "This y was too early." in player.shown
+        assert "Too early. Wait one second" in player.shown
         await player.key_at("y", since + 1.8)
         assert player.run.did == ["start"]
         await player.key_at("y", since + 2.8)
@@ -1136,7 +1136,7 @@ def test_a_key_that_waits_for_the_app_has_the_time_when_somebody_pressed_it() ->
         time.sleep(1.3)  # the app does nothing for so long
         await player.pilot.pause()
         assert player.run.did == ["start"]
-        assert "This y was too early." in player.shown
+        assert "Too early. Wait one second" in player.shown
 
     play(use)
 
@@ -1167,7 +1167,10 @@ def test_the_quiet_second_starts_after_the_drawing(monkeypatch: pytest.MonkeyPat
 
 
 def test_a_question_that_does_not_fit_takes_no_yes() -> None:
-    long = Question("Record? 3 calls", (*ASKED.facts, *(f"provider p{n}: host" for n in range(20))))
+    long = Question(
+        "Record now? This makes 3 calls.",
+        (*ASKED.facts, *(f"provider p{n}: host" for n in range(20))),
+    )
 
     async def use(player: Player) -> None:
         await player.press("r")
@@ -1202,7 +1205,9 @@ def test_a_yes_needs_the_complete_question_also_at_the_time_of_the_key() -> None
 
     async def use(player: Player) -> None:
         await player.press("r")
-        long = Question("Record? 3 calls", tuple(f"provider p{n}: host" for n in range(40)))
+        long = Question(
+            "Record now? This makes 3 calls.", tuple(f"provider p{n}: host" for n in range(40))
+        )
         await player.becomes(RunState.ASKS, question=long, progress=planned())
         await player.until(lambda: "The window is too small" in player.shown)
         text = player.app.query_one(Details)
@@ -1236,7 +1241,7 @@ def test_a_run_shows_its_calls_and_stops_after_the_current_one() -> None:
         progress.add(CallDone("qa", "q-1", None, Decimal("0.50"), Decimal("0.50")))
         await player.becomes(RunState.RUNS, progress=progress, calling=True, current="qa/q-2")
         assert "1 of 3 recordings written, 1 call, $0.50" in player.shown
-        assert "The call for qa/q-2 is open." in player.shown
+        assert "Waiting for the reply to qa/q-2." in player.shown
         await player.press("a", "slash", "n", "question_mark", "r", "y", "escape")
         assert player.run.did == ["start"]
         assert "Recording." in player.shown

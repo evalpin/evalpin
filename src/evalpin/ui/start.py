@@ -72,7 +72,7 @@ def run_ui(
 
     try:
         bug = show(result, runs)
-    except KeyboardInterrupt:
+    except BaseException:  # Ctrl-C, or an error of Textual at the end of the app
         runs.end(write, wait=False)
         raise
     runs.end(write)
@@ -97,7 +97,7 @@ class Runs:
         self._config, self._suites, self._base_ref = config, suites, base_ref
         self._environ, self._max_cost, self._max_calls = environ, max_cost, max_calls
         self._session = Session()  # the money of all runs until the process ends
-        self._last: LiveRun | None = None
+        self._made: list[LiveRun] = []
 
     def check(self) -> CheckResult:
         """Return the result for the files that are on disk now."""
@@ -113,7 +113,7 @@ class Runs:
         """Return a run that did not start. Each one has the same caps, and not what is left."""
         from evalpin.ui.live import LiveRun
 
-        self._last = LiveRun(
+        run = LiveRun(
             self._config,
             self._suites,
             self._environ,
@@ -122,16 +122,17 @@ class Runs:
             max_cost=self._max_cost,
             max_calls=self._max_calls,
         )
-        return self._last
+        self._made.append(run)
+        return run
 
     def end(self, write: Callable[[str], None], *, wait: bool = True) -> None:
-        """Wait for the current call after the app, and write the money of the last run.
+        """Wait for the current call after the app, and write the money of the runs.
 
         With ``wait=False``, or after ``Ctrl-C``, the call does not end, but a write does.
         """
-        run = self._last
-        if run is None:
+        if not self._made:
             return
+        run = self._made[-1]
         run.close()
         try:
             if wait and not run.wait(_SHORT_S):
@@ -140,8 +141,24 @@ class Runs:
                     pass
         finally:
             run.wait(_LAST_S)
-            for line in run.status.last_lines():
+            for line in self._last_lines():
                 write(line)
+
+    def _last_lines(self) -> list[str]:
+        """Return the lines of the last run that was not a no, and the money of all runs."""
+        from evalpin.ledger import usd
+
+        found = [run.status for run in self._made]
+        shown = next((status for status in reversed(found) if status.last_lines()), None)
+        if shown is None:
+            return []
+        # The session has only the runs that are over.
+        spent = self._session.spent_usd
+        spent += sum(status.progress.spent_usd for status in found if not status.over)
+        lines = shown.last_lines()
+        if spent > shown.progress.spent_usd:
+            lines.append(f"record: spent since the app started: {usd(spent)}")
+        return lines
 
 
 def refuse_start(environ: Mapping[str, str]) -> None:
