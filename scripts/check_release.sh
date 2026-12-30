@@ -12,7 +12,6 @@
 #   d. project.version in pyproject.toml equals X.Y.Z.
 #   e. CHANGELOG.md has a "## [X.Y.Z]" or "## X.Y.Z" section with a body.
 #      The body is written to notes.md in the current directory.
-#   f. If action.yml exists: it has the line EVALPIN_VERSION: "X.Y.Z" # release version marker.
 # Exit codes: 0 all checks passed, 1 a check failed, 2 wrong usage.
 # A wrong version on PyPI cannot be undone, so this script is the only gate before upload.
 set -euo pipefail
@@ -67,7 +66,7 @@ else
 fi
 
 if [[ -z "$version" ]]; then
-  echo "check_release: skipped: checks d, e and f need a valid tag." >&2
+  echo "check_release: skipped: checks d and e need a valid tag." >&2
 else
   # d. Version in pyproject.toml.
   if py_version=$(python3 -c '
@@ -124,27 +123,6 @@ with open("pyproject.toml", "rb") as f:
     else
       pass "CHANGELOG.md has a section for $version"
     fi
-  fi
-
-  # f. Marker in action.yml (from v0.2.0).
-  if [[ -f action.yml ]]; then
-    expected="EVALPIN_VERSION: \"$version\" # release version marker"
-    found=0
-    while IFS= read -r line || [[ -n "$line" ]]; do
-      line=${line%$'\r'}
-      line=${line#"${line%%[![:space:]]*}"}
-      if [[ "$line" == "$expected" ]]; then
-        found=1
-        break
-      fi
-    done <action.yml
-    if [[ $found -eq 1 ]]; then
-      pass "action.yml marker is $version"
-    else
-      fail "action.yml has no line '$expected'. Fix: update the marker in the release pull request."
-    fi
-  else
-    echo "check_release: skipped: action.yml does not exist (check f starts at v0.2.0)."
   fi
 fi
 

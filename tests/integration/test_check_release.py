@@ -43,8 +43,6 @@ Nothing yet.
 - Old.
 """
 
-MARKER = '    EVALPIN_VERSION: "{version}" # release version marker\n'
-
 
 @dataclass
 class Repo:
@@ -83,7 +81,6 @@ def make_repo(
     *,
     version: str = "0.1.0",
     changelog: str | None = CHANGELOG,
-    action: str | None = None,
 ) -> Repo:
     path = tmp_path / "repo"
     path.mkdir()
@@ -91,8 +88,6 @@ def make_repo(
     (path / "pyproject.toml").write_text(PYPROJECT.format(version=version))
     if changelog is not None:
         (path / "CHANGELOG.md").write_text(changelog)
-    if action is not None:
-        (path / "action.yml").write_text(action)
     _git(path, "add", "-A")
     _git(path, "commit", "-q", "-m", "release")
     return Repo(path, _git(path, "rev-parse", "HEAD"))
@@ -116,7 +111,6 @@ def test_happy_path_writes_notes(tmp_path: Path) -> None:
     assert (repo.path / "notes.md").read_text() == (
         "### Added\n\n- First release.\n\n- Second item.\n"
     )
-    assert "action.yml does not exist" in result.stdout
 
 
 def test_heading_without_brackets(tmp_path: Path) -> None:
@@ -226,35 +220,11 @@ def test_changelog_empty_body(tmp_path: Path) -> None:
     assert not (repo.path / "notes.md").exists()
 
 
-def test_action_yml_matching(tmp_path: Path) -> None:
-    repo = make_repo(tmp_path, action="runs:\n  env:\n" + MARKER.format(version="0.1.0"))
-    result = run_script(repo, "v0.1.0", repo.sha)
-    assert result.returncode == 0, result.stderr
-    assert "action.yml marker is 0.1.0" in result.stdout
-    assert (repo.path / "notes.md").exists()
-
-
-def test_action_yml_mismatch(tmp_path: Path) -> None:
-    repo = make_repo(tmp_path, action="env:\n" + MARKER.format(version="0.0.9"))
-    result = run_script(repo, "v0.1.0", repo.sha)
-    assert result.returncode == 1
-    assert "action.yml has no line" in result.stderr
-    assert not (repo.path / "notes.md").exists()
-
-
-def test_action_yml_without_marker_comment(tmp_path: Path) -> None:
-    repo = make_repo(tmp_path, action='env:\n  EVALPIN_VERSION: "0.1.0"\n')
-    result = run_script(repo, "v0.1.0", repo.sha)
-    assert result.returncode == 1
-    assert "action.yml has no line" in result.stderr
-
-
 def test_several_failures_reported_together(tmp_path: Path) -> None:
     repo = make_repo(
         tmp_path,
         version="0.3.0",
         changelog="## [0.0.1]\n\nOld\n",
-        action="env:\n" + MARKER.format(version="0.0.9"),
     )
     _git(repo.path, "checkout", "-q", "-b", "side")
     (repo.path / "x.txt").write_text("x")
@@ -266,7 +236,6 @@ def test_several_failures_reported_together(tmp_path: Path) -> None:
     assert "is not on main" in result.stderr
     assert 'project.version is "0.3.0"' in result.stderr
     assert "no section" in result.stderr
-    assert "action.yml has no line" in result.stderr
     assert not (repo.path / "notes.md").exists()
 
 
@@ -306,16 +275,6 @@ def test_crlf_changelog(tmp_path: Path) -> None:
     result = run_script(repo, "v0.1.0", _git(repo.path, "rev-parse", "HEAD"))
     assert result.returncode == 0, result.stderr
     assert (repo.path / "notes.md").read_bytes() == b"Body\n"
-
-
-def test_crlf_action_yml(tmp_path: Path) -> None:
-    action = "env:\r\n" + MARKER.format(version="0.1.0").replace("\n", "\r\n")
-    repo = make_repo(tmp_path)
-    (repo.path / "action.yml").write_bytes(action.encode())
-    _git(repo.path, "add", "-A")
-    _git(repo.path, "commit", "-q", "-m", "action")
-    result = run_script(repo, "v0.1.0", _git(repo.path, "rev-parse", "HEAD"))
-    assert result.returncode == 0, result.stderr
 
 
 @pytest.mark.parametrize("heading", ["## [0.1.0]-rc", "## 0.1.0-rc"])

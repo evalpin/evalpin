@@ -1,7 +1,6 @@
 # ADR-0010: GitHub Action, immutable releases, SHA pins, and the job summary
 
-- Status: Accepted. The first version has no GitHub Action. Decisions 1 to 4 are in use. Decision 5
-  starts with the first release. Decisions 6 to 8 are for the planned Action.
+- Status: Accepted
 - Date: 2026-12-13
 - Corrected: 2026-12-20, see [State on 2026-12-20](#state-on-2026-12-20)
 
@@ -66,9 +65,15 @@ Bad:
 - The example job, the job summary, and the limit of 500 KiB are in the code and in the docs. `check` can also
   write the report to a file with `--report-md`.
 - The setting for immutable releases is on.
-- The Action ([#30](https://github.com/evalpin/evalpin/issues/30)), a JSON report
-  ([#61](https://github.com/evalpin/evalpin/issues/61)), and comments on the pull request
-  ([#66](https://github.com/evalpin/evalpin/issues/66)) are planned.
+- Comments on the pull request ([#66](https://github.com/evalpin/evalpin/issues/66)) are planned.
+- Added on 2026-12-30: `check` can write a JSON report with `--report-json`
+  ([#61](https://github.com/evalpin/evalpin/issues/61)).
+- Added on 2026-12-26: the Action is in the repository ([#30](https://github.com/evalpin/evalpin/issues/30)), and the first release
+  after 0.1.0 contains it. The docs still have the three steps, for users who do not want one more component.
+- Added on 2026-12-26: decision 7 is different in one point. If the user gives no version, the Action installs the
+  code of its own commit. So the SHA of the Action also gives the exact code of evalpin.
+- Added on 2026-12-26: with the Action, a pull request does not need `fetch-depth: 0`. A merge queue needs it, and
+  it needs the input `base-ref`.
 - The example job installs the dependencies of evalpin with no hash check. A hash check is planned for the Action
   ([#65](https://github.com/evalpin/evalpin/issues/65)).
 
