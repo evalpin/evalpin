@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import sys
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
@@ -323,6 +325,38 @@ def test_a_change_of_the_judge_makes_each_grade_again(
     project.write(CONFIG.replace(old, new) if old else CONFIG)
     code, text = project.run("record")
     assert (code, len(models.calls)) == (0, calls), text
+
+
+@pytest.mark.parametrize("blocked", [".evalpin/recordings/qa", ".evalpin/recordings"])
+def test_a_file_in_the_place_of_a_folder_is_no_bug_and_costs_no_call(
+    project: Project, models: Models, blocked: str
+) -> None:
+    path = project.root / blocked
+    path.parent.mkdir(parents=True)
+    path.write_text("x", encoding="utf-8")
+    code, text = project.run("record")
+    assert code == 2, text
+    assert "error: cannot write the recording .evalpin/recordings/qa/q-1." in text
+    assert models.calls == []
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or os.geteuid() == 0, reason="root and Windows can open each folder"
+)
+def test_a_folder_that_cannot_be_opened_is_no_bug_and_costs_no_call(
+    project: Project, models: Models
+) -> None:
+    folder = project.root / ".evalpin/recordings/qa"
+    folder.mkdir(parents=True)
+    folder.chmod(0)
+    try:
+        code, text = project.run("record")
+    finally:
+        folder.chmod(0o700)
+    assert code == 2, text
+    assert "error: cannot write the recording .evalpin/recordings/qa/q-1." in text
+    assert "Permission denied" in text
+    assert models.calls == []
 
 
 def test_a_refused_request_does_not_start_the_count_again(project: Project, models: Models) -> None:

@@ -442,8 +442,12 @@ def _plan(
         call = _model_call(project, case)
         calls.append(call)
         for grade in prepare_grades(project, case, ""):
-            refuse_symlinks(grade.path)
-            waiting.append(_grade_call(project, grade, call))
+            grade_call = _grade_call(project, grade, call)
+            try:
+                refuse_symlinks(grade.path)
+            except OSError as exc:  # the folder is a file, or nobody can open it
+                raise cannot_write(f"recording {grade_call.display}", exc) from None
+            waiting.append(grade_call)
     grades = _grades_to_make(project, replies, replace_all=replace_all)
     return _Plan(project, calls, grades, waiting, replace_all)
 
