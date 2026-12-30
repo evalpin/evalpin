@@ -471,6 +471,8 @@ platform. Use it also when you write your evaluations in TypeScript or Go.
   files, the exit codes, and the request key
 - [CI recipe](https://github.com/evalpin/evalpin/blob/main/docs/ci-recipe.md): GitHub Actions,
   forks, and new recordings
+- [If a release is bad](https://github.com/evalpin/evalpin/blob/main/docs/bad-release.md): how you see
+  it, what you change, and how the maintainer takes back a release
 - [Changelog](https://github.com/evalpin/evalpin/blob/main/CHANGELOG.md)
 
 ## Contributing
