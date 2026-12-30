@@ -307,9 +307,14 @@ jobs:
 
 Then make the job `check` a required status check. If not, a person can merge a red pull request.
 
+The job also works for a pull request from a fork: it needs no key, and it makes no recording. For a fork, the
+maintainer reads the diff and makes the recordings again
+([steps](https://github.com/evalpin/evalpin/blob/main/docs/ci-recipe.md#pull-requests-from-forks)). Never give
+your API key to a workflow that runs the code of a fork.
+
 The [CI recipe](https://github.com/evalpin/evalpin/blob/main/docs/ci-recipe.md) has more: this
-job as a GitHub Action, a config in a subfolder, the report file, a merge queue, pull requests from
-forks, and a workflow that makes new recordings.
+job as a GitHub Action, a config in a subfolder, the report file, a merge queue, and a workflow that
+makes new recordings.
 
 ## Exit codes
 
