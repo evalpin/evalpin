@@ -488,13 +488,32 @@ def changed_recordings(
 ) -> tuple[ChangedRecording, ...]:
     """Return the recordings that changed between the base and the work tree, sorted by path.
 
+    A new recording is in the list before ``git add`` too, but not if git ignores it.
     ``suites`` limits the list to the folders of these suites. Empty means all recordings.
     """
     # A pathspec is relative to the top level, so it does not depend on config_dir.
     folder = f":(top,literal){base.prefix}{_RECORDINGS_PATH}"
-    changes = _changes(config_dir, base, [f"{folder}{suite}/" for suite in suites] or [folder])
+    pathspecs = [f"{folder}{suite}/" for suite in suites] or [folder]
+    changes = {change.path: change for change in _untracked(config_dir, base, pathspecs)}
+    # After `git rm --cached`, a file is in both lists. The next commit deletes it.
+    changes |= {change.path: change for change in _changes(config_dir, base, pathspecs)}
     # A write that stopped can leave a temporary file. No recording has such a name.
-    return tuple(change for change in changes if not change.path.rpartition("/")[2].startswith("."))
+    return tuple(
+        change
+        for path, change in sorted(changes.items())
+        if not path.rpartition("/")[2].startswith(".")
+    )
+
+
+def _untracked(
+    config_dir: Path, base: BaseCommit, pathspecs: Sequence[str]
+) -> list[ChangedRecording]:
+    """Return the JSON files that git does not track and does not ignore, as added files."""
+    options = ["--others", "--exclude-standard", "--full-name", "-z"]
+    listing = _run_git(config_dir, ["ls-files", *options, "--", *pathspecs], fix=_REPO_FIX)
+    prefix = _display(os.fsencode(base.prefix))
+    paths = _display(listing.stdout).split("\0")
+    return [ChangedRecording("A", path, prefix) for path in paths if path.endswith(".json")]
 
 
 def _changes(

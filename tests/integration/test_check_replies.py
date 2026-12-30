@@ -207,19 +207,15 @@ def test_a_hostile_reply_on_the_base_stays_on_its_line(tmp_path: Path) -> None:
 
 
 def test_the_app_says_nothing_false_about_a_new_recording(tmp_path: Path) -> None:
-    """``git diff`` does not show a file that git does not track, for example after ``record``."""
+    """The text is the same after ``record``, after ``git add``, and after the commit."""
     root = tmp_path / "repo"
     replies = CASES | {"q-5": "five"}
     base(root, root, replies)
     record(root, replies, cases=replies)
     details = ["qa/q-5", "", "q-5", "", "expected  five", "reply     five"]
     added = ["notice    recordings changed from the base: 1 added (qa 1)"]
-    steps: list[tuple[list[str], list[str]]] = [
-        ([], []),
-        (["add", "-A"], added),
-        (["commit", "-q", "-m", "change"], added),
-    ]
-    for command, notes in steps:
+    steps: list[list[str]] = [[], ["add", "-A"], ["commit", "-q", "-m", "change"]]
+    for command in steps:
         if command:
             git(root, *command)
         view = View(collect(load_project(root / "evalpin.yaml"), (), "origin/main"))
@@ -227,5 +223,5 @@ def test_the_app_says_nothing_false_about_a_new_recording(tmp_path: Path) -> Non
         # The case of the base has no text about the base either.
         assert view.detail(view.cases["qa/q-1"], 60)[1].plain == ""
         changed = [row.plain for row in view.all_notes(100) if "recordings" in row.plain]
-        assert changed == notes
+        assert changed == added
         assert view.rows() == []
