@@ -1,0 +1,37 @@
+{
+  "cost_usd": 0,
+  "evalpin_version": "0.2.0",
+  "format_version": 1,
+  "key_material": {
+    "base_url": "http://localhost:11434/v1",
+    "key_version": 1,
+    "kind": "completion",
+    "messages": [
+      {
+        "content": "Find the order number in the message of a customer. Write only the number. If the message has no order number, write only the word none.",
+        "role": "system"
+      },
+      {
+        "content": "Hello, I bought two lamps last week. One of them is broken. The order number is 90412. Please send me a new one.",
+        "role": "user"
+      }
+    ],
+    "model": "qwen2.5:1.5b-instruct",
+    "params": {
+      "max_tokens": 20,
+      "seed": 1,
+      "temperature": 0
+    },
+    "provider_type": "openai-compatible"
+  },
+  "request_key": "sha256:c89464e8c9ddbc95288c77f2ee4f735f7efede985b8736bdc22795b4963b1962",
+  "response": {
+    "finish_reason": "stop",
+    "model": "qwen2.5:1.5b-instruct",
+    "text": "90412"
+  },
+  "usage": {
+    "input_tokens": 76,
+    "output_tokens": 6
+  }
+}

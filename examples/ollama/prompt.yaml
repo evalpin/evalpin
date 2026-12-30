@@ -1,0 +1,7 @@
+messages:
+  - role: system
+    content: >-
+      Find the order number in the message of a customer. Write only the number.
+      If the message has no order number, write only the word none.
+  - role: user
+    content: "{{ message }}"
