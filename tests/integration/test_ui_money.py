@@ -41,6 +41,9 @@ if TYPE_CHECKING:
 
 KEY: Final = "money-key-0123456789"  # gitleaks:allow
 LIMIT_S: Final = 20  # a wait that takes so long is a fault
+# The time from the question to a real yes. With exactly one second, a rounding error of the clock can
+# make it a tiny bit too early.
+QUIET: Final = QUIET_S + 0.01
 CASES: Final = ["Case 1", "Case 2", "Case 3", "Case 4"]
 TITLE: Final = "Record now? This makes 4 calls."
 COST: Final = "highest possible cost $2.50 with no retry"
@@ -216,7 +219,7 @@ class Player:
 
     async def agree(self) -> None:
         """Give a real yes: the question, one quiet second, and ``y``."""
-        await self.key("y", await self.ask() + QUIET_S)
+        await self.key("y", await self.ask() + QUIET)
 
     async def over(self) -> None:
         await self.until(lambda: self.app.live is None)
@@ -302,7 +305,7 @@ def test_a_y_that_is_too_early_or_held_makes_no_call(project: Path, server: Serv
         await player.no_call()
         assert TITLE in player.shown
         assert "Too early. Wait one second, then press y." in player.shown
-        await player.key("y", since + moments[-1] + QUIET_S)
+        await player.key("y", since + moments[-1] + QUIET)
         await player.over()
         assert server.calls == CASES
 
@@ -318,7 +321,7 @@ def test_a_y_that_waited_for_the_app_makes_no_call(project: Path, server: Server
         await player.pilot.pause()
         assert "Too early." in player.shown
         await player.no_call()
-        await player.key("y", await player.since() + QUIET_S)
+        await player.key("y", await player.since() + QUIET)
         await player.over()
         assert server.calls == CASES
 
@@ -344,7 +347,7 @@ def test_a_y_from_the_time_of_a_slow_drawing_makes_no_call(
         await player.pilot.press("r")
         await player.until(lambda: bool(keys))
         await player.no_call()
-        await player.key("y", await player.since() + QUIET_S)
+        await player.key("y", await player.since() + QUIET)
         await player.over()
         assert server.calls == CASES
 
@@ -371,7 +374,7 @@ def test_a_y_for_a_question_that_is_not_complete_makes_no_call(
         assert again > since + QUIET_S  # the quiet second starts again
         await player.key("y", again + 0.9)
         await player.no_call()
-        await player.key("y", again + 0.9 + QUIET_S)
+        await player.key("y", again + 0.9 + QUIET)
         await player.over()
         assert server.calls == CASES
 
@@ -430,7 +433,7 @@ def test_the_question_shows_the_complete_price(
         assert [
             text for text in wanted if text.replace(" ", "") not in without_spaces(player)
         ] == []
-        await player.key("y", since + QUIET_S)
+        await player.key("y", since + QUIET)
         await player.over()
         assert len(server.calls) == 8
 
@@ -446,7 +449,7 @@ def test_a_file_that_changes_in_the_question_does_not_change_the_calls(
     async def use(player: Player) -> None:
         since = await player.ask()
         write_prompt(project, "Different")
-        await player.key("y", since + QUIET_S)
+        await player.key("y", since + QUIET)
         await player.over()
         assert server.calls == CASES
         await player.pilot.press("escape")
@@ -464,7 +467,7 @@ def test_each_run_shows_the_money_and_gets_the_same_caps(project: Path, server: 
         assert f"{COST}, spend cap $3.00" in player.shown
         assert "call cap 1, so the run makes at most 1 call" in player.shown
         assert "since the app started" not in player.shown
-        await player.key("y", since + QUIET_S)
+        await player.key("y", since + QUIET)
         await player.over()
         assert server.calls == CASES[:1]
         assert "the call cap is reached" in player.shown
@@ -473,7 +476,7 @@ def test_each_run_shows_the_money_and_gets_the_same_caps(project: Path, server: 
         assert "highest possible cost $1.875 with no retry, spend cap $3.00" in player.shown
         assert "spent since the app started: $0.125. This run has its own spend cap" in player.shown
         assert server.calls == CASES[:1]
-        await player.key("y", since + QUIET_S)
+        await player.key("y", since + QUIET)
         await player.over()
         assert server.calls == CASES[:2]
 
@@ -513,7 +516,7 @@ def test_with_no_calls_the_scores_need_a_yes_too(project: Path, server: Server) 
         assert "0 calls. Write the scores?" in player.shown
         await player.pilot.pause(QUIET_S + 0.5)
         assert files(project) == before
-        await player.key("y", since + QUIET_S)
+        await player.key("y", since + QUIET)
         await player.over()
         assert files(project) != before
         assert server.calls == CASES
@@ -560,7 +563,7 @@ def test_a_stop_ends_after_the_current_call_and_a_new_run_asks(
         assert "This makes 3 calls. 1 recording is fresh." in player.shown
         await player.pilot.pause(QUIET_S + 0.5)
         assert server.calls == CASES[:1]
-        await player.key("y", since + QUIET_S)
+        await player.key("y", since + QUIET)
         await player.over()
         assert server.calls == CASES
 
@@ -576,8 +579,8 @@ def test_a_key_directly_after_the_yes_does_not_hide_the_run(
     async def use(player: Player) -> None:
         server.free.clear()
         since = await player.ask()
-        player.send("y", since + QUIET_S)
-        player.send(key, since + QUIET_S + 0.01)
+        player.send("y", since + QUIET)
+        player.send(key, since + QUIET + 0.01)
         await player.pilot.pause()
         # `esc` can be so quick that the run is over before its first call.
         assert "Recording." in player.shown or (player.app.live is None and calls == 1)
