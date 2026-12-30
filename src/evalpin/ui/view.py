@@ -13,6 +13,7 @@ from typing import Final
 from rich.cells import cell_len
 from rich.text import Text
 
+from evalpin import scorefile
 from evalpin.check_result import (
     CaseFacts,
     CaseState,
@@ -44,6 +45,7 @@ from evalpin.check_text import (
     changed_text,
     count,
     grade_text,
+    next_step,
     stale_groups,
     weaker_text,
     weaker_title,
@@ -58,6 +60,7 @@ MAX_LINES: Final = 200  # of one text in the details
 MAX_CHARS: Final = 20_000
 _PIECE_ROWS: Final = 20
 _NAME: Final = 10  # the cells for the name of a text in the details
+_LEAST: Final = _NAME + 10  # with fewer cells, a wrapped text has rows that are too wide
 _WIDE: Final = 84  # from this width, the bar of a score is long
 _POINTER: Final = "› "  # noqa: RUF001
 _PATHS: Final = {"messages[0].content": "prompt", "messages[1].content": "input"}
@@ -158,17 +161,34 @@ class View:
 
     def all_notes(self, width: int) -> list[Text]:
         """Return each note with its full text."""
+        width = max(width, _LEAST)
         rows: list[Text] = []
         for word, tone, text in self._notes():
             rows += _named(word, [Text(line) for line in wrap(text, width - _NAME)], tone)
         return rows
 
+    def next_step(self, width: int) -> list[Text]:
+        """Return what the author of the change must do. It is empty if there is nothing to do."""
+        step = next_step(self.result)
+        if step is None:
+            return []
+        rows = [Text(line) for line in wrap(safe(step), max(width, _LEAST) - _NAME)]
+        return _named("next", rows, NEXT)
+
     def _notes(self, *, short: bool = False) -> list[tuple[str, Tone, str]]:
-        """Return a word, its color, and a safe text. ``short``: one text for the weaker gate."""
+        """Return a word, its color, and a safe text.
+
+        ``short``: one text for the weaker gate and one for the score file, or they hide the
+        warnings.
+        """
         weaker = [f"{item.label}: {weaker_text(item)}" for item in self.result.weaker or ()]
         if short and len(weaker) > 1:
-            weaker = [weaker_title(self.result)]  # or it hides the warnings
+            weaker = [weaker_title(self.result)]
+        different = [f"{scorefile.MISMATCH}: {text}" for text in self.result.differences]
+        if short and len(different) > 1:
+            different = [f"{scorefile.MISMATCH}: {count(len(different), 'difference')}"]
         found: list[tuple[str, Tone, str]] = [("weaker", OLD, text) for text in weaker]
+        found += [("stale", OLD, text) for text in different]
         found += [
             (str(note.kind), OLD if note.kind is NoteKind.WARNING else NEUTRAL, note.text)
             for note in self.result.sorted_notes
@@ -251,22 +271,25 @@ class View:
         what = ", ".join(dict.fromkeys(names)) or reason_of(group)[0].lower()
         return safe(f"{suites[0] if len(suites) == 1 else f'{len(suites)} suites'}: {what}")
 
-    def empty(self, *, term: str = "") -> str:
+    def empty(self, *, term: str = "") -> Text:
         """Return the sentence for a list with no case."""
         if term:
-            return "No case has this text."
-        if self.result.differences:
-            return "Each recording is up to date, but the score file does not agree with them."
-        if self.result.findings.gate_failed:
-            return "A score fails, but no single reply is the cause."
-        if self.result.base_ref is None:
-            return "There is no base branch, so no reply is compared."
-        return "There is nothing in the list that needs a look."
+            text = "No case has this text."
+        elif self.result.differences:
+            text = "Each recording is up to date, but the score file does not agree with them."
+        elif self.result.findings.gate_failed:
+            text = "A score fails, but no single reply is the cause."
+        elif self.result.base_ref is None:
+            text = "There is no base branch, so no reply is compared."
+        else:
+            text = "There is nothing in the list that needs a look."
+        return Text(text)
 
     # ---------------------------------------------------------------- the details
 
     def detail(self, row: Row, width: int) -> list[Text]:
-        """Return all facts of the selected row."""
+        """Return all facts of the selected row. With under 20 cells, the rows are too wide."""
+        width = max(width, _LEAST)
         if isinstance(row, CaseRow):
             return self._case_detail(row, width)
         return self._group_detail(row.group, width) if isinstance(row, GroupRow) else []

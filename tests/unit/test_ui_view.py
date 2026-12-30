@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import replace
 from fractions import Fraction
@@ -184,7 +185,7 @@ def test_the_headline_keeps_only_whole_sentences() -> None:
 def test_a_pass_with_no_change_has_an_empty_list_and_all_cases() -> None:
     view = View(PASS)
     assert view.rows() == []
-    assert view.empty() == "There is nothing in the list that needs a look."
+    assert view.empty().plain == "There is nothing in the list that needs a look."
     assert [view.line(row, 34).plain for row in view.rows(every=True)] == [
         "all 2 cases",
         "  ✓ qa/c-3             yes",
@@ -194,15 +195,15 @@ def test_a_pass_with_no_change_has_an_empty_list_and_all_cases() -> None:
 
 def test_an_empty_list_says_why() -> None:
     no_base = replace(PASS, base_ref=None, changed=None)
-    assert View(no_base).empty() == "There is no base branch, so no reply is compared."
+    assert View(no_base).empty().plain == "There is no base branch, so no reply is compared."
     mismatch = replace(PASS, differences=("qa/exact: score",))
-    assert View(mismatch).empty() == (
+    assert View(mismatch).empty().plain == (
         "Each recording is up to date, but the score file does not agree with them."
     )
     too_high = result(suite(FOUR[2:], [metric([1, 1], GateUnits(1000, None, 9000))]))
     assert View(too_high).rows() == []
-    assert View(too_high).empty() == "A score fails, but no single reply is the cause."
-    assert View(PASS).empty(term="x") == "No case has this text."
+    assert View(too_high).empty().plain == "A score fails, but no single reply is the cause."
+    assert View(PASS).empty(term="x").plain == "No case has this text."
 
 
 def test_with_no_base_the_details_do_not_speak_of_one() -> None:
@@ -477,6 +478,37 @@ def test_the_notes_have_one_row_for_the_weaker_gate_then_the_warnings() -> None:
     assert View(PASS).notes(100) == []
 
 
+def test_the_notes_say_what_is_different_in_the_score_file() -> None:
+    lines = ("qa/exact: score is 0.9000 in the file, 1.0000 from the recordings", "old: x")
+    note = Note(NoteKind.WARNING, "a warning")
+    view = View(replace(PASS, differences=lines, notes=(note,)))
+    mismatch = "score file does not match the recordings"
+    assert plain(view.notes(100)) == [
+        f"stale     {mismatch}: 2 differences",
+        "warning   a warning",
+    ]
+    assert plain(view.all_notes(130)) == [
+        f"stale     {mismatch}: {lines[0]}",
+        f"stale     {mismatch}: old: x",
+        "warning   a warning",
+    ]
+    one = View(replace(PASS, differences=lines[1:]))
+    assert plain(one.notes(100)) == [f"stale     {mismatch}: old: x"]
+
+
+def test_the_next_step_is_the_one_of_check() -> None:
+    fix = "Run `evalpin record`, then commit the files in .evalpin/."
+    view = View(replace(OUTDATED, fix=fix))
+    assert plain(view.next_step(100)) == [f"next      {fix}"]
+    assert plain(view.next_step(40)) == [
+        "next      Run `evalpin record`, then",
+        "          commit the files in .evalpin/.",
+    ]
+    assert colors(view.next_step(100)[0]) == [("next", "blue")]
+    assert View(PASS).next_step(100) == []
+    assert "Correct the prompt" in View(FAIL).next_step(200)[0].plain
+
+
 def colors(row: Text) -> list[tuple[str, str]]:
     """Return each colored part of a row with its color."""
     parts = [(row.plain, row.style)]
@@ -541,7 +573,7 @@ def everything(view: View, width: int) -> list[Text]:
     for row in (*view.rows(), *view.rows(every=True)):
         rows += [view.line(row, width), view.line(row, width, selected=True)]
         rows += view.detail(row, width)
-    return rows
+    return [*rows, *view.next_step(width)]
 
 
 def hostile_result(text: str) -> CheckResult:
@@ -718,3 +750,20 @@ def test_the_module_does_not_load_textual() -> None:
     code = "import sys, evalpin.ui.view; print('textual' in sys.modules)"
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)  # noqa: S603
     assert done.stdout.strip() == "False"
+
+
+@pytest.mark.parametrize("width", range(1, 13))
+def test_a_very_small_window_does_not_block_the_app(width: int) -> None:
+    """``wrap`` never ends if there is no room for a character, so the test has a time limit."""
+    results = [hostile_result(HOSTILE), FAIL, OUTDATED]
+    results.append(replace(FAIL, differences=(HOSTILE,), fix=HOSTILE * 3))
+    done: list[int] = []
+
+    def work() -> None:
+        done.extend(len(everything(View(item), width)) for item in results)
+
+    thread = threading.Thread(target=work, daemon=True)
+    thread.start()
+    thread.join(20)
+    assert len(done) == len(results)
+    assert all(done)

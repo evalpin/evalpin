@@ -318,6 +318,7 @@ def view_parts(result: CheckResult, width: int) -> list[str]:
     """Return the text of each part of the app. A key can be divided between two rows of a part."""
     view = View(result)
     parts = [[view.head(width)], view.scores(width), view.notes(width), view.all_notes(width)]
+    parts.append(view.next_step(width))
     for row in (*view.rows(), *view.rows(every=True)):
         parts += [[view.line(row, width)], view.detail(row, width)]
     return ["\n".join(row.plain for row in part) for part in parts]
