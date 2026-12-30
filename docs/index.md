@@ -18,6 +18,7 @@ ollama
 recipes
 reference
 ci-recipe
+bad-release
 ```
 
 ```{toctree}
