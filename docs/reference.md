@@ -791,7 +791,7 @@ The key `type` selects the provider: `fake` or `openai-compatible`.
 <!-- fields: FakeRule -->
 | Key of a rule | Required | Rule |
 |---------------|----------|------|
-| `match` | Yes | The rule matches when the last `user` message contains this text. |
+| `match` | Yes | The rule matches when the last `user` message contains this text. A line end CRLF is equal to LF, and an accent can be a separate character or not. |
 | `reply` | Yes | The reply. The first rule that matches gives it. |
 
 **`openai-compatible`** sends each request to `<base_url>/chat/completions`.
