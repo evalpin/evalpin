@@ -58,11 +58,13 @@ def project(root: Path, config: str = CONFIG, cases: int = 2) -> Path:
     return root / "evalpin.yaml"
 
 
-def response(text: str) -> ProviderResponse:
-    return ProviderResponse(text, usage=None, finish_reason="stop", model=None, raw={})
+def response(text: str, finish_reason: str = "stop") -> ProviderResponse:
+    return ProviderResponse(text, usage=None, finish_reason=finish_reason, model=None, raw={})
 
 
-def record(config: Path, answers: list[str], reply: str = "Hello.") -> None:
+def record(
+    config: Path, answers: list[str], reply: str = "Hello.", finish_reason: str = "stop"
+) -> None:
     """Write each reply, and the answers of the judges in the order of cases and graders."""
     loaded = load_project(config)
     rest = iter(answers)
@@ -71,7 +73,9 @@ def record(config: Path, answers: list[str], reply: str = "Hello.") -> None:
         for grade in prepare_grades(loaded, case, reply):
             answer = next(rest, None)
             if answer is not None:
-                recording = make_recording(grade.material, response(answer), Decimal(0))
+                recording = make_recording(
+                    grade.material, response(answer, finish_reason), Decimal(0)
+                )
                 write_recording(grade.path, recording)
     metrics = evaluate(loaded).metrics
     if metrics:
@@ -385,18 +389,41 @@ def test_the_next_step_names_no_rubric_if_a_different_grader_fails(
     assert "rubric" not in text
 
 
+@pytest.mark.parametrize(
+    ("answer", "finish_reason", "first"),
+    [
+        (
+            "I refuse.",
+            "stop",
+            "Set response_format in the params of the grader to {type: json_object} if the server "
+            "knows it, or use a different judge model.",
+        ),
+        (
+            '{"score": 5, "rea',
+            "length",
+            "Raise the output limit (max_tokens or max_completion_tokens) of the grader.",
+        ),
+        ("Hello.", "stop", "Read the reply: it can be an attempt to influence the judge."),
+    ],
+)
 def test_the_next_step_of_a_grade_that_is_not_valid_is_not_only_record(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    answer: str,
+    finish_reason: str,
+    first: str,
 ) -> None:
     """With no change, ``record`` asks the judge again, and the user pays again."""
     config = project(tmp_path)
-    record(config, [score(5), "I refuse."])
+    record(config, [score(5), answer], finish_reason=finish_reason)
     code, text = check(config, capsys)
     assert code == 3
     (step,) = [line for line in text.splitlines() if line.startswith("next: ")]
-    limit = "the output limit (max_tokens or max_completion_tokens)"
-    assert f"Raise {limit} of the grader, change the rubric, or remove the case." in step
-    assert "you pay again" in step
+    assert step == (
+        f"next: A grade has no valid score. {first} You can also change the rubric, or remove the case. "
+        "Then run `evalpin record`, and commit the files in .evalpin/. "
+        "With no change, the judge can give the same answer, and you pay again."
+    )
 
     (tmp_path / ".evalpin/recordings/qa/q-2.tone.json").unlink()
     code, text = check(config, capsys)

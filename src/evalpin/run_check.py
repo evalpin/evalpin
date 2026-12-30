@@ -56,7 +56,14 @@ from evalpin.errors import (
     UsageError,
 )
 from evalpin.graders import LlmRubricGrader, build_grader, build_judge
-from evalpin.graders.rubric import Grade, InvalidGradeError, Limit, find_limit, recorded_options
+from evalpin.graders.rubric import (
+    Grade,
+    InvalidGradeError,
+    Limit,
+    find_limit,
+    grade_fix,
+    recorded_options,
+)
 from evalpin.keys import build_key_material, request_key
 from evalpin.messages import JsonValue, Message
 from evalpin.recordings import (
@@ -87,10 +94,8 @@ from evalpin.scoring import (
 from evalpin.stale import Change, find_changes
 
 RECORD_HINT = "Run `evalpin record`, then commit the files in .evalpin/."
-OUTPUT_LIMIT = "the output limit (max_tokens or max_completion_tokens)"
-GRADE_FIX = f"Raise {OUTPUT_LIMIT} of the grader, change the rubric, or remove the case."
 INVALID_GRADE_HINT = (
-    f"A grade has no valid score. {GRADE_FIX} "
+    "A grade has no valid score. {fix} "
     "Then run `evalpin record`, and commit the files in .evalpin/. "
     "With no change, the judge can give the same answer, and you pay again."
 )
@@ -152,13 +157,15 @@ class PreparedGrade:
 class EvaluatedGrade:
     """The status of the recording of one grade, and the grade if it is valid.
 
-    ``problem`` says why the recorded answer has no valid score. The status is then stale.
+    ``problem`` says why the recorded answer has no valid score, and ``fix`` is the first thing to do.
+    The status is then stale.
     """
 
     prepared: PreparedGrade
     status: Status
     grade: Grade | None = None
     problem: str | None = None
+    fix: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -265,10 +272,11 @@ def evaluate_grade(prepared: PreparedGrade) -> EvaluatedGrade:
     if not isinstance(status, Fresh):
         return EvaluatedGrade(prepared, status)
     try:
-        grade = prepared.grader.grade(status.recording.response.text, prepared.reply)
+        answer = status.recording.response
+        grade = prepared.grader.grade(answer.text, prepared.reply, answer.finish_reason)
     except InvalidGradeError as exc:
         stale = Stale(f"{NO_VALID_GRADE}: {exc.problem}", status.recording)
-        return EvaluatedGrade(prepared, stale, problem=exc.problem)
+        return EvaluatedGrade(prepared, stale, problem=exc.problem, fix=exc.fix)
     return EvaluatedGrade(prepared, status, grade)
 
 
@@ -965,11 +973,15 @@ def _new_scores(
 
 
 def _fix(
-    stale: Sequence[StaleRecording], missing: Sequence[str], differences: Sequence[str]
+    evaluation: Evaluation,
+    stale: Sequence[StaleRecording],
+    missing: Sequence[str],
+    differences: Sequence[str],
 ) -> str | None:
     """Return the next step if the recordings or the score file are not up to date."""
-    if any(item.reason.startswith(NO_VALID_GRADE) for item in stale):
-        return INVALID_GRADE_HINT
+    invalid = [grade.fix for grade in evaluation.grades if grade.problem is not None]
+    if invalid:
+        return INVALID_GRADE_HINT.format(fix=grade_fix(invalid))
     if stale or missing:
         return RECORD_HINT
     return WRITE_HINT if differences else None
@@ -1034,7 +1046,7 @@ def collect(
             *orphan_notes,
             *write_notes,
         ),
-        fix=_fix(stale, missing, differences),
+        fix=_fix(evaluation, stale, missing, differences),
         reply_changes=reply_changes,
         orphans=orphans,
         not_checked=not_checked,

@@ -981,7 +981,16 @@ Each other answer has no valid score, for example a refusal, or a text that the 
 - `record` writes the answer, continues with the other grades, and stops with exit 5 at the end. It does not write
   the score file. After 3 such answers of one judge, one after the other, it stops at once.
 - A new run asks the judge again, and you pay again. It makes these grades last. If the answer stays the same,
-  increase the output limit in its `params`, change the rubric, or remove the case.
+  change the rubric, or remove the case. The message says what to do first, and this depends on the cause:
+
+  | Cause | First step |
+  |-------|------------|
+  | The output limit cut the answer (`finish_reason` is `length`). | Increase the output limit in the `params` of the grader. |
+  | The answer has no text. | If the judge thinks before it answers, increase the output limit. If not, use a different judge model. |
+  | The answer is not one JSON object. | Set `response_format` in the `params` of the grader to `{type: json_object}` if the server knows it, or use a different judge model. |
+  | The answer is a copy of the reply. | Read the reply. It can be an attempt to influence the judge. |
+  | The score is not correct, or a key is there two times. | Use a different judge model. |
+
 - The provider can refuse the request for one grade with HTTP 400, for example because of a filter. This costs
   nothing and gives no recording. `record` shows a warning, continues with the next grade, and stops with exit 5 at
   the end. After each other error of the provider, the run stops as [for a reply](#retries).

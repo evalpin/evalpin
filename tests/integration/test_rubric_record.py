@@ -66,6 +66,7 @@ class Models:
         self.built: list[str] = []
         self.answers: Callable[[int], str | Exception] = lambda _n: GOOD
         self.reply = "reply {}"
+        self.finish_reason = "stop"
 
     def build(self, config: object, **_kwargs: object) -> Models:
         self.built.append(getattr(config, "api_key_env", "fake"))
@@ -84,7 +85,7 @@ class Models:
             if isinstance(answer, Exception):
                 raise answer
             text = answer
-        return ProviderResponse(text, Usage(100, 10), "stop", None, {})
+        return ProviderResponse(text, Usage(100, 10), self.finish_reason, None, {})
 
     def close(self) -> None:
         pass
@@ -354,12 +355,28 @@ def test_an_answer_with_no_valid_score_does_not_stop_the_other_grades(
     assert not (project.root / ".evalpin/scores.json").exists()
     assert "warning: qa/q-1.tone: no valid grade: the answer is not one JSON object" in text
     assert "changed during the run" not in text
-    for way_out in ("max_tokens", "rubric", "remove the case", "you pay for each answer"):
-        assert way_out in text
+    assert (
+        "Set response_format in the params of the grader to {type: json_object} if the server knows it, "
+        "or use a different judge model. You can also change the rubric, or remove the case. "
+        "Then run record again. It asks for these grades again, and you pay for each answer."
+    ) in " ".join(text.split())
+    assert "max_tokens" not in text
     models.calls.clear()
     models.answers = lambda _n: GOOD
     code, text = project.run("record")
     assert (code, models.calls) == (0, ["grade 1"]), text
+
+
+def test_the_next_step_names_each_cause(project: Project, models: Models) -> None:
+    models.answers = lambda n: "reply 1" if n == 1 else '{"score": 5, "rea' if n == 2 else FILTERED
+    models.finish_reason = "length"
+    code, text = project.run("record")
+    assert code == 5, text
+    assert (
+        "Read the reply: it can be an attempt to influence the judge. "
+        "Raise the output limit (max_tokens or max_completion_tokens) of the grader. "
+        "You can also change the rubric, or remove the case. Then run record again."
+    ) in " ".join(text.split())
 
 
 def test_valid_answers_start_the_count_again(project: Project, models: Models) -> None:
