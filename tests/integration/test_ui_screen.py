@@ -178,6 +178,14 @@ def test_a_small_window_shows_two_scores_and_the_first_note() -> None:
     assert "and 3 more, 3 FAIL" in small
     assert "warning 1" in small
     assert "warning 2" not in small
+    for shown in (small, large):
+        starts = [
+            line.index(word)
+            for line in shown.split("\n")
+            for word in ("✕ s1/exact", "warning   ")
+            if word in line
+        ]
+        assert set(starts) == {4}
     assert large.count("/exact  0.0000") == 4
     assert "warning 2" in large
     assert "and 2 more" in large

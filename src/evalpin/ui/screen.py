@@ -157,7 +157,7 @@ class ResultApp(App[None]):
     #list {{ height: auto; max-height: 40%; margin: 0 0 1 0; }}
     #text {{ height: 1fr; }}
     #keys {{ height: 1; margin: 1 0 0 0; }}
-    .low #notes {{ margin-top: 0; }}
+    .low #notes {{ margin: 0 0 0 {_MARGIN}; }}
     .beside #body {{ layout: horizontal; }}
     .beside #list {{ width: {_LIST}; height: 1fr; max-height: 100%; margin: 0 {_GAP} 0 0; }}
     .beside #text {{ width: 1fr; }}
