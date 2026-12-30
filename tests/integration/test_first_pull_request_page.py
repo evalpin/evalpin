@@ -43,8 +43,6 @@ def shell(cwd: Path, script: str, **env: str) -> subprocess.CompletedProcess[str
 @pytest.fixture
 def project(tmp_path: Path) -> Path:
     """A new repository with an empty remote. ``git clone`` sets an upstream, and ``git init`` does not."""
-    (tmp_path / "temp" / "evalpin").mkdir(parents=True)
-    (tmp_path / "temp" / "evalpin" / "bin").symlink_to(BIN)
     result = shell(
         tmp_path,
         f"""
@@ -78,11 +76,11 @@ def action(project: Path, branch: str) -> tuple[int, str, str]:
     assert result.returncode == 0, result.stderr
     step = yaml.safe_load((folder / "checkout" / WORKFLOW).read_text(encoding="utf-8"))
     env = {
+        "BIN": str(BIN),
         "CONFIG": step["jobs"]["check"]["steps"][1]["with"]["config"],
         "GITHUB_ACTIONS": "true",
         "GITHUB_BASE_REF": "main",
         "GITHUB_STEP_SUMMARY": str(folder / "summary.md"),
-        "RUNNER_TEMP": str(folder / "temp"),
     }
     steps: list[dict[str, Any]] = yaml.safe_load((ROOT / "action.yml").read_text(encoding="utf-8"))[
         "runs"

@@ -1,5 +1,5 @@
-# The tests of ci.yml on Windows. They are not required checks, as in macos.yml. The steps are the same as in
-# ci.yml. The tests of the bash scripts do not run here.
+# The tests of ci.yml on Windows, and the GitHub Action. They are not required checks, as in macos.yml. The steps of the
+# tests are the same as in ci.yml. The tests of the bash scripts do not run here.
 # A pull request that changes none of these paths does not run them. Each push to main does.
 name: windows
 
@@ -52,6 +52,25 @@ jobs:
           save-cache: ${{ github.ref == 'refs/heads/main' }}
       - run: uv sync --locked
       - run: uv run pytest tests/unit
+
+  # Runs the GitHub Action of this commit on the committed example, as the job "dogfood" of ci.yml does on Linux.
+  # The first run installs from uv.lock, and the second one installs a release from PyPI.
+  windows-action:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # a public repository needs none to fetch the base branch
+      - uses: $/ # the action.yml of this commit
+        with:
+          config: examples/quickstart/evalpin.yaml
+      - uses: $/
+        with:
+          config: examples/quickstart/evalpin.yaml
+          version: 0.2.0
 
   # Two jobs, because these tests take 7 to 11 minutes on Windows. The two values of "tests" are opposites, so
   # each test runs in exactly one job.
