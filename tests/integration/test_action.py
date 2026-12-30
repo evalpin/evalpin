@@ -17,6 +17,7 @@ ROOT: Final = Path(__file__).resolve().parents[2]
 BIN: Final = Path(sys.executable).parent
 ACTION: Final[dict[str, Any]] = yaml.safe_load((ROOT / "action.yml").read_text(encoding="utf-8"))
 STEPS: Final[list[dict[str, Any]]] = ACTION["runs"]["steps"]
+needs_bash = pytest.mark.skipif(sys.platform == "win32", reason="the script needs bash")
 
 
 def shell(cwd: Path, script: str, **env: str) -> subprocess.CompletedProcess[str]:
@@ -155,6 +156,7 @@ def false_uv(tmp_path: Path) -> dict[str, str]:
     }
 
 
+@needs_bash
 @pytest.mark.parametrize(
     ("version", "package"), [("", "/actions/evalpin"), ("0.2.0", "evalpin==0.2.0")]
 )
@@ -171,6 +173,7 @@ def test_install(false_uv: dict[str, str], tmp_path: Path, version: str, package
     assert calls.read_text(encoding="utf-8") == f"{install}check --config a b.yaml\n"
 
 
+@needs_bash
 @pytest.mark.parametrize(
     "version",
     ["latest", "0.2", ">=0.1", "0.2.0 --index-url=https://evil.example", "0.2.0\nx", "$(id)"],
@@ -187,6 +190,7 @@ def test_a_version_that_is_not_exact_is_refused(
 # --- the base branch and the check ---
 
 
+@needs_bash
 def test_a_shallow_checkout_gets_the_base_branch(origin: Path, tmp_path: Path) -> None:
     folder = clone(origin, "--depth=1")
     assert check(folder).returncode == 2
@@ -199,6 +203,7 @@ def test_a_shallow_checkout_gets_the_base_branch(origin: Path, tmp_path: Path) -
     assert summary.read_text(encoding="utf-8").startswith("## evalpin check: exit 0 OK")
 
 
+@needs_bash
 def test_a_full_checkout_keeps_its_history(origin: Path) -> None:
     folder = clone(origin)
     assert step("Fetch the base branch", folder, GITHUB_BASE_REF="main").returncode == 0
@@ -207,6 +212,7 @@ def test_a_full_checkout_keeps_its_history(origin: Path) -> None:
     assert check(folder).returncode == 0
 
 
+@needs_bash
 def test_a_checkout_of_some_commits_keeps_them(origin: Path) -> None:
     result = shell(
         origin,
@@ -222,6 +228,7 @@ def test_a_checkout_of_some_commits_keeps_them(origin: Path) -> None:
     assert check(folder).returncode == 0
 
 
+@needs_bash
 def test_base_ref_is_the_base_of_an_event_with_no_base_branch(origin: Path) -> None:
     folder = clone(origin)
     base = shell(folder, "git rev-parse HEAD~1").stdout.strip()
@@ -234,6 +241,7 @@ def test_base_ref_is_the_base_of_an_event_with_no_base_branch(origin: Path) -> N
     assert check(folder, GITHUB_BASE_REF="", BASE_REF="none; exit 0").returncode == 2
 
 
+@needs_bash
 def test_a_fetch_that_fails_gives_exit_2_of_check_with_the_command(origin: Path) -> None:
     folder = clone(origin, "--depth=1")
     origin.rename(origin.with_name("gone"))  # for example a private repository with no credentials
@@ -245,6 +253,7 @@ def test_a_fetch_that_fails_gives_exit_2_of_check_with_the_command(origin: Path)
     assert "git fetch --no-tags --depth=1 origin +refs/heads/main:" in result.stderr
 
 
+@needs_bash
 def test_the_step_fails_with_the_exit_code_of_check(origin: Path) -> None:
     folder = clone(origin)
     prompt = folder / "prompts" / "qa.yaml"
