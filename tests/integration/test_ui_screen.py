@@ -133,7 +133,7 @@ def selected(shown: str) -> str:
 
 def with_pilot(app: ResultApp, use: Callable[[Any], Any], size: tuple[int, int] = (100, 30)) -> Any:
     async def run() -> Any:
-        async with app.run_test(size=size) as pilot:
+        async with app.run_test(size=size, notifications=True) as pilot:
             await pilot.pause()
             return await use(pilot)
 
@@ -351,9 +351,35 @@ def test_an_empty_list_says_why_and_shows_the_notes() -> None:
     assert "1 of" not in shown
 
 
-def test_ctrl_c_opens_no_message(project: Path) -> None:
-    before, after = after_keys(ResultApp(result_of(project)), "ctrl+c")
+def test_ctrl_c_opens_no_message_and_the_mouse_marks_no_text(project: Path) -> None:
+    app = ResultApp(result_of(project))
+
+    async def use(pilot: Any) -> tuple[str, str, str | None]:
+        before = text_of(app)
+        await pilot.press("ctrl+c")
+        await pilot.mouse_down("#text", offset=(0, 0))
+        await pilot.hover("#text", offset=(12, 2))
+        await pilot.mouse_up("#text", offset=(12, 2))
+        await pilot.pause(0.5)  # Textual opens a message later
+        return before, text_of(app), app.screen.get_selected_text()
+
+    before, after, chosen = with_pilot(app, use)
     assert before == after
+    assert chosen is None
+
+
+@pytest.mark.parametrize("width", [60, 80, 89, 90, 110, 160])
+def test_no_row_loses_its_end(project: Path, width: int) -> None:
+    """The parts of the window have the width that the rows are made for."""
+    path = project / "prompts/qa.yaml"
+    path.write_text(path.read_text("utf-8").replace("Answer briefly.", "Be brief."), "utf-8")
+    [shown] = after_keys(ResultApp(result_of(project)), size=(width, 40))
+    row = next(line for line in shown.split("\n") if "› qa: prompt" in line)  # noqa: RUF001
+    assert re.search(r"qa: prompt +4( |$)", row), shown
+    for prompt in ("Z" * 700, " ".join(f"word-{n}" for n in range(100, 200))):
+        [shown] = after_keys(ResultApp(made_up(2, prompt=prompt)), size=(width, 60))
+        assert shown.count("Z") == prompt.count("Z")
+        assert re.findall(r"word-(\d+)", shown) == re.findall(r"word-(\d+)", prompt)
 
 
 @pytest.mark.parametrize("key", ["q", "ctrl+q"])

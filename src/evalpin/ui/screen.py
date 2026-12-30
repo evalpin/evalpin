@@ -153,7 +153,7 @@ class ResultApp(App[None]):
     Screen {{ padding: 1 {_MARGIN} 0 {_MARGIN}; }}
     Static, Pane {{ width: 100%; text-wrap: nowrap; }}
     #scores, #notes {{ height: auto; margin: 1 0 0 {_MARGIN}; }}
-    #body {{ height: 1fr; margin: 1 0 0 0; layout: vertical; }}
+    #body {{ width: 100%; height: 1fr; margin: 1 0 0 0; layout: vertical; }}
     #list {{ height: auto; max-height: 40%; margin: 0 0 1 0; }}
     #text {{ height: 1fr; }}
     #keys {{ height: 1; margin: 1 0 0 0; }}
