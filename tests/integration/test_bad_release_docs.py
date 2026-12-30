@@ -55,17 +55,35 @@ def test_the_commands_for_users_are_those_of_the_other_pages() -> None:
 
     tutorial = without_number((DOCS / "first-pull-request.md").read_text(encoding="utf-8"))
     recipe = without_number((DOCS / "ci-recipe.md").read_text(encoding="utf-8"))
+    reference = (DOCS / "reference.md").read_text(encoding="utf-8")
     page = without_number(TEXT)
     for command, other in (
         ("gh api repos/evalpin/evalpin/commits/vX --jq .sha", tutorial),
         ("uv tool install evalpin@latest", tutorial),
-        ("uvx evalpin==X check", recipe),
+        ("uvx evalpin==X", recipe),
+        ("uv tool install evalpin==X", recipe),
+        ('uv tool install "evalpin[ui]@latest"', reference),
     ):
         assert command in page
         assert command in other
 
 
+def test_each_step_that_can_publish_a_security_flaw_has_the_exception() -> None:
+    """At night, a person reads the steps, and not the text before them."""
+    assert "in a private fork of the advisory" in (ROOT / "SECURITY.md").read_text(encoding="utf-8")
+    steps = dict(re.findall(r"^### (\d)\. .*?\n(.*?)(?=^### )", TEXT, re.M | re.S))
+    assert list(steps) == ["1", "2", "3", "4", "5"]
+    assert [n for n, step in steps.items() if "**Security flaw:**" in step] == ["2", "3", "4"]
+    for number, first_public_act in (
+        ("2", "1. Open"),
+        ("3", "gh release edit"),
+        ("4", "1. Merge"),
+    ):
+        step = steps[number]
+        assert step.index("**Security flaw:**") < step.index(first_public_act)
+
+
 def test_the_page_has_no_real_version_as_the_bad_one() -> None:
     """The numbers are examples. Only the first version with the Action is a real one."""
-    assert set(re.findall(r"\d+\.\d+\.\d+", TEXT)) == {"1.2.3", "1.2.4", "0.2.0"}
+    assert set(re.findall(r"\d+\.\d+\.\d+", TEXT)) == {"1.2.2", "1.2.3", "1.2.4", "0.2.0"}
     assert "The Action is in version 0.2.0 and newer." in WORDS

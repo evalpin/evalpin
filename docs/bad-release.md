@@ -28,10 +28,11 @@ installations, but an exact version such as `evalpin==1.2.3` still installs it.
 
 | You use | Change |
 |---------|--------|
-| `uvx evalpin==1.2.3 check` in a job | The number, to the new version. |
+| `uvx evalpin==1.2.3` or `uv tool install evalpin==1.2.3` in a job | The number, to the new version. |
 | The GitHub Action | The commit SHA after `evalpin/evalpin@`, to the commit of the new version. A yank has no effect on the Action. |
 | The GitHub Action with the input `version` | The commit SHA and the number in `version`. |
-| evalpin on your computer | Run `uv tool install evalpin@latest`. |
+| evalpin on your computer, from `uv` | Run `uv tool install evalpin@latest`. With the terminal app: `uv tool install "evalpin[ui]@latest"`. |
+| evalpin on your computer, from `pipx` | Run `pipx install --force evalpin==1.2.4`. |
 
 This command shows the commit SHA of the version `1.2.4`:
 
@@ -39,15 +40,20 @@ This command shows the commit SHA of the version `1.2.4`:
 gh api repos/evalpin/evalpin/commits/v1.2.4 --jq .sha
 ```
 
-The Action is in version 0.2.0 and newer. The issue tells you if you must record again.
+The Action is in version 0.2.0 and newer. The issue tells you if you must record again. If there is no new version yet,
+use the older version that the issue names.
 
 ## Take back a release
 
 This part is for the maintainer. Nobody can replace a published version: its files on PyPI, its tag, and the files of
 its GitHub release do not change. So the correction is always a new patch version.
 
-If the defect is a security flaw, obey the [disclosure process](../SECURITY.md#disclosure-process). Do not publish
-details before the new version is on PyPI.
+> **If the defect is a security flaw**, steps 2, 3, and 4 are different, and each of them says how. Until the new
+> version is on PyPI, no public text tells what the flaw is: no reason of a yank, notice, issue, pull request, or
+> commit. The work is in the private fork of the advisory. See the
+> [disclosure process](../SECURITY.md#disclosure-process).
+
+If more than one version is bad, do steps 2 and 3 for each of them.
 
 In the commands, `BAD` is the bad version, and `FIX` is the new version. No test runs these commands, because they
 change PyPI and GitHub.
@@ -64,13 +70,24 @@ gh run list --workflow release.yml --all --json databaseId,status --jq '.[] | se
 ```
 
 Cancel each run in the list with `gh run cancel <databaseId>`. A run that waits for its approval blocks the next
-release. If PyPI does not have the bad version, continue with step 4.
+release.
+
+Then see if PyPI has the bad version. The result is `200` if it does, and `404` if not:
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' "https://pypi.org/pypi/evalpin/$BAD/json"
+```
+
+If the result is `404`, no user has this version. Continue with step 4.
 
 ### 2. Yank the version
+
+**Security flaw:** The reason has only the version to use, for example `Do not use this version. Use 1.2.2.`
 
 1. Open the [releases of the project](https://pypi.org/manage/project/evalpin/releases/) on PyPI.
 2. Click **Options** next to the bad version. Then click **Yank**.
 3. Write a reason that has the new version, for example `Broken release. Use 1.2.4.` The installers show this text.
+   If the new version is not there yet, name the older good version.
 
 Make sure that the result is `true` for each file:
 
@@ -80,8 +97,14 @@ curl -s "https://pypi.org/pypi/evalpin/$BAD/json" | jq '.urls[].yanked'
 
 ### 3. Tell the users
 
-Write the [notice](#the-notice) to the file `notice.md`, outside of the repository. Put it before the old release notes,
-because `gh release edit` replaces the full text:
+Write the [notice](#the-notice) to the file `notice.md`, outside of the repository.
+
+**Security flaw:** The notice has only the bad version and the version to use. It does not tell what goes wrong, or who
+has the problem.
+
+Put the notice before the old release notes, because `gh release edit` replaces the full text. If the first command
+says `release not found`, GitHub has no release for this version. This occurs if the workflow stopped after the job
+`publish`. Then write only the issue.
 
 ```bash
 gh release view "v$BAD" --json body --jq .body > old.md
@@ -89,7 +112,8 @@ cat notice.md old.md > new.md
 gh release edit "v$BAD" --notes-file new.md
 ```
 
-Then open an issue with the notice, and pin it:
+Then open an issue with the notice, and pin it. If the new version is not there yet, the title has the older good
+version:
 
 ```bash
 gh issue create --title "Version $BAD is bad: use $FIX" --body-file notice.md
@@ -97,6 +121,10 @@ gh issue pin <number>
 ```
 
 ### 4. Publish the new version
+
+**Security flaw:** Do not open a usual pull request for the correction. Make the correction and its test in the private
+fork of the advisory. The merge makes both public. So prepare the change of item 2 on your computer before the merge,
+and then do all items without a pause. Publish the advisory when the new version is on PyPI.
 
 1. Merge a pull request with the correction. It has a test that fails without the correction.
 2. Merge a second pull request with the new version. Change the version in `pyproject.toml`, `uv.lock`, the README,
@@ -110,8 +138,9 @@ gh issue pin <number>
 
 ### 5. Complete the notice
 
-Add the new version and its commit SHA to the notice. Change the issue and the release notes. For the release notes, use
-the file `old.md` of step 3 again. Then write the cause in the issue, and close it.
+Add the new version and its commit SHA to the notice. For a security flaw, add the link to the published advisory.
+Change the issue, and the release notes if GitHub has them. For the release notes, use the file `old.md` of step 3
+again. Then write the cause in the issue, and close it.
 
 ### The notice
 
