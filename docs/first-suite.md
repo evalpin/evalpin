@@ -3,7 +3,7 @@
 This page starts with an empty folder and ends with a check that protects your own prompt. You need an API key of a
 provider with an OpenAI-compatible API. For an example with no key, use the [quickstart](../README.md#quickstart).
 
-Install evalpin with [`uv`](https://docs.astral.sh/uv/): `uv tool install evalpin`. The
+Install evalpin with [`uv`](https://docs.astral.sh/uv/): `uv tool install evalpin@latest`. The
 [quickstart](../README.md#quickstart) has a different way, and the solution if your shell does not find the command.
 
 > This page needs evalpin 0.2.0 or newer. `evalpin --version` shows your version.

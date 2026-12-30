@@ -5,7 +5,7 @@ pull request that makes a prompt worse has a red check. You need no API key, bec
 replies.
 
 You need evalpin 0.2.0 or newer, [`git`](https://git-scm.com), and a repository on GitHub with the branch `main`.
-Install evalpin with [`uv`](https://docs.astral.sh/uv/): `uv tool install evalpin`.
+Install evalpin with [`uv`](https://docs.astral.sh/uv/): `uv tool install evalpin@latest`.
 
 CI runs the commands of this page and the scripts of the Action, with a local repository in the place of GitHub. We did
 not do the steps in the web pages of GitHub in a test.
