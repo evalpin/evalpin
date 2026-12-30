@@ -207,7 +207,7 @@ def _key_problem(
     return None
 
 
-def _register_keys(configs: Iterable[ProviderConfig], environ: Mapping[str, str]) -> None:
+def register_keys(configs: Iterable[ProviderConfig], environ: Mapping[str, str]) -> None:
     """Register the key of each live provider, so that no output of the run shows it."""
     for config in configs:
         if isinstance(config, OpenAICompatibleProviderConfig):
@@ -421,7 +421,7 @@ def _plan(
         for files in project.suites
         for name in (files.suite.provider, *(judge.provider for judge in files.suite.judges))
     ]
-    _register_keys((config_data.providers[name] for name in names), environ)
+    register_keys((config_data.providers[name] for name in names), environ)
     calls: list[_PlannedCall] = []
     waiting: list[_GradeCall] = []
     replies: list[tuple[PreparedCase, str]] = []

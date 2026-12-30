@@ -29,6 +29,7 @@ flags with `--help`.
 | `evalpin check` | It compares the recordings with your files, calculates the scores, and applies the gate. It uses no network and no API key. |
 | `evalpin record` | It calls the provider for each stale or missing recording. Then it writes the recordings and the score file. |
 | `evalpin init` | It writes a small example project to a folder. It uses no network and no API key. |
+| `evalpin ui` | It shows the result of `check` in a terminal app. It needs an extra. |
 
 <!-- flags: evalpin -->
 | Flag | Default | Meaning |
@@ -479,6 +480,31 @@ example has 4 cases, their recordings, and a score file. Its provider is `fake`,
 - If `init` cannot write one of the files, it deletes the files and folders that it made. So you get all files or none.
 - `init` does not follow a symbolic link in the project, such as a link with the name `prompts`. If `DIR` is in a git
   checkout, the [rule of `record`](#evalpin-record) for links in the path is also the rule of `init`.
+
+### evalpin ui
+
+`evalpin ui` shows the result of [`evalpin check`](#evalpin-check) for the files on disk in a terminal app. Version 0.2.0
+does not have this command. The app needs [Textual](https://textual.textualize.io/), which a normal installation does not
+have. Install the extra `ui`. These commands also update an older evalpin:
+
+- With pip: `pip install --upgrade "evalpin[ui]"`
+- With uv: `uv tool install "evalpin[ui]@latest"`
+
+<!-- flags: ui -->
+| Flag | Default | Meaning |
+|------|---------|---------|
+| `--config PATH` | `evalpin.yaml` | The config file. |
+| `--suite NAME` | All suites | Show only this suite. Repeat the flag for more suites. |
+| `--base-ref REF` | `origin/$GITHUB_BASE_REF`, if this variable is set | The git ref of the base branch. |
+| `--help` | None | Print the help and stop. |
+
+- Press `q` or `ctrl+q` to close the app. The exit code is then 0, also if the result is `FAIL`. The gate of a pull
+  request is `evalpin check`.
+- The app reads the files one time, at the start. It changes no file and makes no call.
+- The app does not start without the extra, if the variable `CI` is set, or if the standard input, output, or error is
+  not a terminal (exit 2).
+- The app shows `***` in place of each API key of the config that is in the environment. `check` loads no key, so it
+  cannot do this. A short key, such as `x` for a local server, also hides the same letters in a reply.
 
 ## Files of a project
 
@@ -1256,14 +1282,14 @@ All numbers in this file are integers. The keys are sorted, and the indent is 2 
 
 | Code | Name | Command | Cause |
 |------|------|---------|-------|
-| 0 | `OK` | `init`, `check`, `record` | `check` found no problem, or `init` or `record` finished. `record` does not apply the gate. |
+| 0 | `OK` | `init`, `check`, `record`, `ui` | `check` found no problem, `init` or `record` finished, or you closed the app of `ui`. `record` and `ui` do not apply the gate. |
 | 1 | `GATE_FAILED` | `check` | A score is below `min` or above `max`, or it dropped by more than `max_drop`. |
-| 2 | `USAGE_ERROR` | `init`, `check`, `record` | You can correct the problem. See the list below. |
+| 2 | `USAGE_ERROR` | `init`, `check`, `record`, `ui` | You can correct the problem. See the list below. |
 | 3 | `STALE` | `check` | A recording is stale or missing, or the score file does not match the recordings. Do the step after `next:` in the output, and commit the result. |
 | 4 | `BUDGET_EXCEEDED` | `record` | The worst-case cost is above the spend cap, or the run reached the spend cap or the call cap. With `--all`: the call cap is below the number of cases and grades. |
 | 5 | `PROVIDER_ERROR` | `record` | A call failed, also after its [retries](#retries), or evalpin cannot store the reply. A reply cannot be stored if it has a lone surrogate (one half of a character). A low output limit can cause this. |
-| 70 | `INTERNAL_ERROR` | `init`, `check`, `record` | evalpin has a bug. The message shows where to report it. Add the output of `--verbose` to your report. |
-| 130 | None | `init`, `check`, `record` | You stopped the run with Ctrl-C. |
+| 70 | `INTERNAL_ERROR` | `init`, `check`, `record`, `ui` | evalpin has a bug. The message shows where to report it. Add the output of `--verbose` to your report. |
+| 130 | None | `init`, `check`, `record`, `ui` | You stopped the run with Ctrl-C. |
 
 If more than one condition occurs, evalpin uses the first code in this order: 2, 70, 5, 4, 3, 1, 0.
 For example, if one suite is stale and another suite fails its gate, the code is 3. The output shows
@@ -1290,6 +1316,7 @@ Causes of exit 2:
   [limit](#files-of-a-project).
 - The pattern of a [`regex`](#graders) grader is not valid, or goes above a limit on a reply of this run.
 - `init` cannot make the files. See [`evalpin init`](#evalpin-init).
+- `ui` cannot start. See [`evalpin ui`](#evalpin-ui).
 
 After exit 4, exit 5, or Ctrl-C, the complete recordings stay, and the score file does not change. Run
 `evalpin record` again to continue. It makes calls only for the other cases.

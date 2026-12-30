@@ -260,6 +260,13 @@ def _wrong_replies(result: CheckResult) -> list[_Wrong]:
 
 
 def terminal_lines(result: CheckResult, width: int) -> list[str]:
+    """Return the rows with color codes, and the last line of ``check``."""
+    # As in the plain text, with no style, because scripts look for it.
+    last = [Text(f"result: {result_text(result)}")]
+    return list(paint.to_ansi(join([terminal_rows(result, width), last])))
+
+
+def terminal_rows(result: CheckResult, width: int) -> list[Text]:
     """Return the answer in one line, and then the reasons. No row is wider than ``width``."""
     state = state_of(result)
     blocks = [_score_rows(result, width), _stale_rows(result, width)]
@@ -276,10 +283,8 @@ def terminal_lines(result: CheckResult, width: int) -> list[str]:
         _grade_rows(result, width),
         [row for word, tone, text in _notes(result) for row in _note_rows(word, tone, text, width)],
         [] if step is None else next_rows(step, width),
-        # As in the plain text, with no style, because scripts look for it.
-        [Text(f"result: {result_text(result)}")],
     ]
-    return list(paint.to_ansi(join(parts)))
+    return join(parts)
 
 
 def _weaker_rows(result: CheckResult, width: int) -> list[Text]:
