@@ -6,71 +6,344 @@ import asyncio
 import contextlib
 import signal
 import time
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING, ClassVar, Final
 
 from rich.text import Text
 from rich.traceback import Traceback
 from textual.app import App
-from textual.containers import VerticalScroll
+from textual.containers import Container
+from textual.geometry import Size
+from textual.widget import Widget
 from textual.widgets import Static
 from textual.worker import WorkerFailed
 
-from evalpin.check_styled import terminal_rows
-from evalpin.styled import MAX_WIDTH, MIN_WIDTH
+from evalpin.check_styled import MARKS
+from evalpin.paint import BAD, BOLD, GOOD, NEUTRAL, NEXT, OLD, SOFT, style
+from evalpin.styled import wrap
+from evalpin.ui.view import CaseRow, GroupRow, Row, Title, View
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from types import FrameType
 
     from rich.console import RenderableType
     from textual.app import ComposeResult
     from textual.binding import BindingType
-    from textual.events import Resize
+    from textual.events import Click, Resize
 
     from evalpin.check_result import CheckResult
 
 _MARGIN = 2
 _PATIENCE = 2.0  # seconds for the app to close after a signal
+_LEAST = (60, 16)  # the smallest window for the list and the details
+_BESIDE = 90  # from this width, the details are at the right side of the list
+_LOW = 20  # with fewer rows, the scores, the notes, and the details are shorter
+_TALL = 30  # with fewer rows, there are fewer scores and notes
+_LIST = 34
+_GAP = 3  # an empty cell, the line, and an empty cell
+_WIDEST = 100  # a longer row of a text is hard to read
+_WHEEL = 3  # rows for one step of the mouse wheel
+_ALL = 1_000_000
+_KEY: Final = style(NEXT.front, bold=True)
+
+_KEYS: Final = (
+    ("↑ ↓ j k", "Go to the next or the previous item. In a long page, scroll."),
+    ("home end", "Go to the first or the last item."),
+    ("space pgdn", "Scroll down in the details."),
+    ("b pgup", "Scroll up in the details."),
+    ("n", "Show all scores, all notes, and the next step."),
+    ("?", "Show this help."),
+    ("esc", "Go back to the list."),
+    ("q", "Quit."),
+)
+_MARKS: Final = (
+    (MARKS["PASS"], GOOD, "The reply is right, or the score is high enough."),
+    (MARKS["FAIL"], BAD, "The reply is wrong, or the score fails."),
+    ("◷", OLD, "The case needs a new recording."),
+    (MARKS["NOT CHECKED"], OLD, "A limit of the score is not checked."),
+    (MARKS["no gate"], NEUTRAL, "The score has no limit, or a judge gave a middle grade."),
+    ("┃", NEUTRAL, "The score that is needed."),
+    ("›", NEXT, "The selected item."),  # noqa: RUF001
+)
+
+
+class Pane(Widget):
+    """Rows of text in a part of the window. It makes only the rows that a person can see."""
+
+    def __init__(self, name: str) -> None:
+        super().__init__(id=name)
+        self.count = 0
+        self.top = 0
+        self._row: Callable[[int], Text] = lambda _number: Text()
+        self._keep: tuple[int, int] | None = None
+
+    def show(
+        self, count: int, row: Callable[[int], Text], keep: tuple[int, int] | None = None
+    ) -> None:
+        """Take new rows. The rows from ``keep[0]`` to ``keep[1]`` stay in the window."""
+        self.count, self._row, self._keep = count, row, keep
+        self.refresh(layout=True)
+
+    def scroll_rows(self, rows: int) -> None:
+        self.top = self._inside(self.top + rows)
+        self.refresh()
+
+    def _inside(self, top: int) -> int:
+        return max(min(top, self.count - self.size.height), 0)
+
+    def get_content_height(self, container: Size, viewport: Size, width: int) -> int:
+        del container, viewport, width
+        return self.count
+
+    def render(self) -> Text:
+        height = self.size.height
+        if self._keep is not None:
+            first, last = self._keep
+            self.top = max(min(self.top, first), last - height + 1)
+        self.top = self._inside(self.top)
+        end = min(self.top + height, self.count)
+        rows = [self._row(number) for number in range(self.top, end)]
+        if self._keep is None and rows and end < self.count:
+            rows[-1] = Text(f"↓ {self.count - end + 1} more rows", SOFT)
+        return Text("\n").join(rows)
+
+
+class ItemList(Pane):
+    """The list of the cases."""
+
+    app: ResultApp
+
+    def on_click(self, event: Click) -> None:
+        self.app.select(self.top + event.y)
+
+    def on_mouse_scroll_down(self) -> None:
+        self.app.action_move(1)
+
+    def on_mouse_scroll_up(self) -> None:
+        self.app.action_move(-1)
+
+
+class Details(Pane):
+    """All facts of one case, the notes, or the help."""
+
+    def on_mouse_scroll_down(self) -> None:
+        self.scroll_rows(_WHEEL)
+
+    def on_mouse_scroll_up(self) -> None:
+        self.scroll_rows(-_WHEEL)
 
 
 class ResultApp(App[None]):
     """The result of ``check``. Each text is a ``Text``, because Textual reads a ``str`` as markup."""
 
     ENABLE_COMMAND_PALETTE = False  # it can write a picture of the screen to a file
-    BINDINGS: ClassVar[list[BindingType]] = [("q", "quit", "Quit")]
+    ALLOW_SELECT = False  # Textual would show the selected text with a background
+    BINDINGS: ClassVar[list[BindingType]] = [
+        ("down,j", "move(1)", "Next"),
+        ("up,k", "move(-1)", "Previous"),
+        ("home", "edge(0)", "First"),
+        ("end", "edge(-1)", "Last"),
+        ("space,pagedown", "scroll_text(1)", "Scroll down"),
+        ("b,pageup", "scroll_text(-1)", "Scroll up"),
+        ("n", "page('notes')", "Notes"),
+        ("question_mark", "page('help')", "Help"),
+        ("escape", "page('')", "Back"),
+        ("q", "quit", "Quit"),
+    ]
     CSS = f"""
-    Screen, VerticalScroll, Static {{ background: ansi_default; color: ansi_default; }}
-    Screen {{ padding: 1 {_MARGIN} 0 {_MARGIN}; }}
-    VerticalScroll {{ height: 1fr; scrollbar-size-vertical: 0; }}
-    #result {{ width: 100%; text-wrap: nowrap; }}
-    #keys {{ height: 1; margin: 1 0; }}
+    Screen, Container, Static, Pane {{ background: ansi_default; color: ansi_default; }}
+    Screen {{ padding: 1 {_MARGIN} 0 {_MARGIN}; overflow: hidden; }}
+    Static, Pane {{ width: 100%; text-wrap: nowrap; }}
+    #scores, #notes {{ height: auto; margin: 1 0 0 {_MARGIN}; }}
+    #body {{ width: 100%; height: 1fr; margin: 1 0 0 0; layout: vertical; }}
+    #list {{ height: auto; max-height: 40%; margin: 0 0 1 0; }}
+    #text {{ height: 1fr; }}
+    #keys {{ height: 1; margin: 1 0 0 0; }}
+    .low #notes {{ margin: 0 0 0 {_MARGIN}; }}
+    .beside #body {{ layout: horizontal; }}
+    .beside #list {{ width: {_LIST}; height: 1fr; max-height: 100%; margin: 0; }}
+    #line {{ width: 1; height: 1fr; margin: 0 1; }}
+    .beside #text {{ width: 1fr; }}
     """
 
     def __init__(self, result: CheckResult) -> None:
         super().__init__(ansi_color=True)
-        self.check_result = result
+        self.view = View(result)
+        self.items: list[Row | None] = []  # `None` is an empty row
+        for row in self.view.rows():
+            if self.items and isinstance(row, Title):
+                self.items.append(None)
+            self.items.append(row)
+        # Nobody can select a title or an empty row.
+        self.places = [n for n, row in enumerate(self.items) if isinstance(row, CaseRow | GroupRow)]
+        self.place = 0  # the index in `places`
+        self.page = ""  # or `notes`, or `help`: a page is in place of the list and the details
+        self.window = Size(0, 0)
         self.bug: BaseException | None = None
         self.interrupted_at: float | None = None
         self._own_loop: asyncio.AbstractEventLoop | None = None
 
     def compose(self) -> ComposeResult:
-        with VerticalScroll():
-            yield Static(id="result")
-        yield Static(Text.assemble(("q", "bold"), " quit"), id="keys")
+        yield Static(id="head")
+        yield Static(id="scores")
+        yield Static(id="notes")
+        with Container(id="body"):
+            yield ItemList("list")
+            yield Pane("line")
+            yield Details("text")
+        yield Static(id="keys")
 
     def on_mount(self) -> None:
         self._own_loop = asyncio.get_running_loop()
-        self.draw(self.size.width)
+        self.draw(self.size)
         if self.interrupted_at is not None:  # the signal came before the screen
             self.exit()
 
     def on_resize(self, event: Resize) -> None:
-        self.draw(event.size.width)  # `self.size` is still the old one here
+        self.draw(event.size)  # `self.size` is still the old one here
 
-    def draw(self, window: int) -> None:
-        """Write the rows for a window of this width."""
-        width = min(max(window - 2 * _MARGIN, MIN_WIDTH), MAX_WIDTH)
-        rows = terminal_rows(self.check_result, width)
-        self.query_one("#result", Static).update(Text("\n").join(rows))
+    # ---------------------------------------------------------------- the parts of the window
+
+    def draw(self, window: Size) -> None:
+        """Write each part for a window of this size."""
+        self.window = window
+        width, height = self._width, window.height
+        self.screen.set_class(window.width >= _BESIDE, "beside")
+        self.screen.set_class(height < _LOW, "low")
+        most_scores, most_notes = (2, 1) if height < _LOW else (4, 2) if height < _TALL else (6, 3)
+        notes = self.view.notes(width - _MARGIN, max(most_notes, 2), "n")[:most_notes]
+        self._write("head", [self.view.head(width)])
+        self._write("scores", self.view.scores(width - _MARGIN, most_scores, "n"))
+        self._write("notes", notes)
+        self._draw_body()
+
+    @property
+    def _width(self) -> int:
+        return max(self.window.width - 2 * _MARGIN, 1)
+
+    @property
+    def _too_small(self) -> bool:
+        return bool(self.window.width < _LEAST[0] or self.window.height < _LEAST[1])
+
+    @property
+    def _covered(self) -> bool:
+        """Say if the list, the scores, and the notes are not on the screen."""
+        return bool(self.page) or self._too_small
+
+    def _write(self, name: str, rows: list[Text]) -> None:
+        part = self.query_one(f"#{name}", Static)
+        part.update(Text("\n").join(rows))
+        part.display = bool(rows) and not (name in ("scores", "notes") and self._covered)
+
+    def _draw_body(self) -> None:
+        """Write the parts that change with the selection."""
+        beside = self.window.width >= _BESIDE
+        list_width = _LIST if beside else self._width
+        text_width = self._width
+        if beside and not self._covered:
+            text_width -= _LIST + _GAP
+        chosen = self.places[self.place] if self.places else None
+        keep = (0, 0)
+        if chosen is not None:  # with its title, if the title is directly above it
+            keep = (chosen - isinstance(self.items[chosen - 1], Title), chosen)
+
+        def line(number: int) -> Text:
+            row = self.items[number]
+            if row is None:
+                return Text()
+            return self.view.line(row, list_width, selected=number == chosen)
+
+        items = self.query_one(ItemList)
+        items.display = bool(self.items) and not self._covered
+        items.show(len(self.items), line, keep)
+        between = self.query_one("#line", Pane)
+        between.display = beside and items.display
+        between.show(self.window.height, lambda _number: Text("│", SOFT), (0, 0))
+        rows = self._text(min(text_width, _WIDEST))
+        few = self.window.height < _TALL and not beside and not self.page
+        if few or self.window.height < _LOW:  # so that both replies are in the window
+            rows = [row for row in rows if row.plain]
+        self.query_one(Details).show(len(rows), rows.__getitem__)
+        self._write("keys", [self._keys_row()])
+
+    def _text(self, width: int) -> list[Text]:
+        """Return the rows of the details, or of the page that is open."""
+        if self._too_small:
+            text = (
+                f"The window is too small. The app needs {_LEAST[0]} columns and {_LEAST[1]} rows."
+            )
+            return [Text(line) for line in wrap(text, width)]
+        if self.page == "help":
+            return _help(width)
+        view = self.view
+        if self.page == "notes":
+            return _parts(view.scores(width, _ALL), view.all_notes(width), view.next_step(width))
+        if self.places:
+            row = self.items[self.places[self.place]]
+            return [] if row is None else view.detail(row, width)
+        empty = [Text(line) for line in wrap(view.empty().plain, width)]
+        return _parts(empty, view.next_step(width))
+
+    def _keys_row(self) -> Text:
+        keys = [("↑↓", "move"), ("space", "scroll"), ("?", "help"), ("q", "quit")]
+        keys.insert(2, ("n", "next step" if self.view.next_step(self._width) else "notes"))
+        if self._too_small:
+            keys = keys[-1:]
+        elif self.page:
+            keys = [("↑↓", "scroll"), ("esc", "back"), ("q", "quit")]
+        place = f"{self.place + 1} of {len(self.places)}"
+        if _keys(keys).cell_len + 2 + len(place) > self._width:
+            keys = [item for item in keys if item[0] != "space"]  # the help has it too
+        row = _keys(keys)
+        room = self._width - row.cell_len - len(place)
+        if self.places and not self._covered and room > 1:
+            row.append(" " * room).append(place, SOFT)
+        row.truncate(self._width, overflow="ellipsis")
+        return row
+
+    # ---------------------------------------------------------------- the keys and the mouse
+
+    def select(self, number: int) -> None:
+        """Select this row of the list, if it is a case or a change."""
+        if number in self.places:
+            self._go(self.places.index(number))
+
+    def action_move(self, by: int) -> None:
+        """Select the next or the previous item. A page has no selection, so it scrolls."""
+        if self.page:
+            self.query_one(Details).scroll_rows(by)
+        else:
+            self._go(self.place + by)
+
+    def action_edge(self, place: int) -> None:
+        """Select the first or the last item, or go to the start or the end of a page."""
+        if self.page:
+            self.query_one(Details).scroll_rows(_ALL if place else -_ALL)
+        else:
+            self._go(len(self.places) - 1 if place else 0)
+
+    def _go(self, place: int) -> None:
+        place = max(min(place, len(self.places) - 1), 0)
+        if place != self.place:
+            self.place = place
+            self.query_one(Details).top = 0
+            self._draw_body()
+
+    def action_scroll_text(self, by: int) -> None:
+        """Scroll by the height of the details. Two rows stay: the one with the count is not text."""
+        text = self.query_one(Details)
+        text.scroll_rows(by * max(text.size.height - 2, 1))
+
+    def action_page(self, name: str) -> None:
+        """Open a page, or close it with the same key."""
+        name = "" if name == self.page else name
+        if name != self.page:
+            self.page = name
+            self.query_one(Details).top = 0
+            self.draw(self.window)
+
+    def action_help_quit(self) -> None:
+        """Do nothing for ``Ctrl-C``. Textual would open a message, and the last row has ``q``."""
 
     async def action_quit(self) -> None:
         """Close the app. ``q`` and the ``ctrl+q`` of Textual both come here."""
@@ -111,6 +384,34 @@ class ResultApp(App[None]):
         for frame in first.frames:  # for `--verbose`, with no values of local variables
             error.add_note(f"File {frame.filename}, line {frame.lineno}, in {frame.name}")
         self._handle_exception(error)
+
+
+def _keys(keys: list[tuple[str, str]]) -> Text:
+    return Text("  ").join(Text.assemble((key, _KEY), " ", (what, SOFT)) for key, what in keys)
+
+
+def _parts(*parts: list[Text]) -> list[Text]:
+    """Return the rows of each part, with an empty row between two parts."""
+    rows: list[Text] = []
+    for part in parts:
+        if part:
+            rows += [*([Text()] if rows else []), *part]
+    return rows
+
+
+def _help(width: int) -> list[Text]:
+    column = 14
+    rows = [Text("Keys", BOLD)]
+    named = [(Text(keys, _KEY), text) for keys, text in _KEYS]
+    marks = [(Text(mark, style(tone.front, bold=True)), text) for mark, tone, text in _MARKS]
+    for title, items in (("", named), ("Marks", marks)):
+        rows += [Text(), Text(title, BOLD)] if title else []
+        for name, text in items:
+            for number, line in enumerate(wrap(text, width - column)):
+                lead = name.copy() if number == 0 else Text()
+                lead.pad_right(column - lead.cell_len)
+                rows.append(lead + Text(line))
+    return rows
 
 
 class TerminalReadError(Exception):
