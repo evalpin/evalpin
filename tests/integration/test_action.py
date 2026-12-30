@@ -117,6 +117,12 @@ def test_the_action_runs_only_check() -> None:
     ]
 
 
+def test_the_last_step_gets_the_folder_of_the_installation() -> None:
+    (install,) = [s for s in STEPS if s.get("name") == "Install evalpin"]
+    assert STEPS[-1]["env"]["BIN"] == f"${{{{ steps.{install['id']}.outputs.bin }}}}"
+    assert 'echo "bin=$bin" >> "$GITHUB_OUTPUT"' in install["run"]
+
+
 def test_the_action_passes_zizmor() -> None:
     result = subprocess.run(  # noqa: S603  # fixed command
         [str(BIN / "zizmor"), "--offline", "--no-progress", str(ROOT / "action.yml")],
@@ -156,8 +162,8 @@ def false_uv(tmp_path: Path) -> dict[str, str]:
 
 
 LOCKED: Final = (
-    "sync --no-config --project /actions/evalpin --python 3.13 --locked --no-editable "
-    "--no-default-groups --group build --no-build-isolation-package evalpin --reinstall-package evalpin\n"
+    "sync --no-config --project /actions/evalpin --python 3.13 --frozen --no-editable "
+    "--no-default-groups --group build --no-build --no-build-isolation-package evalpin\n"
 )
 
 
@@ -185,6 +191,15 @@ def test_install(
     result = step("Run evalpin check", tmp_path / "temp", **env)
     assert result.returncode == 0, result.stderr
     assert calls.read_text(encoding="utf-8") == f"{install}check --config a b.yaml\n"
+
+
+@needs_bash
+def test_each_installation_has_a_new_folder(false_uv: dict[str, str], tmp_path: Path) -> None:
+    for version in ("", "", "0.2.0", "0.2.0"):
+        result = step("Install evalpin", tmp_path / "temp", VERSION=version, **false_uv)
+        assert result.returncode == 0, result.stderr
+    folders = (tmp_path / "output").read_text(encoding="utf-8").splitlines()
+    assert len(set(folders)) == 4
 
 
 @needs_bash

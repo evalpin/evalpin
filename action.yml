@@ -33,13 +33,18 @@ runs:
       env:
         VERSION: ${{ inputs.version }}
       run: |
-        folder="$RUNNER_TEMP/evalpin"
+        # uv does not check a package again that is already installed or in its cache. So each run has a new folder for both.
+        folder="$(mktemp -d "$RUNNER_TEMP/evalpin.XXXXXX")"
+        export UV_CACHE_DIR="$folder/cache"
         if [[ -z "$VERSION" ]]; then
           # uv.lock has a hash for each package. Without the group and the option for the build, uv gets hatchling with no hash.
-          # A cache of uv can hold a build of older code from the same folder, so build evalpin again.
+          # --no-build: a package with no wheel needs a build tool, and uv gets that with no hash.
+          # --frozen, not --locked: the job can have its own settings for uv, such as UV_DEFAULT_INDEX, and then --locked fails.
+          # Our CI uses "uv sync --locked", so uv.lock is current. These two settings of a job stop this command, so remove them.
+          unset UV_NO_SOURCES UV_NO_GROUP
           export UV_PROJECT_ENVIRONMENT="$folder/env"
-          uv sync --no-config --project "$GITHUB_ACTION_PATH" --python 3.13 --locked --no-editable \
-            --no-default-groups --group build --no-build-isolation-package evalpin --reinstall-package evalpin
+          uv sync --no-config --project "$GITHUB_ACTION_PATH" --python 3.13 --frozen --no-editable \
+            --no-default-groups --group build --no-build --no-build-isolation-package evalpin
           bin="$folder/env/bin"
           [[ -d "$bin" ]] || bin="$folder/env/Scripts" # Windows
         elif [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then

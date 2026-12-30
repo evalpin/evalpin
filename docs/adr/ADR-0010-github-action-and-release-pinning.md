@@ -77,8 +77,11 @@ Bad:
   it needs the input `base-ref`.
 - The example job installs the dependencies of evalpin with no hash check.
 - Added on 2026-12-30: with no `version`, the Action installs the dependencies and the build backend from `uv.lock`,
-  with a check of each hash ([#65](https://github.com/evalpin/evalpin/issues/65)). It uses `uv sync --locked`. We tried
-  `uv tool install --constraints` with uv 0.13.15 too: it accepts a file with hashes, but it ignores a wrong hash.
+  with a check of each hash ([#65](https://github.com/evalpin/evalpin/issues/65)). It uses `uv sync --frozen`,
+  because `--locked` fails if the job has its own settings for uv, such as `UV_DEFAULT_INDEX`. Our CI uses `--locked`,
+  so it finds a `uv.lock` that is not current. With `--no-build`, uv does not get a build tool with no hash.
+  We tried `uv tool install --constraints` with uv 0.13.15 too: it accepts a file with hashes, but it ignores a wrong
+  hash.
 
 ## Sources
 
