@@ -27,21 +27,30 @@ runs:
 
     # uv does not run in the checkout, so no file of the pull request changes the installation.
     - name: Install evalpin
+      id: install
       shell: bash
       working-directory: ${{ runner.temp }}
       env:
         VERSION: ${{ inputs.version }}
       run: |
+        folder="$RUNNER_TEMP/evalpin"
         if [[ -z "$VERSION" ]]; then
-          package="$GITHUB_ACTION_PATH"
+          # uv.lock has a hash for each package. Without the group and the option for the build, uv gets hatchling with no hash.
+          # A cache of uv can hold a build of older code from the same folder, so build evalpin again.
+          export UV_PROJECT_ENVIRONMENT="$folder/env"
+          uv sync --no-config --project "$GITHUB_ACTION_PATH" --python 3.13 --locked --no-editable \
+            --no-default-groups --group build --no-build-isolation-package evalpin --reinstall-package evalpin
+          bin="$folder/env/bin"
+          [[ -d "$bin" ]] || bin="$folder/env/Scripts" # Windows
         elif [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-          package="evalpin==$VERSION"
+          export UV_TOOL_DIR="$folder/tool" UV_TOOL_BIN_DIR="$folder/bin"
+          uv tool install --no-config --force --python 3.13 "evalpin==$VERSION"
+          bin="$folder/bin"
         else
           echo "error: the input version must be an exact version, such as 0.2.0"
           exit 2
         fi
-        export UV_TOOL_DIR="$RUNNER_TEMP/evalpin/tool" UV_TOOL_BIN_DIR="$RUNNER_TEMP/evalpin/bin"
-        uv tool install --no-config --force --python 3.13 "$package"
+        echo "bin=$bin" >> "$GITHUB_OUTPUT"
 
     # --depth removes history, so it is only for a checkout that has one commit. If the base branch is missing after this step,
     # check exits with 2 and shows the command.
@@ -60,7 +69,8 @@ runs:
     - name: Run evalpin check
       shell: bash
       env:
+        BIN: ${{ steps.install.outputs.bin }}
         CONFIG: ${{ inputs.config }}
         BASE_REF: ${{ inputs.base-ref }}
       run: |
-        "$RUNNER_TEMP/evalpin/bin/evalpin" check --config "$CONFIG" ${BASE_REF:+--base-ref "$BASE_REF"}
+        "$BIN/evalpin" check --config "$CONFIG" ${BASE_REF:+--base-ref "$BASE_REF"}

@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 from typing import Any, Final
 
@@ -77,11 +78,7 @@ def clone(origin: Path, *options: str) -> Path:
 def check(
     folder: Path, config: str = "evalpin.yaml", **env: str
 ) -> subprocess.CompletedProcess[str]:
-    temp = folder.parent / "temp"
-    if not temp.exists():
-        (temp / "evalpin").mkdir(parents=True)
-        (temp / "evalpin" / "bin").symlink_to(BIN)
-    env = {"GITHUB_BASE_REF": "main", "RUNNER_TEMP": str(temp), **env}
+    env = {"GITHUB_BASE_REF": "main", "BIN": str(BIN), **env}
     return step("Run evalpin check", folder, CONFIG=config, **env)
 
 
@@ -113,11 +110,10 @@ def test_the_fetch_is_only_for_an_event_with_a_base_branch() -> None:
 
 def test_the_action_runs_only_check() -> None:
     commands = [
-        line for s in STEPS for line in s.get("run", "").splitlines() if "bin/evalpin" in line
+        line for s in STEPS for line in s.get("run", "").splitlines() if '/evalpin" ' in line
     ]
     assert commands == [
-        '"$RUNNER_TEMP/evalpin/bin/evalpin" check --config "$CONFIG" '
-        '${BASE_REF:+--base-ref "$BASE_REF"}'
+        '"$BIN/evalpin" check --config "$CONFIG" ${BASE_REF:+--base-ref "$BASE_REF"}'
     ]
 
 
@@ -144,7 +140,8 @@ def false_uv(tmp_path: Path) -> dict[str, str]:
     uv.write_text(
         '#!/bin/sh\necho "$@" >> "$HOME/calls"\n'
         '[ "$1" = check ] && exit\n'
-        'mkdir -p "$UV_TOOL_DIR" "$UV_TOOL_BIN_DIR" && cp "$0" "$UV_TOOL_BIN_DIR/evalpin"\n',
+        'if [ "$1" = sync ]; then bin="$UV_PROJECT_ENVIRONMENT/$SCRIPTS"; else bin="$UV_TOOL_BIN_DIR"; fi\n'
+        'mkdir -p "$bin" && cp "$0" "$bin/evalpin"\n',
         encoding="utf-8",
     )
     uv.chmod(0o755)
@@ -152,23 +149,40 @@ def false_uv(tmp_path: Path) -> dict[str, str]:
     return {
         "PATH": f"{tools}:{os.environ['PATH']}",
         "GITHUB_ACTION_PATH": "/actions/evalpin",
+        "GITHUB_OUTPUT": str(tmp_path / "output"),
         "RUNNER_TEMP": str(tmp_path / "temp"),
+        "SCRIPTS": "bin",
     }
+
+
+LOCKED: Final = (
+    "sync --no-config --project /actions/evalpin --python 3.13 --locked --no-editable "
+    "--no-default-groups --group build --no-build-isolation-package evalpin --reinstall-package evalpin\n"
+)
 
 
 @needs_bash
 @pytest.mark.parametrize(
-    ("version", "package"), [("", "/actions/evalpin"), ("0.2.0", "evalpin==0.2.0")]
+    ("version", "scripts", "install"),
+    [
+        ("", "bin", LOCKED),
+        ("", "Scripts", LOCKED),  # as on Windows
+        ("0.2.0", "bin", "tool install --no-config --force --python 3.13 evalpin==0.2.0\n"),
+    ],
 )
-def test_install(false_uv: dict[str, str], tmp_path: Path, version: str, package: str) -> None:
+def test_install(
+    false_uv: dict[str, str], tmp_path: Path, version: str, scripts: str, install: str
+) -> None:
+    false_uv["SCRIPTS"] = scripts
     result = step("Install evalpin", tmp_path / "temp", VERSION=version, **false_uv)
     assert result.returncode == 0, result.stderr
     calls = tmp_path / "calls"
-    install = f"tool install --no-config --force --python 3.13 {package}\n"
     assert calls.read_text(encoding="utf-8") == install
     assert not (tmp_path / ".local").exists()
     # The last step runs the program that this step installed.
-    result = step("Run evalpin check", tmp_path / "temp", CONFIG="a b.yaml", **false_uv)
+    (output,) = (tmp_path / "output").read_text(encoding="utf-8").splitlines()
+    env = {**false_uv, "BIN": output.removeprefix("bin="), "CONFIG": "a b.yaml"}
+    result = step("Run evalpin check", tmp_path / "temp", **env)
     assert result.returncode == 0, result.stderr
     assert calls.read_text(encoding="utf-8") == f"{install}check --config a b.yaml\n"
 
@@ -185,6 +199,22 @@ def test_a_version_that_is_not_exact_is_refused(
     assert result.returncode == 2
     assert result.stdout.startswith("error: the input version must be an exact version")
     assert not (tmp_path / "calls").exists()
+
+
+@needs_bash
+def test_an_installation_that_fails_stops_the_job(false_uv: dict[str, str], tmp_path: Path) -> None:
+    """For example a wrong hash. Then no later step has a program that it can run."""
+    (tmp_path / "tools" / "uv").write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    for version in ("", "0.2.0"):
+        result = step("Install evalpin", tmp_path / "temp", VERSION=version, **false_uv)
+        assert result.returncode == 1
+        assert not (tmp_path / "output").exists()
+
+
+def test_the_lock_file_has_the_build_backend() -> None:
+    """The backend is in two places in pyproject.toml. The Action needs the same version in both."""
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    assert project["dependency-groups"]["build"] == project["build-system"]["requires"]
 
 
 # --- the base branch and the check ---

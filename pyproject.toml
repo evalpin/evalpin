@@ -60,6 +60,8 @@ dev = [
   "types-pyyaml>=6.0.12.20261215",
   "zizmor>=1.33.1",
 ]
+# The build backend again, with the same version. So uv.lock has a hash for it, and action.yml uses it.
+build = ["hatchling==1.33.0"]
 # Tools that read the release files in release.yml. They run only after
 # dist/ is uploaded, and they come from uv.lock with hashes: uv run --locked --only-group release.
 release = [

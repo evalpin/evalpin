@@ -75,8 +75,10 @@ Bad:
   code of its own commit. So the SHA of the Action also gives the exact code of evalpin.
 - Added on 2026-12-26: with the Action, a pull request does not need `fetch-depth: 0`. A merge queue needs it, and
   it needs the input `base-ref`.
-- The example job installs the dependencies of evalpin with no hash check. A hash check is planned for the Action
-  ([#65](https://github.com/evalpin/evalpin/issues/65)).
+- The example job installs the dependencies of evalpin with no hash check.
+- Added on 2026-12-30: with no `version`, the Action installs the dependencies and the build backend from `uv.lock`,
+  with a check of each hash ([#65](https://github.com/evalpin/evalpin/issues/65)). It uses `uv sync --locked`. We tried
+  `uv tool install --constraints` with uv 0.13.15 too: it accepts a file with hashes, but it ignores a wrong hash.
 
 ## Sources
 
