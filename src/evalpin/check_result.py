@@ -11,6 +11,7 @@ from enum import StrEnum
 
 from evalpin.baseref import ChangedRecording
 from evalpin.errors import Findings
+from evalpin.messages import Message
 from evalpin.scorefile import ScoreFile
 from evalpin.scoring import GatedMetric, UnscoredMetric
 from evalpin.stale import Change
@@ -43,6 +44,35 @@ class Reply:
     input: str
     expected: str | None
     text: str
+
+
+class CaseState(StrEnum):
+    """Whether a case has a recording for its request."""
+
+    FRESH = "fresh"
+    STALE = "stale"
+    MISSING = "missing"
+
+
+@dataclass(frozen=True, slots=True)
+class CaseFacts:
+    """One case with its request, also if it has no fresh recording.
+
+    ``messages`` is the request of the files now. ``reply`` is the recorded text. For a stale
+    recording it can be the reply to an older request. It is ``None`` if there is no recording that
+    can be read.
+    """
+
+    id: str
+    state: CaseState
+    messages: tuple[Message, ...]
+    expected: str | None
+    reply: str | None
+
+    @property
+    def input(self) -> str:
+        """Return the last message, as ``Reply`` does."""
+        return self.messages[-1].content
 
 
 class Move(StrEnum):
@@ -213,6 +243,7 @@ class SuiteResult:
     ``replies`` maps each case id to its reply. A case with no fresh recording is not in it.
     ``judges`` is the number of graders that have a recording for each case. ``grades`` maps the id
     of such a grader to the grade of each case. ``patterns`` has the ids of the ``regex`` graders.
+    ``cases`` has each case in the order of the cases file. The output and the reports do not use it.
     """
 
     name: str
@@ -222,6 +253,7 @@ class SuiteResult:
     judges: int = 0
     grades: Mapping[str, Mapping[str, JudgeGrade]] = field(default_factory=dict)
     patterns: frozenset[str] = frozenset()
+    cases: tuple[CaseFacts, ...] = ()
 
     def rule(self, item: GatedMetric) -> str | None:
         """Return what is wrong with a wrong reply of a ``regex`` grader. It uses no expected text."""
