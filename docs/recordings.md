@@ -155,9 +155,12 @@ let CI run the script too. Add these two steps to the job of the [CI recipe](ci-
       - run: git diff --exit-code -- cases/qa.jsonl
 ```
 
-If the script gives a different text, the second step fails and shows the difference, and the job is red. Then run the
-script on your computer, record again, and commit the files.
+If the script gives a different text, the second step fails and shows the difference, and the job is red. Then the
+author of the pull request runs the script and commits the cases, and `evalpin record` makes the new recordings.
 
+- **Never run the script of a pull request from a fork on your computer.** It is code of another person, and it can read
+  your API key and your logins. The contributor runs the script and commits the cases. A maintainer runs only the
+  installed evalpin, as in [Pull requests from forks](ci-recipe.md#pull-requests-from-forks).
 - **The script must always give the same text for the same commit.** So the documents must be in the repository, and the
   text must not contain a date or a random order. If your search needs a network or a database that changes, the step
   can fail in a pull request that changed nothing. Do not use the step then, and run the script before each `record`.

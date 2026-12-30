@@ -144,8 +144,8 @@ If the judge is frequently wrong with a clear rubric, use a different model for 
 
 ### Test your judge
 
-evalpin can do step 3 for you. Write some good replies and some bad ones, and let the judge grade them. The two suites
-of this test show if the judge is wrong, and in which direction.
+evalpin can compare the grades in step 3 for you, but you must find the cause. Write some good replies and some bad
+ones, and let the judge grade them. The two suites of this test show if the judge is wrong, and in which direction.
 
 Make a folder `judge-test` with a copy of `prompt.yaml` and `cases.jsonl` from above, and with this `evalpin.yaml`:
 
@@ -243,8 +243,8 @@ FAIL   bad/next-step   0.3333  -       -       -         0.0000
 PASS   good/next-step  1.0000  1.0000  1.0000  -         -
 ```
 
-- **The suite `bad` fails:** the judge gave a bad reply the best grade, so its grades are too high.
-- **The suite `good` fails:** the judge gave a good reply a grade below `pass_at`, so its grades are too low.
+- **The suite `bad` fails:** the judge gave a bad reply a grade of `pass_at` or more, so this grade is too high.
+- **The suite `good` fails:** the judge gave a good reply a grade below `pass_at`, so this grade is too low.
 
 For your own judge, do these steps:
 
