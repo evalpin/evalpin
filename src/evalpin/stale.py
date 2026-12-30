@@ -96,13 +96,16 @@ def _json(value: object) -> str:
 
 
 def _hidden(value: object) -> object:
-    """Hide the keys in each text of a JSON value. A text can hold JSON too, as for a judge."""
+    """Hide the keys in each text of a JSON value. A text can hold JSON too, as for a judge.
+
+    ``crop`` hides a key in a name.
+    """
     if isinstance(value, str):
         return redact(value)
     if isinstance(value, list):
         return [_hidden(item) for item in value]
     if isinstance(value, dict):
-        return {redact(name): _hidden(item) for name, item in value.items()}
+        return {name: _hidden(item) for name, item in value.items()}
     return value
 
 
