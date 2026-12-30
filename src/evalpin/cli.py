@@ -32,6 +32,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
     from types import FrameType
 
+    from evalpin.check_result import CheckResult
+
 _PROG_NAME = "evalpin"
 _INTERRUPTED_TEXT = "interrupted"
 _CONFIG = Path("evalpin.yaml")
@@ -116,6 +118,24 @@ def _point_at_devnull(stream: TextIO) -> None:
         Path(os.devnull).open("wb") as null,
     ):
         os.dup2(null.fileno(), stream.fileno())
+
+
+def _write_annotation(result: CheckResult) -> None:
+    """Write the error annotation of GitHub Actions to stderr, so a pipe of stdout stays clean."""
+    from evalpin.styled import is_file  # lazy import: --help does not load it
+
+    stream = cast("object", sys.stderr)
+    if isinstance(stream, _SafeStream) and not is_file(sys.stderr):
+        try:
+            stream.write_annotation(result)
+        except OSError:
+            # The result does not depend on it. The text can still be in the buffer. Without this,
+            # the flush of the interpreter at exit fails again and changes the code to 120.
+            with (
+                contextlib.suppress(AttributeError, OSError, ValueError),
+                Path(os.devnull).open("wb") as devnull,
+            ):
+                os.dup2(devnull.fileno(), sys.stderr.fileno())
 
 
 def _redirect_stdout_to_devnull() -> None:
@@ -208,6 +228,7 @@ def check(
         write_scores=write_scores,
         emit=_write_stdout,
         form=pick_form(sys.stdout, os.environ),
+        annotate=_write_annotation if os.environ.get("GITHUB_ACTIONS") == "true" else None,
     )
     return int(errors.exit_code(findings))  # main() returns the result of the command
 
@@ -393,6 +414,22 @@ class _SafeStream:
             end = self._line.rindex("\n") + 1
             self._send(end)
         return len(s)
+
+    def write_annotation(self, result: CheckResult) -> None:
+        """Write the one line that GitHub must read as a command, so it is not escaped.
+
+        It takes the result and not a text, so no other code can send a command through here.
+        ``annotation`` makes sure that no free text is in the line. Secrets are still hidden.
+        """
+        from evalpin.annotation import error_command  # lazy import: --help does not load it
+
+        if self._line:
+            self.write("\n")  # a command must start its line
+        if isinstance(below := cast("object", self._stream), _SafeStream):
+            below.write_annotation(result)
+        elif line := error_command(result):
+            self._stream.write(errors.redact(line) + "\n")
+            self.flush()
 
     def writelines(self, lines: Iterable[str]) -> None:
         for line in lines:
