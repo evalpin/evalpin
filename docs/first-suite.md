@@ -109,7 +109,7 @@ provider openai: host api.openai.com, key from providers.openai.api_key_env
 result: exit 0 OK (dry run, 5 calls, at most $0.0050727 with no retry)
 ```
 
-This makes no call, and it needs no API key. The cost is the highest possible cost with no retry. If it is above
+This makes no call, and it needs no API key. The cost is the calculated highest cost with no retry. If it is above
 `max_cost_usd`, `record` makes no call and exits with 4.
 
 ## 5. Record the replies
@@ -216,5 +216,4 @@ Then do these steps:
 1. Copy the workflow from the [CI recipe](ci-recipe.md). It runs `evalpin check` for each pull request.
    If your files are in a folder of the repository, add `--config <folder>/evalpin.yaml` to the command.
 2. Add cases. Each wrong reply that a user finds is a good new case.
-3. With 20 cases or more, add `max_drop` to the gate. See
-   [Choose `min` and `max_drop`](how-it-works.md#choose-min-and-max_drop).
+3. With 20 cases or more, add `max_drop` to the gate. See [Choose a gate](gates.md).

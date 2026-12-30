@@ -29,7 +29,8 @@ def run(
     *args: str,
 ) -> tuple[int, list[str]]:
     def broken(**_kwargs: object) -> None:
-        raise exc
+        # Each raise adds to the traceback of the object, and the tests use one object many times.
+        raise exc.with_traceback(None)
 
     monkeypatch.setattr(evalpin.run_check, "run_check", broken)
     code = cli.main([*args, "check"])
@@ -63,6 +64,28 @@ def test_the_flag_adds_only_the_traceback(
     assert lines[1] == "  | Traceback (most recent call last):"
     assert type(exc).__name__ in lines[-1]
     assert all(line.startswith("  |") for line in lines[1:])
+
+
+@pytest.mark.parametrize("flag", ["--verbose", "-v"])
+@pytest.mark.parametrize("command", cli._COMMANDS)
+def test_the_flag_after_the_command_says_where_to_write_it(
+    capsys: pytest.CaptureFixture[str], command: str, flag: str
+) -> None:
+    assert cli.main([command, flag]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == (
+        f"error: no such option: {flag}. Write it before the command: `evalpin {flag} {command}`.\n"
+    )
+    assert cli.main([flag, command, "--help"]) == 0  # the text gives a command that works
+
+
+@pytest.mark.parametrize("args", [["check", "--verbos"], ["-v", "check", "-x"]])
+def test_a_different_flag_after_the_command_gets_the_help(
+    capsys: pytest.CaptureFixture[str], args: list[str]
+) -> None:
+    assert cli.main(args) == 2
+    assert "Run `evalpin check --help`." in capsys.readouterr().err
 
 
 def test_ctrl_c_and_a_wrong_flag_have_no_traceback(

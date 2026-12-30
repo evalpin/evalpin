@@ -13,6 +13,7 @@ import pytest
 
 from evalpin import cli
 from evalpin.errors import BudgetExceeded, ProviderFailure
+from evalpin.ledger import usd
 
 from .conftest import ScriptedReply
 from .test_record_live import KEY, WORST, _reply, go, make_project
@@ -44,8 +45,7 @@ def test_two_times_429_and_then_a_reply_gives_a_recording(
     config = make_project(tmp_path, fake_openai_server.base_url, live=CAP)
     fake_openai_server.enqueue(status(429), status(429), _reply())
     lines: list[str] = []
-    result = go(config, lines)
-    assert (result.calls, result.recordings_written, result.cost_usd) == (3, 1, D("0.00015"))
+    go(config, lines)
     assert waits == [2, 4]
     assert len(fake_openai_server.requests) == 3
     assert lines[4:7] == [
@@ -63,8 +63,7 @@ def test_each_failed_attempt_with_5xx_adds_its_worst_case(
     config = make_project(tmp_path, fake_openai_server.base_url, live=CAP)
     fake_openai_server.enqueue(status(code), status(code), _reply())
     result = go(config, [])
-    assert result.calls == 3
-    assert result.cost_usd == 2 * WORST + D("0.00015")
+    assert result.endswith(f", 3 calls, {usd(2 * WORST + D('0.00015'))})")
     assert waits == [2, 4]
 
 
@@ -100,6 +99,44 @@ def test_an_attempt_with_no_usable_answer_is_not_made_again(
     assert len(fake_openai_server.requests) == 1
     assert waits == []
     assert lines[-1].endswith("(0 of 1 recording written, 1 call, $0.0003948)")
+
+
+@pytest.mark.parametrize(
+    ("reply", "max_cost", "max_calls"),
+    [
+        (ScriptedReply(drop_connection=True), WORST, 100),  # it adds the worst case to the cost
+        (status(401), D(1), 1),
+    ],
+    ids=["spend cap", "call cap"],
+)
+def test_a_failure_at_the_cap_is_still_the_error_of_the_provider(
+    reply: ScriptedReply,
+    max_cost: Decimal,
+    max_calls: int,
+    tmp_path: Path,
+    fake_openai_server: FakeOpenAIServer,
+) -> None:
+    """A higher cap does not help here, so exit 4 would send the user the wrong way."""
+    live = f"  max_calls: {max_calls}\n"
+    config = make_project(tmp_path, fake_openai_server.base_url, live=live)
+    fake_openai_server.enqueue(reply)
+    lines: list[str] = []
+    with pytest.raises(ProviderFailure):
+        go(config, lines, max_cost=max_cost)
+    assert lines[-1].startswith("result: exit 5 PROVIDER_ERROR (0 of 1 recording written, 1 call, ")
+
+
+def test_each_retry_line_has_only_the_cost_of_its_attempt(
+    tmp_path: Path, fake_openai_server: FakeOpenAIServer
+) -> None:
+    config = make_project(tmp_path, fake_openai_server.base_url, live=CAP)
+    fake_openai_server.enqueue(status(500), status(500), _reply())
+    lines: list[str] = []
+    go(config, lines)
+    assert lines[4:6] == [
+        "RETRY  s1/c001  HTTP 500, retry 1 of 3 in 2 s  $0.0003948",
+        "RETRY  s1/c001  HTTP 500, retry 2 of 3 in 4 s  $0.0003948",
+    ]
 
 
 @pytest.mark.parametrize(

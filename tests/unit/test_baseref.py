@@ -168,7 +168,7 @@ def test_resolve_base_ref_reads_only_the_mapping_not_the_process_env(
 
 
 def test_no_base_ref_notice_text_is_exact() -> None:
-    assert NO_BASE_REF_NOTICE == "no base ref; only `min` is checked"
+    assert NO_BASE_REF_NOTICE == "no base ref; `max_drop` is not checked"
 
 
 def test_resolve_base_ref_without_ref_starts_no_git(
@@ -253,7 +253,7 @@ def test_missing_base_file_warning_text_is_exact() -> None:
     text = missing_base_file_warning("examples/quickstart/.evalpin/scores.json", "origin/main")
     assert text == (
         "no base score file at examples/quickstart/.evalpin/scores.json on origin/main;"
-        " only `min` is checked"
+        " `max_drop` and a weaker gate are not checked"
     )
 
 
@@ -597,6 +597,7 @@ def test_the_child_has_no_git_variable_from_the_parent_and_no_prompt_and_no_stdi
         assert env["KEEP_ME"] == "yes"
         assert call["stdin"] == subprocess.DEVNULL
         assert call["check"] is False
+        assert call["timeout"] == 60  # a git that waits must not stop CI for hours
         args = call["args"]
         assert isinstance(args, list)
         assert args[0] == "git"
@@ -966,6 +967,24 @@ def test_a_folder_of_the_base_gives_its_regular_files_that_are_wanted(
     assert baseref.read_base_folder(sub_dir, base, f"{folder}-other", lambda _name: True) == {}
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="the system does not permit this folder name")
+def test_a_project_folder_with_a_name_that_is_not_utf_8(repo: Path) -> None:
+    """git gives the bytes of the folder, and they must go back into git with no change."""
+    folder = repo / os.fsdecode(b"caf\xe9")
+    _write(folder, ".evalpin/scores.json", b"scores")
+    _write(folder, ".evalpin/recordings/qa/a.json", b"a")
+    base = _base(repo, folder)
+    assert os.fsencode(base.prefix) == b"caf\xe9/"
+    assert baseref.read_base_score_file(folder, base).content == b"scores"
+    recordings = ".evalpin/recordings/qa"
+    assert baseref.list_base_folder(folder, base, recordings) == ["a.json"]
+    assert baseref.read_base_folder(folder, base, recordings, lambda _name: True) == {
+        "a.json": b"a"
+    }
+    file = f"{recordings}/a.json"
+    assert baseref.read_base_files(folder, base, [file]) == {file: b"a"}
+
+
 def test_no_base_file_starts_no_git(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     base = baseref.resolve_commit(repo, "origin/main")
     monkeypatch.setattr("evalpin.baseref.subprocess.run", None)
@@ -994,3 +1013,29 @@ def test_git_gets_no_name_of_a_file_on_its_standard_input(
 def test_an_object_that_git_does_not_have_is_left_out() -> None:
     output = b"aa blob 3\nx\ny\nbb missing\ncc blob 0\n\n"
     assert baseref._batch_contents(output) == {b"aa": b"x\ny", b"cc": b""}
+
+
+def test_list_base_folder_has_the_regular_files_of_one_folder_only(repo: Path) -> None:
+    folder = "project/.evalpin/recordings/qa"
+    for name in ("q-1.json", "q-2.json", "sub/q-3.json"):
+        _write(repo, f"{folder}/{name}", b"{}")
+    _write(repo, "project/.evalpin/recordings/qa-2/q-4.json", b"{}")
+    (repo / folder / "q-5.json").symlink_to("q-1.json")
+    commit = _commit_all(repo, "recordings", 7)
+    (repo / folder / "q-2.json").unlink()  # the commit counts, and not the worktree
+    base = baseref.resolve_commit(repo / "project", commit)
+    names = baseref.list_base_folder(repo / "project", base, ".evalpin/recordings/qa")
+    assert names == ["q-1.json", "q-2.json"]
+    assert baseref.list_base_folder(repo / "project", base, ".evalpin/recordings/no") == []
+
+
+@pytest.mark.parametrize("sub", ["", "project"])
+def test_read_base_files_reads_a_file_that_is_in_no_folder(repo: Path, sub: str) -> None:
+    root = repo / sub
+    for name in ("c.jsonl", "cases/c.jsonl", "c.jsonl.old/x"):
+        _write(root, name, name.encode())
+    commit = _commit_all(repo, "cases", 7)
+    base = baseref.resolve_commit(root, commit)
+    files = ["c.jsonl", "cases/c.jsonl", "no.jsonl"]
+    found = baseref.read_base_files(root, base, files)
+    assert found == {"c.jsonl": b"c.jsonl", "cases/c.jsonl": b"cases/c.jsonl"}

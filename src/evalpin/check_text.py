@@ -16,6 +16,7 @@ from typing import Final
 from evalpin import scorefile
 from evalpin.baseref import ChangedRecording
 from evalpin.check_result import (
+    BadGrade,
     CheckResult,
     GradeCause,
     GradeChange,
@@ -24,6 +25,8 @@ from evalpin.check_result import (
     ReplyChange,
     StaleRecording,
     SuiteResult,
+    WeakerGate,
+    WeakerKind,
 )
 from evalpin.config import one_line
 from evalpin.errors import exit_code, redact
@@ -40,14 +43,8 @@ MAX_REASON: Final = 120
 MAX_BLOCKS: Final = 3
 
 _THEN_RECORD: Final = "Then run `evalpin record`, and commit the files in .evalpin/."
-GATE_HINT: Final = (
-    f"Correct the prompt, the model settings, or a wrong `expected` text. {_THEN_RECORD}"
-)
-JUDGE_GATE_HINT: Final = (
-    "Correct the prompt, the model settings, the rubric, or a wrong `expected` text. "
-    f"{_THEN_RECORD}"
-)
-
+COMMIT_SCORES: Final = "Commit .evalpin/scores.json."
+WEAKER_HINT: Final = "A reviewer must accept this. It has no effect on the exit code."
 GRADE_HINT: Final = "`check` cannot find an edited grade. To check them, run `evalpin record --all` in a trusted place."
 
 _STATUS_WIDTH: Final = 5
@@ -114,9 +111,51 @@ def check_lines(result: CheckResult) -> list[str]:
         parts.append([f"next: {step}"])
     parts.append([f"result: {result_text(result)}"])
     lines = [_header(result)]
-    for part in filter(None, parts):
+    for part in filter(None, (_weaker_part(result), *parts)):
         lines.extend(("", *part))
     return lines
+
+
+def weaker_title(result: CheckResult) -> str:
+    """Return the title of the list, or no text if nothing is weaker."""
+    if not result.weaker:
+        return ""
+    return f"Gate weakened from {result.base_ref}: {count(len(result.weaker), 'change')}"
+
+
+def weaker_text(item: WeakerGate) -> str:
+    """Return what is weaker, for example ``min is lower: was 0.9000, now 0.8000``."""
+    if item.kind in (WeakerKind.SUITE, WeakerKind.GRADER):
+        return f"the {item.kind} is removed"
+    if item.kind is WeakerKind.CASES:
+        return _removed_cases(item)
+    was = f"was {units_or_dash(item.before)}"
+    if item.now is None:
+        return f"{item.kind} is removed: {was}"
+    word = "lower" if item.kind is WeakerKind.MIN else "higher"
+    return f"{item.kind} is {word}: {was}, now {format_units(item.now)}"
+
+
+def _removed_cases(item: WeakerGate) -> str:
+    total = item.before or 0
+    gone, known = total - (item.now or 0), len(item.cases)
+    text = f"{gone} of {count(total, 'case')} {'is' if gone == 1 else 'are'} removed"
+    if not known:
+        return text
+    if known > gone:
+        # The score file has only the number. The base has recordings that no case used.
+        text += f"; the base has {known} recordings with no case now, and some had no case before"
+    elif known < gone:
+        text += f"; {known} of these had a recording"
+    return f"{text}: {_first_names(item.cases)}"
+
+
+def _weaker_part(result: CheckResult) -> list[str]:
+    """Return what makes the gate weaker. The list has no limit, so that it can hide nothing."""
+    if not (title := weaker_title(result)):
+        return []
+    rows = [f"       {item.label}: {weaker_text(item)}" for item in result.weaker or ()]
+    return [title, *rows, f"       {WEAKER_HINT}"]
 
 
 def plain_lines(result: CheckResult) -> list[str]:
@@ -125,15 +164,27 @@ def plain_lines(result: CheckResult) -> list[str]:
 
 
 def next_step(result: CheckResult) -> str | None:
-    """Return what the author of the change must do, or ``None`` if the check passed."""
-    if result.fix is not None or not result.findings.gate_failed:
+    """Return what the author of the change must do, or ``None`` if there is nothing to do."""
+    if result.fix is not None:
         return result.fix
-    judged = any(
-        item.result == "FAIL" and item.metric.grader_id in suite.grades
-        for suite in result.suites
-        for item in suite.scored
-    )
-    return JUDGE_GATE_HINT if judged else GATE_HINT
+    if result.findings.gate_failed:
+        return _gate_hint(result)
+    return None if result.new_scores is None else COMMIT_SCORES
+
+
+def _gate_hint(result: CheckResult) -> str:
+    """Return what can be wrong. It names only what a grader that failed uses."""
+    parts = ["the prompt", "the model settings"]
+    failed = [
+        (s, x.metric.grader_id) for s in result.suites for x in s.scored if x.result == "FAIL"
+    ]
+    if any(grader in suite.grades for suite, grader in failed):
+        parts.append("the rubric")
+    if any(grader in suite.patterns for suite, grader in failed):
+        parts.append("the pattern")
+    if any(grader not in suite.patterns for suite, grader in failed):
+        parts.append("a wrong `expected` text")
+    return f"Correct {', '.join(parts[:-1])}, or {parts[-1]}. {_THEN_RECORD}"
 
 
 def result_text(result: CheckResult) -> str:
@@ -149,6 +200,8 @@ def result_text(result: CheckResult) -> str:
         details.append(f"{result.below_min} below min")
     if result.over_max_drop:
         details.append(f"{result.over_max_drop} over max_drop")
+    if result.above_max:
+        details.append(f"{result.above_max} above max")
     text = f"exit {int(code)} {code.name}"
     return f"{text} ({', '.join(details)})" if details else text
 
@@ -177,7 +230,8 @@ def _metric_part(result: CheckResult) -> list[str]:
     lines: list[str] = []
     if width:
         base = f"  {'base':<6}" if with_base else ""
-        lines.append(f"{indent}{'':{width}}  score {base}  needs   min     max_drop")
+        head = f"{indent}{'':{width}}  score {base}  needs   min     max_drop"
+        lines.append(f"{head}  max" if result.has_max else head)
     after_list = False
     for name, (suite, item) in zip(names, rows, strict=True):
         if after_list:
@@ -186,7 +240,7 @@ def _metric_part(result: CheckResult) -> list[str]:
         if not width:
             lines.append(start)
             start = " " * status
-        lines.append(f"{start}  {_numbers(item, with_base=with_base)}")
+        lines.append(f"{start}  {_numbers(item, with_base=with_base, with_max=result.has_max)}")
         lines.extend(f"{indent}{reason}" for reason in failed_rules(item, result.base_ref))
         wrong = _wrong_lines(result, suite, item) if item.result == "FAIL" else []
         lines.extend(f"{indent}{line}" for line in wrong)
@@ -194,12 +248,14 @@ def _metric_part(result: CheckResult) -> list[str]:
     return lines
 
 
-def _numbers(item: GatedMetric, *, with_base: bool) -> str:
+def _numbers(item: GatedMetric, *, with_base: bool, with_max: bool) -> str:
     gate = item.metric.gate
     cells = [units_or_dash(item.base_e4)] if with_base else []
     cells.append(units_or_dash(item.needs_e4))
     cells.append(units_or_dash(None if gate is None else gate.min_e4))
-    cells.append(units_or_dash(None if gate is None else gate.max_drop_e4))
+    cells.append(f"{units_or_dash(None if gate is None else gate.max_drop_e4):<8}")
+    if with_max:
+        cells.append(units_or_dash(None if gate is None else gate.max_e4))
     return "  ".join(f"{cell:<6}" for cell in (format_units(item.metric.score_e4), *cells)).rstrip()
 
 
@@ -233,6 +289,8 @@ def failed_rules(item: GatedMetric, base_ref: str | None) -> list[str]:
         )
     if (text := step_text(item)) is not None:
         reasons.append(text)
+    if item.above_max:
+        reasons.append(f"above max: {format_units(metric.score_e4)} > {units_or_dash(gate.max_e4)}")
     if item.max_drop_skipped and item.not_compared is not None:
         why = _NOT_COMPARED[item.not_compared]
         reasons.append(f"max_drop {units_or_dash(gate.max_drop_e4)} is not checked: {why}")
@@ -240,7 +298,7 @@ def failed_rules(item: GatedMetric, base_ref: str | None) -> list[str]:
 
 
 def _wrong_lines(result: CheckResult, suite: SuiteResult, item: GatedMetric) -> list[str]:
-    """Return the first replies with the score 0, each with the expected text."""
+    """Return the first wrong replies, each with the expected text or the rule of a ``regex``."""
     if item.metric.grader_id in suite.grades:
         return _low_lines(result, suite, item)
     wrong = result.wrong_cases(item)
@@ -253,28 +311,34 @@ def _wrong_lines(result: CheckResult, suite: SuiteResult, item: GatedMetric) -> 
     ]
     shown = wrong[:MAX_WRONG]
     width = max(map(len, shown))
+    rule = suite.rule(item)
     for case_id in shown:
         reply = suite.replies[case_id]
-        want = "" if reply.expected is None else f"  expected {quoted(reply.expected)}"
+        want = "" if rule or reply.expected is None else f"  expected {quoted(reply.expected)}"
+        why = f"  {rule}" if rule else ""
         move = f"  {Move.WORSE}" if case_id in lost else ""
-        lines.append(f"  {case_id:<{width}}{want}  got {quoted(reply.text)}{move}")
+        lines.append(f"  {case_id:<{width}}{want}  got {quoted(reply.text)}{why}{move}")
     if len(wrong) > len(shown):
         lines.append(f"  and {len(wrong) - len(shown)} more")
     return lines
 
 
 def _low_lines(result: CheckResult, suite: SuiteResult, item: GatedMetric) -> list[str]:
-    """Return the lowest grades of a judge, each with its reason and the reply."""
-    low = result.low_grades_of(suite, item)
+    """Return the worst grades of a judge, each with its reason and the reply."""
+    low = result.bad_grades_of(suite, item)
     if not low:
         return []
     total = count(item.metric.case_count, "grade")
-    lines = [f"{len(low)} of {total} {'is' if len(low) == 1 else 'are'} below the best score:"]
+    if low[0].grade.pass_at is None:
+        where = "above the lowest score" if item.lower_is_better else "below the best score"
+    else:
+        where = "at pass_at or above" if item.lower_is_better else "below pass_at"
+    lines = [f"{len(low)} of {total} {'is' if len(low) == 1 else 'are'} {where}:"]
     shown = low[:MAX_WRONG]
     names = [grade.label.removeprefix(f"{suite.name}/").partition(".")[0] for grade in shown]
     width = max(map(len, names))
     for name, found in zip(names, shown, strict=True):
-        move = f"  {Move.LOWER}" if found.lower else ""
+        move = f"  {Move.WORSE_GRADE}" if found.worse else ""
         texts = f"{grade_text(found.grade)}{reason_text(found.grade)}  got {quoted(found.reply)}"
         lines.append(f"  {name:<{width}}  {texts}{move}")
     if len(low) > len(shown):
@@ -282,9 +346,18 @@ def _low_lines(result: CheckResult, suite: SuiteResult, item: GatedMetric) -> li
     return lines
 
 
+def grades_word(grades: Sequence[BadGrade]) -> str:
+    """Return the word for the bad grades. With ``max`` as the only limit, the high ones are bad."""
+    high = sum(item.high for item in grades)
+    if not high:
+        return "low"
+    return "high" if high == len(grades) else "low or high"
+
+
 def grade_text(grade: JudgeGrade) -> str:
-    """Return the points and the scale: ``2/5``."""
-    return f"{grade.points}/{grade.scale}"
+    """Return the points and the scale, and the limit if there is one: ``2/5 (pass_at 4)``."""
+    limit = "" if grade.pass_at is None else f" (pass_at {grade.pass_at})"
+    return f"{grade.points}/{grade.scale}{limit}"
 
 
 def reason_text(grade: JudgeGrade) -> str:

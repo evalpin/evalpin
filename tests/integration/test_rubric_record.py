@@ -546,6 +546,62 @@ def test_the_estimate_uses_four_bytes_for_each_token_of_the_reply(project: Proje
     assert estimate() - small == Decimal("0.00123")
 
 
+@pytest.mark.usefixtures("models")
+def test_the_estimate_uses_the_longest_reply_of_a_fake_provider(project: Project) -> None:
+    """A judge can cost money when the replies cost nothing. The rules of the config are known."""
+
+    def estimate(default: str, rule: str) -> Decimal:
+        bot = (
+            f"type: fake\n    default_reply: {default}\n    rules: [{{match: x, reply: {rule}}}]\n"
+        )
+        start, end = CONFIG.index("type: openai-compatible"), CONFIG.index("  judge:")
+        project.write(CONFIG[:start] + bot + CONFIG[end:])
+        text = project.run("record", "--dry-run")[1]
+        found = re.search(r"estimated cost \$([\d.]+)", text)
+        assert found is not None, text
+        return Decimal(found[1])
+
+    small = estimate("a", "b")
+    # 3 cases: 99 more bytes for the judge, at 10 USD for 1,000,000 tokens.
+    assert estimate("a" * 100, "b") - small == Decimal("0.00297")
+    assert estimate("a", "é" * 50) - small == Decimal("0.00297")
+
+
+def test_a_reply_that_changes_during_the_run_stops_before_the_grades(
+    project: Project, models: Models
+) -> None:
+    """The new file is a valid recording, but of another request: the one of ``q-2``."""
+    folder = project.root / ".evalpin/recordings/qa"
+    build = models.complete
+
+    def complete(request: ProviderRequest) -> ProviderResponse:
+        if request.messages[-1].content == "Question 3":
+            (folder / "q-1.json").write_bytes((folder / "q-2.json").read_bytes())
+        return build(request)
+
+    models.complete = complete  # type: ignore[method-assign]
+    code, text = project.run("record")
+    assert (code, models.calls) == (2, ["reply 1", "reply 2", "reply 3"]), text
+    assert "error: the recording .evalpin/recordings/qa/q-1.json changed during the run." in text
+
+
+def test_ctrl_c_in_a_call_shows_only_the_cost_of_this_call(
+    project: Project, models: Models
+) -> None:
+    def interrupt(_number: int) -> str:
+        raise KeyboardInterrupt
+
+    models.answers = interrupt
+    code, text = project.run("record")
+    assert code == 130, text
+    spent = re.search(r"calls, \$([\d.]+)\)", text)
+    failed = re.search(r"STOP +qa/q-1\.tone .*\$([\d.]+)", text)
+    assert spent is not None, text
+    assert failed is not None, text
+    replies = 3 * Decimal("0.00011")  # 110 tokens at 1 USD for 1,000,000
+    assert Decimal(failed[1]) == Decimal(spent[1]) - replies
+
+
 def test_three_answers_in_a_row_stop_the_run_and_name_the_judge(
     project: Project, models: Models
 ) -> None:
@@ -557,3 +613,24 @@ def test_three_answers_in_a_row_stop_the_run_and_name_the_judge(
     assert (
         "Grades (3): qa/q-1.tone, qa/q-2.tone, qa/q-3.tone; the last problem: the answer is" in text
     )
+
+
+def test_a_new_pass_at_needs_new_scores_and_no_call(project: Project, models: Models) -> None:
+    """The grades are 5, 4, 3. The mean is 0.75, and with ``pass_at: 4`` it is 2/3."""
+    models.answers = lambda n: json.dumps({"score": 6 - n})
+    scores = project.root / ".evalpin/scores.json"
+    assert "score  qa/tone  0.7500" in project.run("record")[1]
+    before = scores.read_bytes()
+    models.calls.clear()
+    project.write(CONFIG.replace("polite.}", "polite., pass_at: 4}"))
+    code, text = project.run("check")
+    assert code == 3
+    assert "qa/tone: the file has the scores of a different grader config" in text
+    code, text = project.run("record")
+    assert code == 0, text
+    assert "score  qa/tone  0.6667" in text
+    assert project.run("check")[0] == 0
+    project.write()
+    assert project.run("record")[0] == 0
+    assert scores.read_bytes() == before
+    assert models.calls == []

@@ -65,6 +65,8 @@ Bad:
 
 - All tools of the table are in use, except mutmut. The weekly mutation tests are planned
   ([#77](https://github.com/evalpin/evalpin/issues/77)).
+  Added on 2026-12-27: a weekly job runs mutmut on the modules that decide the key, the score, and the exit code. It
+  makes a report and does not block a merge.
 - Added on 2026-12-26: a benchmark job measures the time of `check` each week. It does not block a merge
   ([#78](https://github.com/evalpin/evalpin/issues/78)). Added on 2026-12-27: the job also measures 10,000 cases, and it
   fails if they need 10 times the time of 1,000 cases or more ([#85](https://github.com/evalpin/evalpin/issues/85)).

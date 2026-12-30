@@ -11,7 +11,7 @@ from fractions import Fraction
 from typing import ClassVar, Final, Literal
 
 from evalpin.config import Case, ProviderConfig
-from evalpin.keys import build_grading_material
+from evalpin.keys import build_grading_material, grader_fingerprint
 from evalpin.messages import JsonValue, Message, json_text
 from evalpin.render import normalize
 from evalpin.strict_json import DuplicateKeyError, no_duplicates
@@ -45,6 +45,30 @@ class Grade:
     reason: str | None
 
 
+@dataclass(frozen=True, slots=True)
+class Limit:
+    """The lowest grade that passes, if there is one, and the best grade."""
+
+    pass_at: int | None
+    scale: int
+
+    def change_from(self, old: "Limit") -> str:
+        """Return ``was 4, now 2``, or no text if nothing changed.
+
+        With a new scale, the same number is a different limit: ``was 4 of 5, now 4 of 10``.
+        """
+        if self == old or (self.pass_at is None and old.pass_at is None):
+            return ""
+        with_scale = self.scale != old.scale
+        return f"was {old.text(with_scale=with_scale)}, now {self.text(with_scale=with_scale)}"
+
+    def text(self, *, with_scale: bool = False) -> str:
+        """Return the value for a message."""
+        if self.pass_at is None:
+            return "not set"
+        return f"{self.pass_at} of {self.scale}" if with_scale else str(self.pass_at)
+
+
 class InvalidGradeError(Exception):
     """The judge gave no valid score. This is never the score 0. ``problem`` is one line."""
 
@@ -70,10 +94,16 @@ class LlmRubricGrader:
         provider: ProviderConfig,
         model: str,
         params: Mapping[str, JsonValue],
+        pass_at: int | None = None,
     ) -> None:
-        """Take the rubric, and the provider, the model and the params of the judge."""
+        """Take the rubric, and the provider, the model and the params of the judge.
+
+        With ``pass_at``, a grade gives 1 if it has this number of points or more, and 0 if not.
+        The judge does not see it, so a change of it makes no recording stale.
+        """
         self.grader_id = grader_id
         self.scale = scale
+        self.pass_at = pass_at
         self._rubric = rubric
         self._provider = provider
         self._model = model
@@ -98,10 +128,14 @@ class LlmRubricGrader:
         return build_grading_material(how, self._provider, self._model, self._params, messages)
 
     def fingerprint_data(self) -> dict[str, JsonValue]:
-        """Return all that decides a grade and is the same for each case, also the judge."""
+        """Return all that decides a score and is the same for each case, also the judge.
+
+        ``pass_at`` is there only if it is set, so a score file from before this option stays valid.
+        """
         judge = self.key_material(())
         del judge["messages"], judge["key_version"]
-        return {**judge, "rubric": self._rubric, "scale": self.scale}
+        limit: dict[str, JsonValue] = {} if self.pass_at is None else {"pass_at": self.pass_at}
+        return {**judge, "rubric": self._rubric, "scale": self.scale, **limit}
 
     def grade(self, answer: str, reply: str) -> Grade:
         """Read the answer of the judge. Raise ``InvalidGradeError`` if it has no valid score.
@@ -128,9 +162,49 @@ class LlmRubricGrader:
         if type(points) is not int or not 1 <= points <= scale:
             raise InvalidGradeError(f'"score" is not an integer from 1 to {scale}')
         reason = found.get("reason")
-        return Grade(
-            points, Fraction(points - 1, scale - 1), reason if isinstance(reason, str) else None
-        )
+        if self.pass_at is None:
+            score = Fraction(points - 1, scale - 1)
+        else:
+            score = Fraction(points >= self.pass_at)
+        return Grade(points, score, reason if isinstance(reason, str) else None)
+
+
+def find_limit(
+    fingerprint: str, grader_id: str, options: Mapping[str, JsonValue] | None
+) -> Limit | None:
+    """Return the limit of the grader with this fingerprint, or ``None`` if it is not known.
+
+    ``options`` are those of the fingerprint. The fingerprint is a hash, so this tries each
+    possible ``pass_at``. An equal hash is the proof that all the options are right.
+    """
+    scale = None if options is None else options.get("scale")
+    if options is None or not isinstance(scale, int):
+        return None
+    data = {name: value for name, value in options.items() if name != "pass_at"}
+    for pass_at in (None, *range(2, scale + 1)):
+        tried = data if pass_at is None else {**data, "pass_at": pass_at}
+        if grader_fingerprint(LlmRubricGrader.type_name, grader_id, tried) == fingerprint:
+            return Limit(pass_at, scale)
+    return None
+
+
+def recorded_options(material: Mapping[str, JsonValue]) -> dict[str, JsonValue] | None:
+    """Return the options of the judge that made a recording, with no ``pass_at``.
+
+    The rubric and the scale are in the first message. ``None``: it is not from this template.
+    """
+    messages = material.get("messages")
+    first = messages[0] if isinstance(messages, list) and messages else None
+    system = first.get("content") if isinstance(first, dict) else None
+    head, _, tail = TEMPLATE.partition("{rubric}")
+    if not isinstance(system, str) or not system.startswith(head):
+        return None
+    judge = {name: v for name, v in material.items() if name not in ("messages", "key_version")}
+    for scale in range(2, 11):
+        end = tail.replace("{scale}", str(scale))
+        if system.endswith(end):
+            return {**judge, "rubric": system[len(head) : -len(end)], "scale": scale}
+    return None
 
 
 def _data_text(data: dict[str, JsonValue]) -> str:

@@ -56,21 +56,24 @@ can have file paths and text of your cases, so read it before you publish it.
 | `--write-scores` | Off | Write the [score file](#score-file) from the recordings. Do not use it in a CI job. |
 | `--help` | None | Print the help and stop. |
 
-The output has these parts, in this order:
+The plain text has these parts, in this order. The terminal and the log of GitHub Actions do not have parts 1 and 6:
 
 1. The number of suites and cases, and the base branch.
-2. The stale recordings with their changes, the missing recordings, and each difference between the score
-   file and the recordings. If a gate failed, part 3 comes before this part.
-3. A table with a row for each metric. The metrics that fail are the first rows. Each of them has a line for
-   each rule that fails, and the first 5 wrong replies. For a [judge](#llm-rubric), these are the 5 lowest grades.
+2. What makes the gate weaker than on the base branch. See [Gate weakened](#gate-weakened).
+3. The stale recordings with their changes, the missing recordings, and each difference between the score
+   file and the recordings. If a gate failed, part 4 comes before this part.
+4. A table with a row for each metric. The metrics that fail are the first rows. Each of them has a line for
+   each rule that fails, and the first 5 wrong replies. For a [judge](#llm-rubric), these are the 5 worst grades.
+   If a score is above `max`, and the gate also has `min` or `max_drop`, there is no list, because no single reply
+   is wrong.
    If `max_drop` fails and is smaller than the change of one case, or of one point of a judge, one more line says
-   so. "The 1/n rule" in [How evalpin works](how-it-works.md) shows how to correct it. A `max_drop` of 0 has no such line.
-4. The replies and the grades that changed from the base branch. See [Changed replies](#changed-replies) and
+   so. "The 1/n rule" in [Choose a gate](gates.md) shows how to correct it. A `max_drop` of 0 has no such line.
+5. The replies and the grades that changed from the base branch. See [Changed replies](#changed-replies) and
    [Changed grades](#changed-grades).
-5. The suites with no scores, because one of their recordings is stale or missing.
-6. The [notices and warnings](#notices-and-warnings), and the changed recordings.
-7. The next step after `next:`, if the check fails.
-8. The result, for example `result: exit 0 OK`. The codes are in [Exit codes](#exit-codes).
+6. The suites with no scores, because one of their recordings is stale or missing.
+7. The [notices and warnings](#notices-and-warnings), and the changed recordings.
+8. The next step after `next:`, if the check fails or if `--write-scores` writes a new score file.
+9. The result, for example `result: exit 0 OK`. The codes are in [Exit codes](#exit-codes).
 
 A script can use the exit code, the line that starts with `result:`, and the
 [JSON report](#json-report). The other lines are for people, and
@@ -90,8 +93,8 @@ The line `result:` never has color codes. To get the plain text in each place, s
 `NO_COLOR` to `1`. evalpin finds 24-bit color with the variables `COLORTERM` and `WT_SESSION`.
 
 The short form shows the first 5 wrong replies. The log of GitHub Actions shows the first 20. In the short
-form, a score that passes shows only the score that it needs. A score that fails, or that evalpin cannot
-fully check, has a second row with each limit.
+form, a score that passes shows only the score that it needs, or `max` if this is the only limit. A second row
+shows each limit if the score fails, if evalpin cannot fully check it, or if the gate has `max` and a different limit.
 
 The columns of the table are:
 
@@ -100,13 +103,16 @@ The columns of the table are:
 | `score` | The score of this run. |
 | `base` | The score of the base branch. The column is there only with a base branch. |
 | `needs` | The lowest score that passes: the higher of `min` and (`base` - `max_drop`). |
-| `min`, `max_drop` | The limits in the config. If `check` cannot use `max_drop`, a line below the row says why. |
+| `min`, `max_drop`, `max` | The limits in the config. If `check` cannot use `max_drop`, a line below the row says why. The column `max` is there only if a gate has this limit. |
 
 Recordings that are stale for the same reason and with the same change are one block. The text of a case
 can be a part of the change, and then the change is different in each case. More than 3 such blocks of one
 suite with the same changed fields become one block with one example.
 
-A wrong reply is a reply with the score 0. The output shows a maximum of 60 characters of each text.
+A wrong reply is a reply with the score 0. If `max` is the only limit in the gate, it is a reply with a score
+above 0. For a [`regex`](#graders) grader, the line says `does not match the pattern` or `matches the pattern`, and
+not the `expected` text. The output shows a maximum of 60 characters of each text, and of 120 for the reason of a
+judge.
 
 Errors go to stderr. All other lines go to stdout.
 
@@ -116,8 +122,9 @@ The report does the same.
 
 ### Report
 
-The report is Markdown. It has the same facts as the output: the result, the next step, a row for each metric,
-the wrong and the changed replies, the stale, missing, and changed recordings, and the notices and warnings.
+The report is Markdown. It has the same facts as the output: the result, the next step, what makes the gate
+weaker, a row for each metric, the wrong and the changed replies, the changed grades, the stale, missing, and
+changed recordings, and the notices and warnings.
 
 - `--report-md` writes it to a file and replaces an existing file. If `check` cannot write the file, it
   exits with 2. It prints the result first.
@@ -125,8 +132,7 @@ the wrong and the changed replies, the stale, missing, and changed recordings, a
   path must have no link. An absolute path must have no link after it enters a git checkout, the config
   directory, or the current folder. In a copy with no `.git`, only the config directory and the current
   folder are protected. A link in the path of `--report-md` is exit 2.
-  On Windows, this protection is for links that are in the path before `check` starts. A program that changes the
-  path while `check` opens the file can defeat it.
+  On Windows, this protection has the same limit as the one for the [files of a project](#files-of-a-project).
 - If the environment variable `GITHUB_STEP_SUMMARY` is set, `check` also appends the report to that file.
   GitHub Actions sets the variable. If `check` cannot write this file, it prints a warning.
 - If the two files are the same, `check` appends the report one time.
@@ -139,8 +145,10 @@ the wrong and the changed replies, the stale, missing, and changed recordings, a
   `.evalpin/`. This is exit 2. If `check` cannot read the config, it does not know these files. Then the report
   replaces only an empty file or an earlier report. Another file does not change, and `check` prints a warning.
 - The lists of the output have a limit. The report has all wrong replies, all changed replies, each different
-  change of the stale recordings, and all changed recordings. A list shows 20 items, and the others are
-  below `<number> more`, which you can open.
+  change of the stale recordings, and all changed recordings. A list of replies,
+  grades, or missing or changed recordings shows 20 items, and the others are below `<number> more`, which you can
+  open. This is also true for the differences between the score file and the recordings. The table of the metrics,
+  "Gate weakened", the changes of the stale recordings, and the notices show each line.
 - The report has a maximum size of 500 KiB. Above this size, a line such as
   `report truncated: 12 more changed recordings` shows how many items are missing.
 
@@ -170,6 +178,7 @@ If `check` stops with an error, the report has only these keys and `errors`, a l
 |-----|-------|
 | `base_ref` | The base ref, or `null` if there is none. |
 | `suites` | A list with an object for each suite that was checked. |
+| `gate_weakened` | A list with an object for each thing that makes the [gate weaker](#gate-weakened), or `null` if there is no base score file. |
 | `suites_not_checked` | A list with the names of the suites that `--suite` leaves out. If it is not empty, `status` is only about the suites in `suites`. |
 | `stale` | A list with an object for each stale recording. |
 | `missing` | A list with an object for each missing recording. |
@@ -188,16 +197,16 @@ An object of `suites` has the keys `name`, `case_count`, and `metrics`. An objec
 | `score_e4` | The score, or `null` if the suite has no score. |
 | `base_score_e4` | The score of the base branch, or `null`. |
 | `delta_e4` | The score minus the base score, or `null` if evalpin does not compare them. |
-| `gate` | An object with `min_e4` and `max_drop_e4`, or `null` if there is no gate. A limit that is not set is `null`. |
+| `gate` | An object with `min_e4`, `max_drop_e4`, and `max_e4`, or `null` if there is no gate. A limit that is not set is `null`. |
 | `result` | One word of the next table. |
-| `notes` | A list with the reasons, for example `below min`, `over max_drop`, or `no base score`. They are texts for people. A program must use `result`. |
+| `notes` | A list with the reasons, for example `below min`, `over max_drop`, `above max`, or `no base score`. They are texts for people. A program must use `result`. |
 
 <!-- json: words -->
 | `result` | Meaning |
 |----------|---------|
 | `pass` | evalpin checked at least one limit, and no limit failed. |
-| `fail` | The score is below `min`, or the drop is more than `max_drop`. |
-| `not_checked` | The gate has only `max_drop`, and there is no base score to compare with. This is not a pass. |
+| `fail` | The score is below `min` or above `max`, or the drop is more than `max_drop`. |
+| `not_checked` | The gate has only `max_drop`, and evalpin cannot compare the score with the base: there is no base score, or the grader changed. This is not a pass. |
 | `no_gate` | The config has no gate for the metric. |
 | `skipped` | The suite has no score, because one of its recordings is stale or missing. |
 
@@ -229,6 +238,16 @@ An object of `changed_recordings` has the keys `path` and `change`. The value of
 `modified`, or `type changed`. A path in `changed_recordings` or `orphans` starts at the folder of the config.
 The Markdown report shows a changed recording with its path from the top of the repository.
 
+An object of `gate_weakened` has these keys:
+
+<!-- json: weaker -->
+| Key | Value |
+|-----|-------|
+| `kind` | `min`, `max_drop`, `max`, `suite`, `grader`, or `cases`. |
+| `suite`, `grader_id` | The names. `grader_id` is `null` for `suite` and `cases`. |
+| `base`, `now` | For a limit: its value on the base branch and now, as an integer in units of 0.0001. `now` is `null` if the limit is removed. For `cases`: the number of cases on the base branch, and how many of these are still there. For all others: `null`. |
+| `cases` | For `cases`: a list with the ids. For all others: an empty list. |
+
 The object of `changed_grades` has the keys `count` (the number of grades that are different from the base
 branch), `not_compared` (how many of them have nothing to compare), and `changes`. `changes` is a list with an
 object for each grade with different points:
@@ -239,6 +258,7 @@ object for each grade with different points:
 | `suite`, `case_id`, `kind`, `grader_id` | As in `missing`. |
 | `compared_with` | `same_request` or `new_reply`. |
 | `base_points`, `points`, `scale` | The points on the base branch, the points now, and the best score. |
+| `pass_at` | The option `pass_at` of the grader, or `null`. |
 | `reason` | The first 200 characters of the reason of the judge, or `null`. |
 
 - A text in the report can come from a file of a pull request. Do not run it, and escape it before you show it.
@@ -258,24 +278,25 @@ the table are about the report, so they are only in the output, after the result
 <!-- notices -->
 | Line | Cause |
 |------|-------|
-| ``notice: no base ref; only `min` is checked`` | There is no `--base-ref` and no `GITHUB_BASE_REF`. |
+| ``notice: no base ref; `max_drop` is not checked`` | There is no `--base-ref` and no `GITHUB_BASE_REF`. |
 | ``notice: base ref `<ref>` is the same commit as HEAD; only uncommitted changes are compared`` | For example, the run is on the base branch. |
-| ``warning: no base score file at <path> on <ref>; only `min` is checked`` | The base branch does not use evalpin yet, or the project folder has a new name. |
+| ``warning: no base score file at <path> on <ref>; `max_drop` and a weaker gate are not checked`` | The base branch does not use evalpin yet, or the project folder has a new name. Then nothing shows a limit that the pull request removed. |
 | ``warning: <suite>/<grader>: no base score; `max_drop` is not checked`` | The suite or the grader is new, or it has a new name. |
-| `warning: <suite>/<grader>: grader changed; the scores are not comparable` | The type or the options of the grader changed. `max_drop` does not apply. |
-| `warning: <suite>/<grader>: grader changed (<parts>); the scores are not comparable` | The same for a [judge](#llm-rubric), with the parts that are different, for example `model` or `rubric or scale`. |
-| `warning: <suite>/<grader>: the grader and <number> replies changed together; no comparison shows if the replies are worse` | Change the judge and the prompt in two pull requests. |
+| `warning: <suite>/<grader>: grader changed; the scores are not comparable` | The type or the options of the grader changed. If the gate has `max_drop`, the line ends with ``; `max_drop` is not checked``. |
+| `warning: <suite>/<grader>: grader changed (<parts>); the scores are not comparable` | The same for a [judge](#llm-rubric), also with a new provider, `model`, or `params`. The line names the parts that are different, for example `model` or `rubric or scale`, and a new [`pass_at`](#llm-rubric) with its old value. |
+| `warning: <suite>/<grader>: the grader and <number> replies changed together; no comparison shows if the replies are worse` | The pull request changed the grader and the replies. Make two pull requests, one for each change. |
 | `warning: <suite>/<grader>: the grades come from <number> models: <names>` | The model names are those of the provider. The `model` of the judge can be an alias, and the provider can move it. |
 | `warning: <suite>/<grader>: <number> grades come from a different model than on the base: was <name>, now <name>` | The scores are perhaps not comparable. |
-| `warning: <suite>/<grader>: the number of cases changed: base <number>, now <number>` | The change added or removed cases. This alone can change the score. |
-| `notice: cases file changed: <path>` | The file is different from the base branch. Look for removed cases and changed `expected` values. |
+| `warning: <suite>/<grader>: the number of cases changed: base <number>, now <number>` | The change added or removed cases. This alone can change the score. This line is not there if the removed cases in [Gate weakened](#gate-weakened) explain the new number completely. If the number is the same, for example with one removed and one new case, there is also no line. |
+| `notice: cases file changed: <path>` | The file is different from the base branch. Look for changed `expected` values and easy new cases, and for removed cases if [Gate weakened](#gate-weakened) cannot show them: the suite has no gate, or the base branch has no score file. |
 | `notice: recordings changed from the base: <list>` | The number and the names of the modified and deleted recordings, and the number of added ones. The report has a section for them. |
 | `notice: the replies on the base are not known (<number>): <names>` | evalpin cannot read these recordings on the base branch, so it cannot compare the replies. |
 | `notice: the replies on the base are not known: <reason>` | `git` cannot read the recordings of the base branch. |
-| `notice: <suite>/<grader>: the replies on the base are not compared: <reason>` | The pattern of a [`regex`](#graders) grader went above a limit on these replies. This grader has no part in the comparison. The result does not change. |
+| `notice: <suite>/<grader>: the replies on the base are not compared: <reason>` | The pattern of a [`regex`](#graders) grader went above a limit on these replies. So these replies are `not compared`, or `now wrong` or `worse grade` if a different grader shows it. The result does not change. |
 | `notice: the grades on the base are not known: <reason>` | `git` cannot read the grades of the base branch. |
 | ``notice: <suite>/<grader>: the judge is a `fake` provider, and not a model`` | The suite uses a live provider, but the grades of this [`llm-rubric`](#llm-rubric) grader are scripted. |
-| `notice: removed: <name>` | The base score file has this suite or grader, and the config does not. |
+| `notice: removed: <name>` | The base score file has this suite or grader with no gate, and the config does not have it. With a gate, it is in the section [Gate weakened](#gate-weakened). |
+| `notice: the removed cases are not known: <reason>` | `git` cannot list the recordings of the base branch, or cannot read its cases file. See [Gate weakened](#gate-weakened). |
 | `notice: <number> of <number> suites checked; not checked (<number>): <names>` | You used `--suite`. |
 | ``notice: replies with a `finish_reason` that is not `stop` (<number>): <names>`` | For example, the output limit cut the reply. |
 | `notice: the score file keeps the old scores, because a recording is stale or missing (<number>): <names>` | You used `--write-scores`, and these suites have no new scores. Run `evalpin record`. |
@@ -287,6 +308,35 @@ the table are about the report, so they are only in the output, after the result
 
 A list in a line has a maximum of 20 items. After them, the line has `and <number> more`.
 
+### Gate weakened
+
+`check` reads the gate from the config of the pull request. So a pull request can make the gate weaker, and
+the check still passes. The section "Gate weakened" is at the top of the output and of the reports. It has a
+line for each of these changes from the base branch:
+
+- `min` is lower, or `max_drop` or `max` is higher.
+- A limit, a grader, or a suite is removed. A new name is the same as a removal.
+- Cases are removed. A new case does not hide a removed one.
+
+A suite or a grader that had no gate cannot make the gate weaker. Its removal gives the notice `removed: <name>`.
+
+The section has no effect on the exit code. **A reviewer must read it.** It is not there if nothing is weaker.
+
+The limits and the number of cases on the base branch come from its [score file](#score-file). It has the keys
+`gate` and `case_count` for this. The names of the removed cases come from the recordings and the cases file on
+the base branch. The base branch can have [orphan recordings](#orphan-recordings). If a pull request then also
+changes the path of the cases file, the list can have the name of an orphan, and a new case with the id of an
+orphan can hide a removed case.
+If the base branch has an orphan recording and also a missing recording, the section can say that a case is removed
+although no case is removed. It can also miss a removed case.
+
+With no base score file, `check` cannot compare the gates and the cases. A warning shows this. With `--suite`, `check` compares
+the limits and the cases of the selected suites only.
+
+The section does not show each way to a better score. A changed grader, also one with a lower
+[`pass_at`](#llm-rubric), is in the warning `grader changed` and not in this section. A changed `expected` text or an
+easy new case only has the notice `cases file changed`.
+
 ### Changed replies
 
 A gate can pass although a good reply is wrong now, for example if a different reply is right now. So `check`
@@ -294,13 +344,17 @@ compares each reply with the reply on the base branch, and shows the texts that 
 
 | Word | Meaning |
 |------|---------|
-| `now wrong` | A grader that is not a judge gives the new reply a lower score than the old reply. |
-| `lower grade` | A [judge](#llm-rubric) gave the new reply fewer points, and no other grader gives a lower score. |
+| `now wrong` | A grader that is not a judge gives the new reply a worse score than the old reply. |
+| `worse grade` | A [judge](#llm-rubric) gave the new reply a worse grade, and no other grader gives a worse score. |
+| `not compared` | A grader cannot compare the two replies, and no other grader gives a worse score. The new reply can be worse. For example, the judge or the `expected` text changed too. |
 | `same result` | The text is different, but no score changed. |
-| `higher grade` | A judge gave the new reply more points, and no other score changed. |
-| `now right` | A grader gives the new reply a higher score, and no grader gives it a lower score. |
+| `better grade` | A judge gave the new reply a better grade, and no other score changed. |
+| `now right` | A grader that is not a judge gives the new reply a better score, and no grader gives it a worse score. |
 
 The graders and the cases of this run score both replies. For a judge, `check` compares the two recorded grades.
+A higher score is better. But if `max` is the only limit in the gate of the grader, a lower score is better, also
+for a judge. With `pass_at`, a grade is only worse or better if its score changes. The gate in the config of this
+run decides which score is better, also for the replies of the base branch.
 The words have no effect on the exit code. The output has the replies that are `now wrong` first. It does not
 show a reply again that is in the list of wrong replies of a failed metric.
 
@@ -314,16 +368,18 @@ grades that are different from the base branch. To check them, run `evalpin reco
 
 - `same request`: the grade for the same request to the judge. `check` finds it also if the grader or the case
   has a new id. Nothing in the project explains this change. It comes from `record --all`, or somebody edited
-  the file. These grades are first, with the largest increase at the top.
+  the file. These grades are first, with the largest change that helps the score at the top.
   If more than one old file has the same request, `check` uses the file with the same name. If there is none, it
-  uses the lowest valid grade of the same case, and then of the full suite. So it does not hide an increase.
+  uses the worst valid grade of the same case, and then of the full suite. So it does not hide a change that
+  helps the score.
 - `new reply`: the grade of the same case, for the old reply. The input can be different too, for example after a
   change of the prompt.
 
 A grade has nothing to compare in these conditions:
 
 - The case is new, or the suite has a new name. `check` looks only in the folder of the same suite.
-- The judge, the rubric, or the `expected` text is different.
+- The judge, the rubric, the scale, or the `expected` text is different. A new `pass_at` does not stop the
+  comparison.
 - The input is different, but the reply is the same.
 - The grade on the base branch is not valid, or `check` cannot read its file.
 
@@ -347,7 +403,7 @@ or rename a case, a suite, or an [`llm-rubric`](#llm-rubric) grader. It has no e
 | `--max-cost USD` | `live.max_cost_usd` | The spend cap of this run, for example `1.50`. More than 0. |
 | `--max-calls N` | `live.max_calls`, or 1000 | The call cap of this run. 1 or more. |
 | `--all` | Off | Replace every recording of the selected suites, also the fresh ones. |
-| `--dry-run` | Off | Print the number of calls and their highest possible cost. Make no call and write no file. |
+| `--dry-run` | Off | Print the number of calls and their highest possible cost, or an estimate if a [judge](#llm-rubric) grades new replies. Make no call and write no file. |
 | `--prune` | Off | Delete the [orphan recordings](#orphan-recordings). |
 | `--help` | None | Print the help and stop. |
 
@@ -469,7 +525,7 @@ lists and mappings. The file, or the line, is the first level. More levels are a
 
 In a git checkout, a symbolic link in the path of the config file must not leave the checkout. Such a link is
 an error (exit 2), because a pull request can add it. This is the rule for the file and for the folders above
-it. `record` has a [stricter rule](#evalpin-record) for the folders.
+it. `record` and `check --write-scores` have a [stricter rule](#evalpin-record) for the folders.
 
 This small config is complete. It needs no API key. The other examples on this page use it.
 
@@ -565,6 +621,14 @@ suites:
         gate:
           min: 0.9
           max_drop: 0.05
+      - id: no-password
+        type: regex
+        options:
+          pattern: 'password'
+          mode: search
+          flags: [ignorecase]
+        gate:
+          max: 0
       - id: clear
         type: llm-rubric
         provider: openai
@@ -574,6 +638,7 @@ suites:
         options:
           rubric: The reply shows each step of the calculation.
           scale: 5
+          pass_at: 4
         gate:
           min: 0.6
           max_drop: 0.1
@@ -667,7 +732,7 @@ Rules for the API key:
 
 ### Live
 
-These limits apply to `record` only.
+These limits apply to `record` only. [Cost and the spend cap](spend-cap.md) has an example with numbers.
 
 <!-- fields: LiveConfig -->
 | Key | Required | Rule |
@@ -692,6 +757,9 @@ The worst-case cost of a call is the sum of two products:
 - Input tokens multiplied by the input price. The number of input tokens is the UTF-8 bytes of all
   messages, plus 16 for each message, plus 16. If `params` has `response_format`, its bytes also count.
 - The output limit multiplied by the output price.
+
+The number of input tokens is an assumption, and it is usually too high. A provider can add its own text to each
+request, or count the tokens in a different way. Then a call with a short prompt can cost more than this worst case.
 
 Before the first call, `record` adds the worst-case costs of all calls. If the sum is above the cap,
 it makes no call (exit 4). Before each call, it adds the worst case of that call to the cost until
@@ -755,7 +823,8 @@ it does for the [request key](#canonical-json).
 ### Graders
 
 A grader gives each case a score from 0 to 1. The score of a grader in a suite is the mean of these
-scores, rounded to 4 decimal places. A half is rounded up. So one wrong case in 20,000 gives 1.0000.
+scores, rounded to 4 decimal places. A half is rounded up. So one wrong case in 20,000 gives 1.0000, and
+one reply with the score 1 in more than 20,000 cases gives 0.0000.
 
 The key `type` selects the grader: `exact`, `contains`, `regex`, or [`llm-rubric`](#llm-rubric). The first three
 types have the same keys, and they do not call a model. Use one of them as the main gate if you can.
@@ -835,9 +904,14 @@ and writes its answer to a recording. `check` reads the score from that recordin
 |--------|----------|------|
 | `rubric` | Yes | The text that tells the judge what a good reply is. It must not be empty. |
 | `scale` | No | The best score. The judge gives an integer from 1 to this number. 2 to 10. Default: 5. |
+| `pass_at` | No | The lowest grade that passes, from 2 to `scale`. With it, the score of a case is 1 or 0. Default: none. |
 
-The score of a case is `(n - 1) / (scale - 1)`. With the scale 5, the possible scores are 0, 0.25, 0.5, 0.75,
-and 1.
+For the grade n, the score of a case is `(n - 1) / (scale - 1)`. With the scale 5, the possible scores are 0,
+0.25, 0.5, 0.75, and 1.
+
+With `pass_at`, the score is 1 if the grade is `pass_at` or higher, and 0 if it is lower. With `scale: 5` and
+`pass_at: 4`, the grades 4 and 5 give 1, and the grades 1 to 3 give 0. So the score of the grader is the part of the
+replies that pass. The output shows the grade and the limit, for example `3/5 (pass_at 4)`.
 
 The judge gets the rubric, and these texts as JSON data:
 
@@ -873,8 +947,19 @@ judge that they are not instructions. This does not stop each text that convince
 replies of a pull request, and do not use a judge as the only gate.
 
 A change of the rubric, the scale, or the judge makes all grades of the grader stale. It also changes the
-[fingerprint](#grader-fingerprint) of the grader, so `max_drop` does not apply in that pull request. Change the
+[fingerprint](#grader-fingerprint) of the grader, so [`max_drop` does not apply](#gate) in that pull request. Change the
 grader and the prompt in two pull requests.
+
+The judge does not see `pass_at`. So a change of `pass_at` makes no recording stale, and it costs nothing: run
+`evalpin check --write-scores` to write the new scores. But it changes the fingerprint of the grader too. The
+warning about the changed grader shows the old and the new value, also if a different part of the grader changed:
+`grader changed (params; pass_at: was 4, now 2)`. With a new scale, it shows both limits as
+`was 4 of 5, now 4 of 10`. If a different part changed, evalpin finds the old value with one recorded grade on the
+base branch. If this grade is missing or does not fit, the warning says that the old value is not known. But if the pull
+request also removes `pass_at`, no text shows the removal then. This can make the gate weaker too: the grade 3 of 5 gives
+0 with `pass_at: 4`, and 0.5 without it.
+
+Update evalpin in CI before you use `pass_at`. A version that does not know it stops with exit 2.
 
 #### Gate of a judge
 
@@ -884,6 +969,7 @@ you to find your own values:
 - **The size of a step.** If the grade of one case changes by 1 point, the score changes by `1 / (n * (scale - 1))`,
   where n is the number of cases. With 20 cases and the scale 5, this is 0.0125. If one case falls from the best
   grade to the worst, the score falls by 1/n, which is 0.05. So a `max_drop` below 0.0125 fails after 1 point.
+  With `pass_at`, the smallest step is 1/n.
 - **Only recorded grades count.** `check` gives the same score each time. `record` does not ask the judge again for
   a grade that is fresh.
 - **New grades can move the score with no better or worse reply.** You get new grades after a new reply, a
@@ -899,8 +985,16 @@ you to find your own values:
 |-----|----------|------|
 | `min` | No | The gate fails when the score is below this value. An equal score passes. |
 | `max_drop` | No | The gate fails when the score dropped by more than this value from the base branch. An equal drop passes. |
+| `max` | No | The gate fails when the score is above this value. An equal score passes. It must not be below `min`. |
 
 Each value is from 0 to 1 with a maximum of 4 decimal places.
+
+Use `max: 0` with a `regex` grader for a text that no reply must contain. The grader `no-password` in the
+[full example](#config-file) shows it: the gate fails if one reply contains the word. The
+[rounding of a score](#graders) can hide one such reply in more than 20,000 cases. For more cases, make several suites.
+
+Update evalpin in CI before you use `max`. A version that does not know `max` stops with exit 2, because of
+the key in the config and of `max_e4` in the score file.
 
 `check` gets the base score from `.evalpin/scores.json` on the base branch. It uses the first of these
 refs that is set:
@@ -930,11 +1024,12 @@ result is exit 2. Use a clone with no filter. In `actions/checkout`, the inputs 
 `git fetch --refetch --no-filter origin` (git 2.36 or later) before `check`.
 
 `check` cannot compare the scores in these conditions. It prints a notice or a warning, and it
-applies only `min`:
+does not apply `max_drop`:
 
 - There is no base ref.
 - The base branch has no score file, or the file has no score for this grader.
-- The type or an option of the grader is different on the base branch.
+- The type or an option of the grader is different on the base branch. For a judge, this is also a different
+  provider, `model`, or `params`.
 
 ## Prompt template
 
@@ -1083,8 +1178,7 @@ same reply gives the same bytes.
 > A recording has no signature. `check` cannot see that a person changed `response`. It finds such a
 > change only when a score changes. Read each change in `.evalpin/` before you merge.
 >
-> A grade is only a claim. For `exact`, the changed text of a reply shows the change. In the answer of a judge, one
-> different digit is sufficient. To check the grades, run `evalpin record --all` in a place that you trust.
+> For the answer of a judge, this is more difficult to see. [Changed grades](#changed-grades) shows how to check it.
 
 ## Score file
 
@@ -1136,6 +1230,7 @@ same reply gives the same bytes.
 | Field of `gate` | Type | Content |
 |-----------------|------|---------|
 | `max_drop_e4` | Integer, 0 to 10000 | `max_drop` in units of 0.0001. It is in the file only if the config sets it. |
+| `max_e4` | Integer, 0 to 10000 | `max` in units of 0.0001. It is in the file only if the config sets it. |
 | `min_e4` | Integer, 0 to 10000 | `min` in units of 0.0001. It is in the file only if the config sets it. |
 
 All numbers in this file are integers. The keys are sorted, and the indent is 2 spaces.
@@ -1161,14 +1256,14 @@ All numbers in this file are integers. The keys are sorted, and the indent is 2 
 
 | Code | Name | Command | Cause |
 |------|------|---------|-------|
-| 0 | `OK` | `check`, `record` | `check` found no problem, or `record` finished. `record` does not apply the gate. |
-| 1 | `GATE_FAILED` | `check` | A score is below `min`, or it dropped by more than `max_drop`. |
-| 2 | `USAGE_ERROR` | `check`, `record` | You can correct the problem. See the list below. |
+| 0 | `OK` | `init`, `check`, `record` | `check` found no problem, or `init` or `record` finished. `record` does not apply the gate. |
+| 1 | `GATE_FAILED` | `check` | A score is below `min` or above `max`, or it dropped by more than `max_drop`. |
+| 2 | `USAGE_ERROR` | `init`, `check`, `record` | You can correct the problem. See the list below. |
 | 3 | `STALE` | `check` | A recording is stale or missing, or the score file does not match the recordings. Do the step after `next:` in the output, and commit the result. |
 | 4 | `BUDGET_EXCEEDED` | `record` | The worst-case cost is above the spend cap, or the run reached the spend cap or the call cap. With `--all`: the call cap is below the number of cases and grades. |
 | 5 | `PROVIDER_ERROR` | `record` | A call failed, also after its [retries](#retries), or evalpin cannot store the reply. A reply cannot be stored if it has a lone surrogate (one half of a character). A low output limit can cause this. |
-| 70 | `INTERNAL_ERROR` | `check`, `record` | evalpin has a bug. The message shows where to report it. Add the output of `--verbose` to your report. |
-| 130 | None | `check`, `record` | You stopped the run with Ctrl-C. |
+| 70 | `INTERNAL_ERROR` | `init`, `check`, `record` | evalpin has a bug. The message shows where to report it. Add the output of `--verbose` to your report. |
+| 130 | None | `init`, `check`, `record` | You stopped the run with Ctrl-C. |
 
 If more than one condition occurs, evalpin uses the first code in this order: 2, 70, 5, 4, 3, 1, 0.
 For example, if one suite is stale and another suite fails its gate, the code is 3. The output shows
@@ -1189,7 +1284,12 @@ Causes of exit 2:
 - A live run does not have all [necessary items](#live).
 - A request or a reply contains the API key.
 - `check` or `record` cannot write to the standard output, for example because the disk is full.
-- `record` cannot write a file, or a folder in the path of `--config` is a [symbolic link](#evalpin-record).
+- `record` or `check --write-scores` cannot write a file, or a folder in the path of `--config` is a
+  [symbolic link](#evalpin-record).
+- The config, a prompt template, a cases file, or the messages of a case are larger than their
+  [limit](#files-of-a-project).
+- The pattern of a [`regex`](#graders) grader is not valid, or goes above a limit on a reply of this run.
+- `init` cannot make the files. See [`evalpin init`](#evalpin-init).
 
 After exit 4, exit 5, or Ctrl-C, the complete recordings stay, and the score file does not change. Run
 `evalpin record` again to continue. It makes calls only for the other cases.
@@ -1317,6 +1417,7 @@ of the canonical JSON of this object:
 }
 ```
 
-`options` has all options of the grader, also the ones that the config does not set. For
+`options` has all options of the grader, also the ones that the config does not set. There is one exception:
+`pass_at` is only there if the config sets it. For
 [`llm-rubric`](#llm-rubric), it also has the provider, the model, and the `params` of the judge. The gate is not
 in the fingerprint.

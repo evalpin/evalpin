@@ -74,6 +74,11 @@ docs = [
   "sphinxcontrib-mermaid>=1.0.0",
 ]
 
+# Mutation tests, one time each week: mutation.yml
+mutation = [
+  "mutmut>=3.10.0",
+]
+
 [tool.uv]
 # An editable install has a copy of the example. So a change of the example builds it again.
 cache-keys = [{ file = "pyproject.toml" }, { file = "examples/quickstart/**/*" }]
@@ -168,4 +173,44 @@ exclude_also = [
   "raise NotImplementedError",
   'if __name__ == "__main__":',
   "@(abc\\.)?abstractmethod",
+]
+
+# ---------------------------------------------------------------- mutmut
+[tool.mutmut]
+source_paths = ["src/"]
+# The modules that decide the key, the score, and the exit code. The other modules mostly make text.
+# The groups in .github/workflows/mutation.yml have the same modules.
+only_mutate = [
+  "src/evalpin/baseref.py", "src/evalpin/check_result.py", "src/evalpin/config.py",
+  "src/evalpin/errors.py", "src/evalpin/grade_changes.py",
+  "src/evalpin/graders/deterministic.py", "src/evalpin/graders/rubric.py", "src/evalpin/keys.py",
+  "src/evalpin/ledger.py", "src/evalpin/messages.py", "src/evalpin/recordings.py",
+  "src/evalpin/render.py", "src/evalpin/run_check.py", "src/evalpin/run_record.py",
+  "src/evalpin/scorefile.py", "src/evalpin/scoring.py", "src/evalpin/stale.py",
+  "src/evalpin/strict_json.py", "src/evalpin/urls.py", "src/evalpin/weaker_gate.py",
+]
+also_copy = ["examples", "docs", "README.md"]
+# "string.wrap" already changes each text.
+disable_mutation_types = ["string.lower", "string.upper"]
+# These integration tests call check or record in the process of the test, so they see the faults. Others do that too,
+# but they test a page of the docs, a server, or a stop, and they would only add time.
+pytest_add_cli_args_test_selection = [
+  "tests/unit",
+  "tests/integration/test_check.py",
+  "tests/integration/test_check_base.py",
+  "tests/integration/test_check_notes.py",
+  "tests/integration/test_check_param_order.py",
+  "tests/integration/test_check_partial_clone.py",
+  "tests/integration/test_check_replies.py",
+  "tests/integration/test_check_report.py",
+  "tests/integration/test_gate_weakened.py",
+  "tests/integration/test_max_gate.py",
+  "tests/integration/test_record_prune.py",
+  "tests/integration/test_regex_check.py",
+  "tests/integration/test_rubric_changes.py",
+  "tests/integration/test_rubric_check.py",
+  "tests/integration/test_rubric_record.py",
+  "tests/integration/test_spend_cap_page.py",
+  "tests/integration/test_write_scores.py",
+  "--deselect=tests/unit/test_errors.py::test_errors_imports_only_standard_library", # mutmut adds an import
 ]
