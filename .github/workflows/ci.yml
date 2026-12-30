@@ -128,7 +128,7 @@ jobs:
       - run: >-
           uv run --locked --extra ui pytest tests/unit/test_import_rules.py tests/integration/test_import_isolation.py
           tests/integration/test_ui_start.py tests/integration/test_ui_screen.py
-          tests/integration/test_ui_money.py
+          tests/integration/test_ui_money.py tests/integration/test_terminal_app_page.py
 
   example-check:
     # Installs the tool from the commit, as a user does. Then it runs the exact quickstart
