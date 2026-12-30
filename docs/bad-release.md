@@ -78,7 +78,8 @@ Then see if PyPI has the bad version. The result is `200` if it does, and `404` 
 curl -s -o /dev/null -w '%{http_code}\n' "https://pypi.org/pypi/evalpin/$BAD/json"
 ```
 
-If the result is `404`, no user has this version. Continue with step 4.
+If the result is `404`, PyPI gives this version to nobody. But a user of the Action can have its commit SHA. So write
+only the issue of step 3, and then continue with step 4.
 
 ### 2. Yank the version
 
@@ -123,8 +124,9 @@ gh issue pin <number>
 ### 4. Publish the new version
 
 **Security flaw:** Do not open a usual pull request for the correction. Make the correction and its test in the private
-fork of the advisory. The merge makes both public. So prepare the change of item 2 on your computer before the merge,
-and then do all items without a pause. Publish the advisory when the new version is on PyPI.
+fork of the advisory. CI does not run there, so run all tests on your computer before the merge. The merge makes the
+correction and the test public. So prepare the change of item 2 on your computer before the merge, and then do all
+items without a pause. Publish the advisory when the new version is on PyPI.
 
 1. Merge a pull request with the correction. It has a test that fails without the correction.
 2. Merge a second pull request with the new version. Change the version in `pyproject.toml`, `uv.lock`, the README,
