@@ -1,6 +1,6 @@
 # ADR-0014: A terminal app as an extra, with Textual
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-28
 
 ## Context
