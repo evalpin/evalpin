@@ -299,6 +299,8 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.15"
+          working-directory: ${{ runner.temp }}
+          enable-cache: false
       - run: uvx evalpin==0.1.0 check
 ```
 

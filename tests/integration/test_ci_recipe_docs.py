@@ -161,6 +161,15 @@ def test_workflow_has_pins_and_no_dangerous_trigger(name: str) -> None:
     assert len(jobs_with_secret) == (name == "live-refresh")
 
 
+@pytest.mark.parametrize("page", ["README.md", "docs/ci-recipe.md"])
+def test_each_setup_uv_step_has_the_same_folder_and_no_cache(page: str) -> None:
+    text = (ROOT / page).read_text(encoding="utf-8")
+    steps = re.findall(r"uses: astral-sh/setup-uv@.*\n +with:\n((?: {10}.*\n)+)", text)
+    assert len(steps) == text.count("uses: astral-sh/setup-uv@")
+    for line in ("working-directory: ${{ runner.temp }}\n", "enable-cache: false\n"):
+        assert all(line in step for step in steps)
+
+
 def test_the_readme_has_the_check_job_of_the_page() -> None:
     assert workflows()["readme"] == workflows()["check"]
 
