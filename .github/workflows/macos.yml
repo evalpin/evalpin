@@ -57,5 +57,7 @@ jobs:
         if: ${{ !cancelled() }}
       - run: uv run --locked --extra ui python -c "import evalpin.ui.screen"
         if: ${{ !cancelled() }}
-      - run: uv run --locked --extra ui pytest tests/integration/test_ui_start.py tests/integration/test_ui_screen.py
+      - run: >-
+          uv run --locked --extra ui pytest tests/integration/test_ui_start.py tests/integration/test_ui_screen.py
+          tests/integration/test_terminal_app_page.py
         if: ${{ !cancelled() }}
