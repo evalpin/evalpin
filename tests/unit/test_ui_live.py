@@ -136,6 +136,12 @@ def waits(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     return found
 
 
+@pytest.fixture
+def quick_look(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let a question look 6 times in 0.3 seconds if the app is still there."""
+    monkeypatch.setattr("evalpin.ui.live._LOOK_S", 0.05)
+
+
 def project(
     root: Path, server: Server, *, cap: str = "1", retries: int = 0, judge: bool = False
 ) -> Path:
@@ -224,6 +230,7 @@ def test_the_question_has_the_calls_the_cost_and_the_host(tmp_path: Path, server
     screen.end()
 
 
+@pytest.mark.usefixtures("quick_look")
 def test_with_no_answer_or_a_no_there_is_no_call_and_no_file(
     tmp_path: Path, server: Server
 ) -> None:
@@ -231,7 +238,7 @@ def test_with_no_answer_or_a_no_there_is_no_call_and_no_file(
     before = files(tmp_path)
     screen = Screen(config)
     screen.until(RunState.ASKS)
-    assert not screen.run.wait(1.2)  # it waits, and it does not go on
+    assert not screen.run.wait(0.3)  # it waits, and it does not go on
     assert server.calls == []
     screen.run.answer(yes=False)
     screen.run.answer(yes=True)  # only the first answer counts
@@ -265,6 +272,7 @@ def test_a_yes_makes_the_calls_and_the_files_of_the_command(tmp_path: Path, serv
     assert files(tmp_path / "app") == files(tmp_path / "command")
 
 
+@pytest.mark.usefixtures("quick_look")
 def test_an_answer_before_the_question_does_not_count(tmp_path: Path, server: Server) -> None:
     config = project(tmp_path, server)
     run = LiveRun(
@@ -276,7 +284,7 @@ def test_an_answer_before_the_question_does_not_count(tmp_path: Path, server: Se
     )
     run.answer(yes=True)
     run.start()
-    assert not run.wait(1.2)
+    assert not run.wait(0.3)
     assert run.status.state is RunState.ASKS
     run.close()
     assert run.wait(TIME_S)
