@@ -107,14 +107,14 @@ class WrongReply:
     """A wrong reply of a metric that fails. ``now_wrong``: it was right on the base.
 
     ``expected`` is ``None`` if no grader that compares with it failed. ``rules`` says what is wrong
-    for a ``regex`` grader.
+    for the ``regex`` graders: it maps each text to the ids of its graders.
     """
 
     label: str
     reply: Reply
     now_wrong: bool
     expected: str | None = None
-    rules: tuple[str, ...] = ()
+    rules: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -388,12 +388,15 @@ class CheckResult:
                 for case_id in self.wrong_cases(item):
                     label, reply = f"{suite.name}/{case_id}", suite.replies[case_id]
                     old = found.get(label, WrongReply(label, reply, now_wrong=False))
+                    rules = dict(old.rules)
+                    if rule:
+                        rules[rule] = (*rules.get(rule, ()), item.metric.grader_id)
                     found[label] = WrongReply(
                         label,
                         reply,
                         old.now_wrong or case_id in lost,
                         old.expected if rule else reply.expected,
-                        tuple(dict.fromkeys((*old.rules, rule))) if rule else old.rules,
+                        rules,
                     )
         return tuple(sorted(found.values(), key=lambda item: not item.now_wrong))
 
