@@ -198,6 +198,7 @@ pytest_add_cli_args_test_selection = [
   "tests/unit",
   "tests/integration/test_check.py",
   "tests/integration/test_check_base.py",
+  "tests/integration/test_check_cases.py",
   "tests/integration/test_check_notes.py",
   "tests/integration/test_check_param_order.py",
   "tests/integration/test_check_partial_clone.py",
