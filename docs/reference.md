@@ -506,7 +506,8 @@ have. Install the extra `ui`. These commands also update an older evalpin:
   not a terminal (exit 2). A terminal with `TERM=dumb` cannot show the app, so this is exit 2 too.
 - In the app, `Ctrl-C` does not stop evalpin. Press `q`.
 - The app shows `***` in place of each API key of the config that is in the environment. `check` loads no key, so it
-  cannot do this. A short key, such as `x` for a local server, also hides the same letters in a reply.
+  cannot do this. A short key, such as `x` for a local server, also hides the same letters in a reply. If a key has
+  a space or a line break, each part of it is hidden, so a short part can hide a normal word.
 
 ## Files of a project
 
