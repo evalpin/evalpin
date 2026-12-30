@@ -37,6 +37,7 @@ _MARGIN = 2
 _PATIENCE = 2.0  # seconds for the app to close after a signal
 _LEAST = (60, 16)  # the smallest window for the list and the details
 _BESIDE = 90  # from this width, the details are at the right side of the list
+_LOW = 20  # with fewer rows, the scores, the notes, and the details are shorter
 _LIST = 34
 _GAP = 3
 _WIDEST = 100  # a longer row of a text is hard to read
@@ -156,6 +157,7 @@ class ResultApp(App[None]):
     #list {{ height: auto; max-height: 40%; margin: 0 0 1 0; }}
     #text {{ height: 1fr; }}
     #keys {{ height: 1; margin: 1 0 0 0; }}
+    .low #notes {{ margin-top: 0; }}
     .beside #body {{ layout: horizontal; }}
     .beside #list {{ width: {_LIST}; height: 1fr; max-height: 100%; margin: 0 {_GAP} 0 0; }}
     .beside #text {{ width: 1fr; }}
@@ -203,7 +205,8 @@ class ResultApp(App[None]):
         self.window = window
         width, height = self._width, window.height
         self.screen.set_class(window.width >= _BESIDE, "beside")
-        most_scores, most_notes = (2, 1) if height < 20 else (4, 2) if height < 30 else (6, 3)
+        self.screen.set_class(height < _LOW, "low")
+        most_scores, most_notes = (2, 1) if height < _LOW else (4, 2) if height < 30 else (6, 3)
         notes = self.view.notes(width - _MARGIN, max(most_notes, 2))[:most_notes]
         self._write("head", [self.view.head(width)])
         self._write("scores", self.view.scores(width - _MARGIN, most_scores))
@@ -219,21 +222,21 @@ class ResultApp(App[None]):
         return self.window.width < _LEAST[0] or self.window.height < _LEAST[1]
 
     @property
-    def _closed(self) -> bool:
+    def _covered(self) -> bool:
         """Say if the list, the scores, and the notes are not on the screen."""
         return bool(self.page) or self._too_small
 
     def _write(self, name: str, rows: list[Text]) -> None:
         part = self.query_one(f"#{name}", Static)
         part.update(Text("\n").join(rows))
-        part.display = bool(rows) and not (name in ("scores", "notes") and self._closed)
+        part.display = bool(rows) and not (name in ("scores", "notes") and self._covered)
 
     def _draw_body(self) -> None:
         """Write the parts that change with the selection."""
         beside = self.window.width >= _BESIDE
         list_width = _LIST if beside else self._width
         text_width = self._width
-        if beside and not self._closed:
+        if beside and not self._covered:
             text_width -= _LIST + _GAP
         chosen = self.places[self.place] if self.places else None
         keep = (0, 0)
@@ -247,9 +250,11 @@ class ResultApp(App[None]):
             return self.view.line(row, list_width, selected=number == chosen)
 
         items = self.query_one(ItemList)
-        items.display = bool(self.items) and not self._closed
+        items.display = bool(self.items) and not self._covered
         items.show(len(self.items), line, keep)
         rows = self._text(min(text_width, _WIDEST))
+        if self.window.height < _LOW:
+            rows = [row for row in rows if row.plain]
         self.query_one(Details).show(len(rows), rows.__getitem__)
         self._write("keys", [self._keys_row()])
 
@@ -278,10 +283,10 @@ class ResultApp(App[None]):
         elif self.page:
             keys = [("↑↓", "scroll"), ("esc", "back"), ("q", "quit")]
         parts = [Text.assemble((key, _KEY), " ", (what, SOFT)) for key, what in keys]
-        row = Text("   ").join(parts)
+        row = Text("  ").join(parts)
         place = f"{self.place + 1} of {len(self.places)}"
         room = self._width - row.cell_len - len(place)
-        if self.places and not self._closed and room >= _GAP:
+        if self.places and not self._covered and room > 1:
             row.append(" " * room).append(place, SOFT)
         row.truncate(self._width, overflow="ellipsis")
         return row

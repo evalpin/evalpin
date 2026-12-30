@@ -172,13 +172,13 @@ def test_each_part_is_on_the_screen(project: Path, size: tuple[int, int]) -> Non
 
 
 def test_a_small_window_shows_two_scores_and_the_first_note() -> None:
-    app = ResultApp(made_up(3, notes=4, suites=4))
-    small, large = (after_keys(app, size=(60, rows))[0] for rows in (16, 40))
-    assert small.count("needs 0.9000") == 1
+    result = made_up(3, notes=4, suites=4)
+    small, large = (after_keys(ResultApp(result), size=(60, rows))[0] for rows in (16, 40))
+    assert small.count("/exact  0.0000") == 1
     assert "and 3 more, 3 FAIL" in small
     assert "warning 1" in small
     assert "warning 2" not in small
-    assert large.count("needs 0.9000") == 4
+    assert large.count("/exact  0.0000") == 4
     assert "warning 2" in large
     assert "and 2 more" in large
 
@@ -188,14 +188,14 @@ def test_a_window_that_is_too_small_says_so(size: tuple[int, int]) -> None:
     app = ResultApp(made_up(3))
 
     async def use(pilot: Any) -> tuple[str, str]:
-        await pilot.press("down", "space", "n", "escape", "question_mark", "escape")
+        await pilot.press("down", "space", "n", "escape", "question_mark", "escape", "home")
         before = text_of(app)
         await pilot.resize_terminal(60, 16)
         await pilot.pause()
         return before, text_of(app)
 
     before, after = with_pilot(app, use, size)
-    assert "›" not in before  # noqa: RUF001
+    assert "s1/c-" not in before
     if size[0] > 50:
         assert "The window is too small. The app needs 60 columns" in before
     assert selected(after) == "s1/c-1"
@@ -263,7 +263,7 @@ def test_the_help_and_the_notes_open_and_close() -> None:
     assert "›" not in text  # noqa: RUF001
     assert back == again == last == first
     assert "warning 9" not in first
-    assert notes.count("needs 0.9000") == 9
+    assert notes.count("/exact  0.0000") == 9
     for n in range(1, 10):
         assert f"warning {n}" in notes
     assert "next" in notes
@@ -314,8 +314,8 @@ def test_the_mouse_selects_a_case_and_scrolls() -> None:
     assert selected(third) == "s1/c-3"
     assert title == third
     assert selected(wheel) == selected(text) == "s1/c-4"
-    assert "line 1 of" in wheel
-    assert "line 1 of" not in text
+    first = next(line for line in wheel.split("\n") if "4 of 200" not in line and "input 4" in line)
+    assert first not in text
     assert selected(far) == f"s1/c-{200 - int(height) + 1}"
 
 
@@ -337,6 +337,7 @@ def test_a_new_size_keeps_the_selection_and_the_page() -> None:
     *shown, text = with_pilot(app, use)
     for part in shown:
         assert selected(part) == "s1/c-31"
+        assert "31 of 50" in part
         assert "expected  text 31" in part
     assert "Marks" in text
 
@@ -389,7 +390,7 @@ def test_a_text_of_the_project_is_not_markup_and_has_no_control_character(projec
     rows = [json.loads(line) for line in path.read_text("utf-8").splitlines()]
     rows[-1]["expected"] = hostile
     path.write_text("".join(json.dumps(row) + "\n" for row in rows), "utf-8")
-    shown = with_pilot(app := ResultApp(result_of(project)), lambda _pilot: _text(app))
+    shown = with_pilot(app := ResultApp(result_of(project)), lambda _pilot: _text(app), (140, 30))
     assert "[@click=app.quit]x[/] [red]y[/red] \\u001b]0;title\\u0007" in shown
     assert "\x1b" not in shown
 
@@ -450,13 +451,11 @@ class Terminal:
     """A real process in a terminal of 30 x 100. ``text`` is all output until now."""
 
     def __init__(self, project: Path, *command: str, **more: str) -> None:
-        import fcntl
         import pty
-        import struct
         import termios
 
         self.parent, self.child = pty.openpty()
-        fcntl.ioctl(self.child, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
+        self.resize(100, 30)
         self.before = termios.tcgetattr(self.child)
         keep = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "LANG", "PYTHONPATH")}
         env = keep | {"PYTHONUTF8": "1", "TERM": "xterm-256color"} | more
@@ -470,6 +469,13 @@ class Terminal:
         )
         os.set_blocking(self.parent, False)
         self.text = ""
+
+    def resize(self, columns: int, rows: int) -> None:
+        import fcntl
+        import struct
+        import termios
+
+        fcntl.ioctl(self.child, termios.TIOCSWINSZ, struct.pack("HHHH", rows, columns, 0, 0))
 
     def read(self) -> str:
         with_more = True
@@ -548,6 +554,26 @@ def test_a_key_closes_the_app_with_exit_0_for_a_result_that_fails(
     assert app.end() == 0
     assert app.after == ""
     assert {path: path.read_bytes() for path in project.rglob("*") if path.is_file()} == before
+
+
+@posix
+def test_the_keys_and_a_new_size_work_in_a_terminal(terminal: Callable[..., Terminal]) -> None:
+    import signal
+
+    app = terminal("-m", "evalpin", "ui")
+    app.shows("reply     Venus")
+    steps = (("?", "Show this help."), ("\x1b", "1 of 1"), ("n", "esc back"), ("n", "1 of 1"))
+    for keys, text in steps:
+        app.text = ""
+        app.press(keys)
+        app.shows(text)
+    for size, text in (((50, 10), "too small"), ((60, 16), "reply     Venus")):
+        app.text = ""
+        app.resize(*size)
+        app.process.send_signal(signal.SIGWINCH)
+        app.shows(text)
+    app.press("q")
+    assert app.end() == 0
 
 
 @posix
