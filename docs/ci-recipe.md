@@ -39,7 +39,7 @@ jobs:
           version: "0.13.15"
           working-directory: ${{ runner.temp }}
           enable-cache: false
-      - run: uvx evalpin==0.1.0 check
+      - run: uvx evalpin==0.2.0 check
 ```
 
 - `fetch-depth: 0` gets the base branch. `max_drop` and the list of changed recordings need it.
@@ -54,8 +54,8 @@ GitHub skips the workflow, a required check stays in the state "Pending".
 ### The GitHub Action
 
 The repository of evalpin is also a GitHub Action. It does the steps of the job above after the checkout: it
-installs `uv` and evalpin, gets the base branch, and runs `evalpin check`. The first release after 0.1.0
-contains it. Until then, use the job above.
+installs `uv` and evalpin, gets the base branch, and runs `evalpin check`. Version 0.2.0 is the first
+release that contains it.
 
 ```yaml
     steps:
@@ -89,7 +89,7 @@ To keep the report as a file, replace the last step with these two steps:
 
 <!-- steps: report -->
 ```yaml
-      - run: uvx evalpin==0.1.0 check --report-md evalpin-report.md
+      - run: uvx evalpin==0.2.0 check --report-md evalpin-report.md
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -135,7 +135,7 @@ yourself. Make two changes in the workflow:
    ```yaml
          - env:
              QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
-           run: uvx evalpin==0.1.0 check ${QUEUE_BASE:+--base-ref "$QUEUE_BASE"}
+           run: uvx evalpin==0.2.0 check ${QUEUE_BASE:+--base-ref "$QUEUE_BASE"}
    ```
 
 In a pull request, `QUEUE_BASE` is empty, and `check` uses `GITHUB_BASE_REF`. The same rule applies to
@@ -188,7 +188,7 @@ CAUTION: `evalpin record` uses your API key and your money with the config of th
 2. Install evalpin. Do this before you get the pull request:
 
    ```bash
-   uv tool install evalpin==0.1.0
+   uv tool install evalpin==0.2.0
    ```
 
 3. Get the pull request. In this example, it has the number 123 and the base branch `main`:
@@ -250,7 +250,7 @@ does not call the model for a fresh recording, so the workflow deletes the recor
 3. Add the API key as a secret of this environment, not of the repository. The workflow below uses the
    name `OPENAI_API_KEY`. The name must be the value of `api_key_env` in `evalpin.yaml`. If the suite has a
    [judge](reference.md#llm-rubric) with a different provider, add the key of that provider in the same way. Add
-   it also to `env` of the step `Record the suite again`. Version 0.1.0 does not have this grader.
+   it also to `env` of the step `Record the suite again`.
 4. Use a key that is only for this workflow. Set a spend limit for it in the account of your provider.
 
 The rule for `main` is important. Without it, each person who can push a branch can change the workflow
@@ -292,7 +292,7 @@ jobs:
           working-directory: ${{ runner.temp }}
           enable-cache: false
       - name: Install evalpin, with no secret in this step
-        run: uv tool install evalpin==0.1.0
+        run: uv tool install evalpin==0.2.0
       - name: Record the suite again
         env:
           SUITE: ${{ inputs.suite }}

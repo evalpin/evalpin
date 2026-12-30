@@ -4,9 +4,7 @@ A gate is the pass or fail decision for the score of one grader in one suite. Th
 and it shows what to do if a gate fails. The exact rules are in the [reference](reference.md#gate). CI runs the examples
 of this page and compares their output.
 
-> Version 0.1.0 of evalpin does not have `evalpin init`, `max`, `check --write-scores`, `record --all`, the graders
-> `regex` and `llm-rubric`, and the section "Gate weakened". Its output is different. The page describes the `main`
-> branch.
+> This page needs evalpin 0.2.0 or newer. `evalpin --version` shows your version.
 
 ## The three limits
 

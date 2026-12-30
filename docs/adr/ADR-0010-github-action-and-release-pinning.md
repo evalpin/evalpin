@@ -68,8 +68,9 @@ Bad:
 - Comments on the pull request ([#66](https://github.com/evalpin/evalpin/issues/66)) are planned.
 - Added on 2026-12-30: `check` can write a JSON report with `--report-json`
   ([#61](https://github.com/evalpin/evalpin/issues/61)).
-- Added on 2026-12-26: the Action is in the repository ([#30](https://github.com/evalpin/evalpin/issues/30)), and the first release
-  after 0.1.0 contains it. The docs still have the three steps, for users who do not want one more component.
+- Added on 2026-12-26: the Action is in the repository ([#30](https://github.com/evalpin/evalpin/issues/30)), and version
+  0.2.0 is the first release that contains it. The docs still have the three steps, for users who do not want one
+  more component.
 - Added on 2026-12-26: decision 7 is different in one point. If the user gives no version, the Action installs the
   code of its own commit. So the SHA of the Action also gives the exact code of evalpin.
 - Added on 2026-12-26: with the Action, a pull request does not need `fetch-depth: 0`. A merge queue needs it, and
