@@ -356,10 +356,10 @@ def test_the_first_thing_to_do_depends_on_the_cause(
 
 
 def test_the_next_step_has_each_thing_to_do_one_time() -> None:
-    last = "You can also change the rubric, or remove the case."
+    last = "You can also remove the case, or change the rubric."
     assert grade_fix([READ, "", RAISE, READ]) == f"{READ} {RAISE} {last}"
     # The provider refused the request, so there is no answer.
-    assert grade_fix(["", ""]) == "Change the rubric, or remove the case."
+    assert grade_fix(["", ""]) == "Remove the case, or change the rubric."
 
 
 @given(st.text())
