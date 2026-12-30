@@ -37,7 +37,9 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.15"
-      - run: uvx evalpin==0.1.0 check
+          working-directory: ${{ runner.temp }}
+          enable-cache: false
+      - run: uvx evalpin==0.2.0 check
 ```
 
 - `fetch-depth: 0` gets the base branch. `max_drop` and the list of changed recordings need it.
@@ -49,6 +51,34 @@ Then make the job `check` a required status check in the branch rules of your re
 rule, a person can merge a pull request with a red check. Do not add a `paths` filter to the workflow. If
 GitHub skips the workflow, a required check stays in the state "Pending".
 
+### The GitHub Action
+
+The repository of evalpin is also a GitHub Action. It does the steps of the job above after the checkout: it
+installs `uv` and evalpin, gets the base branch, and runs `evalpin check`. Version 0.2.0 is the first
+release that contains it.
+
+```yaml
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: evalpin/evalpin@COMMIT_SHA
+        with:
+          config: evalpin.yaml
+```
+
+- Replace `COMMIT_SHA` with the full commit SHA of a release. The Action then installs the code of this commit.
+- `config` is the path of the config file. The default is `evalpin.yaml`.
+- `version` installs an exact version from PyPI in place of the code of the Action, for example
+  `version: 0.2.0`.
+- `base-ref` is for an event with no base branch. In a merge queue, set it to
+  `${{ github.event.merge_group.base_sha }}` and add `fetch-depth: 0` to the checkout. In a pull request, this value
+  is empty, and the Action uses the base branch. With no base, `check` does not apply `max_drop`.
+- The Action runs only `check`. It needs no secret, and it fails with the exit code of `check`.
+- The checkout needs no `fetch-depth: 0`, because the Action gets the base branch. In a private repository, do
+  not set `persist-credentials: false`: the Action uses these credentials to get the base branch. Code that
+  runs later in the same job can read them, so give the job only `contents: read`.
+- Do not set `path` in the checkout step. The Action looks for the repository in the default folder.
+- The Action installs `uv`. The later steps of the same job then use this `uv`, and its folder for Python.
+
 ### The job summary and the report file
 
 On GitHub Actions, `check` adds its report to the job summary. No flag is necessary. The report has the
@@ -59,7 +89,7 @@ To keep the report as a file, replace the last step with these two steps:
 
 <!-- steps: report -->
 ```yaml
-      - run: uvx evalpin==0.1.0 check --report-md evalpin-report.md
+      - run: uvx evalpin==0.2.0 check --report-md evalpin-report.md
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -105,7 +135,7 @@ yourself. Make two changes in the workflow:
    ```yaml
          - env:
              QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
-           run: uvx evalpin==0.1.0 check ${QUEUE_BASE:+--base-ref "$QUEUE_BASE"}
+           run: uvx evalpin==0.2.0 check ${QUEUE_BASE:+--base-ref "$QUEUE_BASE"}
    ```
 
 In a pull request, `QUEUE_BASE` is empty, and `check` uses `GITHUB_BASE_REF`. The same rule applies to
@@ -158,7 +188,7 @@ CAUTION: `evalpin record` uses your API key and your money with the config of th
 2. Install evalpin. Do this before you get the pull request:
 
    ```bash
-   uv tool install evalpin==0.1.0
+   uv tool install evalpin==0.2.0
    ```
 
 3. Get the pull request. In this example, it has the number 123 and the base branch `main`:
@@ -220,7 +250,7 @@ does not call the model for a fresh recording, so the workflow deletes the recor
 3. Add the API key as a secret of this environment, not of the repository. The workflow below uses the
    name `OPENAI_API_KEY`. The name must be the value of `api_key_env` in `evalpin.yaml`. If the suite has a
    [judge](reference.md#llm-rubric) with a different provider, add the key of that provider in the same way. Add
-   it also to `env` of the step `Record the suite again`. Version 0.1.0 does not have this grader.
+   it also to `env` of the step `Record the suite again`.
 4. Use a key that is only for this workflow. Set a spend limit for it in the account of your provider.
 
 The rule for `main` is important. Without it, each person who can push a branch can change the workflow
@@ -259,9 +289,10 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.15"
+          working-directory: ${{ runner.temp }}
           enable-cache: false
       - name: Install evalpin, with no secret in this step
-        run: uv tool install evalpin==0.1.0
+        run: uv tool install evalpin==0.2.0
       - name: Record the suite again
         env:
           SUITE: ${{ inputs.suite }}

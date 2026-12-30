@@ -8,8 +8,7 @@ page.
 > **Privacy warning.** A recording holds the full prompt and the full reply of the model as plain text. See
 > [Privacy](#privacy).
 
-> Version 0.1.0 of evalpin does not have `evalpin init`, `record --all`, `record --prune`, `check --write-scores`, and
-> the grader `llm-rubric`, and its output is different. The page describes the `main` branch.
+> This page needs evalpin 0.2.0 or newer. `evalpin --version` shows your version.
 
 ## What is in a recording
 

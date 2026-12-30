@@ -1,0 +1,265 @@
+"""``action.yml``: the scripts of the GitHub Action, with real git repositories and a false ``uv`` (#30)."""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any, Final
+
+import pytest
+import yaml
+
+ROOT: Final = Path(__file__).resolve().parents[2]
+BIN: Final = Path(sys.executable).parent
+ACTION: Final[dict[str, Any]] = yaml.safe_load((ROOT / "action.yml").read_text(encoding="utf-8"))
+STEPS: Final[list[dict[str, Any]]] = ACTION["runs"]["steps"]
+needs_bash = pytest.mark.skipif(sys.platform == "win32", reason="the script needs bash")
+
+
+def shell(cwd: Path, script: str, **env: str) -> subprocess.CompletedProcess[str]:
+    """Run a script as GitHub runs a step with ``shell: bash``."""
+    return subprocess.run(  # noqa: S603  # text of the action
+        ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script],  # noqa: S607
+        cwd=cwd,
+        env={
+            "PATH": os.environ["PATH"],
+            "HOME": str(cwd.parent),
+            "GIT_CONFIG_NOSYSTEM": "1",
+            **env,
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+
+
+def step(name: str, cwd: Path, **env: str) -> subprocess.CompletedProcess[str]:
+    (script,) = [s["run"] for s in STEPS if s.get("name") == name]
+    return shell(cwd, script, **env)
+
+
+@pytest.fixture
+def origin(tmp_path: Path) -> Path:
+    """A repository with the quickstart. ``main`` has two commits, and ``change`` is a pull request."""
+    root = tmp_path / "origin"
+    shutil.copytree(ROOT / "examples" / "quickstart", root)
+    result = shell(
+        root,
+        """
+        git config --global user.name test
+        git config --global user.email test@example.invalid
+        git config --global protocol.file.allow always
+        git init -q -b main . && git add -A && git commit -q -m one
+        git commit -q --allow-empty -m two
+        git switch -q -c change && git commit -q --allow-empty -m change
+        """,
+    )
+    assert result.returncode == 0, result.stderr
+    return root
+
+
+def clone(origin: Path, *options: str) -> Path:
+    """Make a clone as ``actions/checkout`` does: only the branch of the pull request."""
+    folder = origin.parent / "checkout"
+    argv = " ".join(
+        ["git clone -q --single-branch -b change", *options, origin.as_uri(), "checkout"]
+    )
+    result = shell(origin.parent, argv)
+    assert result.returncode == 0, result.stderr
+    return folder
+
+
+def check(
+    folder: Path, config: str = "evalpin.yaml", **env: str
+) -> subprocess.CompletedProcess[str]:
+    temp = folder.parent / "temp"
+    if not temp.exists():
+        (temp / "evalpin").mkdir(parents=True)
+        (temp / "evalpin" / "bin").symlink_to(BIN)
+    env = {"GITHUB_BASE_REF": "main", "RUNNER_TEMP": str(temp), **env}
+    return step("Run evalpin check", folder, CONFIG=config, **env)
+
+
+# --- the rules of the file ---
+
+
+def test_each_action_has_a_sha_and_no_input_goes_into_a_script() -> None:
+    for each in STEPS:
+        if "uses" in each:
+            assert re.fullmatch(r"[\w/-]+@[0-9a-f]{40}", each["uses"])
+        else:
+            assert "${{" not in each["run"]
+            assert each["shell"] == "bash"
+
+
+def test_each_uv_step_has_the_same_folder_and_no_cache() -> None:
+    for each in STEPS:
+        if "setup-uv" in each.get("uses", ""):
+            assert each["with"]["working-directory"] == "${{ runner.temp }}"
+            assert each["with"]["enable-cache"] is False
+        elif re.search(r"\buvx? ", each.get("run", "")):
+            assert each["working-directory"] == "${{ runner.temp }}"
+
+
+def test_the_fetch_is_only_for_an_event_with_a_base_branch() -> None:
+    (condition,) = [s["if"] for s in STEPS if "if" in s]
+    assert condition == "github.base_ref != ''"
+
+
+def test_the_action_runs_only_check() -> None:
+    commands = [
+        line for s in STEPS for line in s.get("run", "").splitlines() if "bin/evalpin" in line
+    ]
+    assert commands == [
+        '"$RUNNER_TEMP/evalpin/bin/evalpin" check --config "$CONFIG" '
+        '${BASE_REF:+--base-ref "$BASE_REF"}'
+    ]
+
+
+def test_the_action_passes_zizmor() -> None:
+    result = subprocess.run(  # noqa: S603  # fixed command
+        [str(BIN / "zizmor"), "--offline", "--no-progress", str(ROOT / "action.yml")],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+# --- the installation ---
+
+
+@pytest.fixture
+def false_uv(tmp_path: Path) -> dict[str, str]:
+    """A ``uv`` that writes its arguments to a file, and installs an ``evalpin`` that does the same."""
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    uv = tools / "uv"
+    uv.write_text(
+        '#!/bin/sh\necho "$@" >> "$HOME/calls"\n'
+        '[ "$1" = check ] && exit\n'
+        'mkdir -p "$UV_TOOL_DIR" "$UV_TOOL_BIN_DIR" && cp "$0" "$UV_TOOL_BIN_DIR/evalpin"\n',
+        encoding="utf-8",
+    )
+    uv.chmod(0o755)
+    (tmp_path / "temp").mkdir()
+    return {
+        "PATH": f"{tools}:{os.environ['PATH']}",
+        "GITHUB_ACTION_PATH": "/actions/evalpin",
+        "RUNNER_TEMP": str(tmp_path / "temp"),
+    }
+
+
+@needs_bash
+@pytest.mark.parametrize(
+    ("version", "package"), [("", "/actions/evalpin"), ("0.2.0", "evalpin==0.2.0")]
+)
+def test_install(false_uv: dict[str, str], tmp_path: Path, version: str, package: str) -> None:
+    result = step("Install evalpin", tmp_path / "temp", VERSION=version, **false_uv)
+    assert result.returncode == 0, result.stderr
+    calls = tmp_path / "calls"
+    install = f"tool install --no-config --force --python 3.13 {package}\n"
+    assert calls.read_text(encoding="utf-8") == install
+    assert not (tmp_path / ".local").exists()
+    # The last step runs the program that this step installed.
+    result = step("Run evalpin check", tmp_path / "temp", CONFIG="a b.yaml", **false_uv)
+    assert result.returncode == 0, result.stderr
+    assert calls.read_text(encoding="utf-8") == f"{install}check --config a b.yaml\n"
+
+
+@needs_bash
+@pytest.mark.parametrize(
+    "version",
+    ["latest", "0.2", ">=0.1", "0.2.0 --index-url=https://evil.example", "0.2.0\nx", "$(id)"],
+)
+def test_a_version_that_is_not_exact_is_refused(
+    false_uv: dict[str, str], tmp_path: Path, version: str
+) -> None:
+    result = step("Install evalpin", tmp_path / "temp", VERSION=version, **false_uv)
+    assert result.returncode == 2
+    assert result.stdout.startswith("error: the input version must be an exact version")
+    assert not (tmp_path / "calls").exists()
+
+
+# --- the base branch and the check ---
+
+
+@needs_bash
+def test_a_shallow_checkout_gets_the_base_branch(origin: Path, tmp_path: Path) -> None:
+    folder = clone(origin, "--depth=1")
+    assert check(folder).returncode == 2
+    assert step("Fetch the base branch", folder, GITHUB_BASE_REF="main").returncode == 0
+    assert shell(folder, "git rev-list --count origin/main").stdout == "1\n"  # not the full history
+    summary = tmp_path / "summary.md"
+    result = check(folder, GITHUB_STEP_SUMMARY=str(summary))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "base origin/main" in result.stdout
+    assert summary.read_text(encoding="utf-8").startswith("## evalpin check: exit 0 OK")
+
+
+@needs_bash
+def test_a_full_checkout_keeps_its_history(origin: Path) -> None:
+    folder = clone(origin)
+    assert step("Fetch the base branch", folder, GITHUB_BASE_REF="main").returncode == 0
+    count = shell(folder, "git rev-parse --is-shallow-repository; git rev-list --count origin/main")
+    assert count.stdout.split() == ["false", "2"]
+    assert check(folder).returncode == 0
+
+
+@needs_bash
+def test_a_checkout_of_some_commits_keeps_them(origin: Path) -> None:
+    result = shell(
+        origin,
+        """
+        git switch -q main && for i in 1 2 3 4 5; do git commit -q --allow-empty -m "$i"; done
+        git switch -q -C change && git commit -q --allow-empty -m change
+        """,
+    )
+    assert result.returncode == 0, result.stderr
+    folder = clone(origin, "--depth=4")
+    assert step("Fetch the base branch", folder, GITHUB_BASE_REF="main").returncode == 0
+    assert shell(folder, "git rev-list --count HEAD").stdout == "4\n"
+    assert check(folder).returncode == 0
+
+
+@needs_bash
+def test_base_ref_is_the_base_of_an_event_with_no_base_branch(origin: Path) -> None:
+    folder = clone(origin)
+    base = shell(folder, "git rev-parse HEAD~1").stdout.strip()
+    no_base = check(folder, GITHUB_BASE_REF="", BASE_REF="")
+    assert "no base ref" in no_base.stdout
+    result = check(folder, GITHUB_BASE_REF="", BASE_REF=base)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert f"base {base[:7]}" in result.stdout
+    assert "no base ref" not in result.stdout
+    assert check(folder, GITHUB_BASE_REF="", BASE_REF="none; exit 0").returncode == 2
+
+
+@needs_bash
+def test_a_fetch_that_fails_gives_exit_2_of_check_with_the_command(origin: Path) -> None:
+    folder = clone(origin, "--depth=1")
+    origin.rename(origin.with_name("gone"))  # for example a private repository with no credentials
+    fetch = step("Fetch the base branch", folder, GITHUB_BASE_REF="main")
+    assert (fetch.returncode, fetch.stdout) == (0, "warning: cannot fetch the base branch\n")
+    result = check(folder)
+    assert result.returncode == 2
+    assert "error: base ref `origin/main` not found." in result.stderr
+    assert "git fetch --no-tags --depth=1 origin +refs/heads/main:" in result.stderr
+
+
+@needs_bash
+def test_the_step_fails_with_the_exit_code_of_check(origin: Path) -> None:
+    folder = clone(origin)
+    prompt = folder / "prompts" / "qa.yaml"
+    prompt.write_text(
+        prompt.read_text(encoding="utf-8").replace("briefly", "in one word"), encoding="utf-8"
+    )
+    step("Fetch the base branch", folder, GITHUB_BASE_REF="main")
+    assert check(folder).returncode == 3
+    assert check(folder, config="no such file; exit 0").returncode == 2
