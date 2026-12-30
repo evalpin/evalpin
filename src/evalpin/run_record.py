@@ -36,7 +36,7 @@ from evalpin.errors import (
     ensure_no_secret,
     register_secret,
 )
-from evalpin.graders.rubric import InvalidGradeError
+from evalpin.graders.rubric import OUTPUT_LIMIT, InvalidGradeError, grade_fix
 from evalpin.keys import _prepare_str, sent_params
 from evalpin.ledger import (
     Ledger,
@@ -73,8 +73,6 @@ from evalpin.recordings import (
     write_recording,
 )
 from evalpin.run_check import (
-    GRADE_FIX,
-    OUTPUT_LIMIT,
     PreparedCase,
     PreparedGrade,
     evaluate,
@@ -521,6 +519,7 @@ class _Answer:
     usage: Usage | None
     cost_usd: Decimal
     problem: str | None = None
+    finish_reason: str | None = None
 
 
 def _gives_no_text(call: _PlannedCall, exc: Exception) -> bool:
@@ -605,7 +604,7 @@ def _call(
         write_recording(call.path, recording)
     except OSError as exc:
         raise cannot_write(f"recording {call.display}", exc) from None
-    return _Answer(response.text, response.usage, cost, problem)
+    return _Answer(response.text, response.usage, cost, problem, response.finish_reason)
 
 
 def _no_text(usage: Usage | None) -> ProviderResponse:
@@ -838,6 +837,7 @@ def _grade_all(
 ) -> None:
     """Make the calls to the judges. Raise at the end if an answer has no valid score."""
     invalid: list[str] = []
+    fixes: list[str] = []
     in_a_row: Counter[tuple[str, str]] = Counter()
     cause = InvalidGradeError("")
     for call in grades:
@@ -853,9 +853,10 @@ def _grade_all(
             continue
         judge = (call.suite, call.grade.config.id)
         try:
-            call.grade.grader.grade(answer.text, call.grade.reply)
+            call.grade.grader.grade(answer.text, call.grade.reply, answer.finish_reason)
         except InvalidGradeError as exc:
             cause = InvalidGradeError(one_line(answer.problem or exc.problem))
+            fixes.append(exc.fix)
         else:
             in_a_row[judge] = 0
             continue
@@ -866,23 +867,28 @@ def _grade_all(
             raise _no_valid_grades(
                 f"{_MAX_INVALID} answers in a row of the judge {'/'.join(judge)} have no valid score",
                 invalid,
+                fixes,
                 cause,
                 plan,
             )
     if invalid:
         grades_text = count(len(invalid), "grade has", "grades have")
-        raise _no_valid_grades(f"{grades_text} no valid score", invalid, cause, plan)
+        raise _no_valid_grades(f"{grades_text} no valid score", invalid, fixes, cause, plan)
 
 
 def _no_valid_grades(
-    what: str, invalid: Sequence[str], cause: InvalidGradeError, plan: _Plan
+    what: str,
+    invalid: Sequence[str],
+    fixes: Sequence[str],
+    cause: InvalidGradeError,
+    plan: _Plan,
 ) -> ProviderFailure:
     return ProviderFailure(
         what,
         cause=cause,
         why=f"Grades {path_list(invalid)}; the last problem: {cause.problem}",
         fix=(
-            f"{GRADE_FIX} "
+            f"{grade_fix(fixes)} "
             f"Then run record again{' without --all' if plan.replace_all else ''}. "
             "It asks for these grades again, and you pay for each answer."
         ),
