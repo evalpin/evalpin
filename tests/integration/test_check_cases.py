@@ -12,6 +12,7 @@ from evalpin.config import load_project
 from evalpin.messages import Message
 from evalpin.run_check import collect
 from evalpin.run_record import run_record
+from evalpin.ui.view import View
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -129,3 +130,27 @@ def test_the_cases_agree_with_the_other_facts(root: Path) -> None:
     missing = [f"qa/{case.id}" for case in qa.cases if case.state is CaseState.MISSING]
     assert stale == [item.label for item in result.stale]
     assert missing == list(result.missing)
+
+
+def test_the_app_shows_each_case_of_a_real_project(root: Path) -> None:
+    result = collect(load_project(root / "evalpin.yaml"), (), None)
+    view = View(result)
+    assert view.head(100).plain.startswith("◷ STALE  2 of 10 recordings are stale")
+    lines = [view.line(row, 40).plain.rstrip() for row in view.rows(every=True)]
+    assert lines == [
+        "all 6 cases",
+        "  · qa/fresh           Yes, it is.",
+        "  ◷ qa/gone",
+        "  ◷ qa/broken",
+        "  ◷ qa/changed         No.",
+        "  ✓ free/one           No.",
+        '  ✕ free/empty         ""',
+    ]
+    titles = [view.line(row, 40).plain.rstrip() for row in view.rows()]
+    assert titles == [
+        "2 changes",
+        "  qa: stale                            1",
+        "  qa: input                            1",
+        "1 with no recording",
+        "  ◷ qa/gone",
+    ]

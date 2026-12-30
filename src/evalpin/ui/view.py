@@ -285,11 +285,11 @@ class View:
         if len(case.wrong) and len(case.wrong) < self._graders(case):
             rows += _pair("wrong for", ", ".join(case.wrong), width)
         if change is not None:
-            rows += _pair("was", change.before, width, reply=True)
+            rows += _pair("was", change.before, width)
         if facts.reply is not None:
             name = "recorded" if facts.state is CaseState.STALE else "now" if change else "reply"
             front = BAD if case.wrong else GOOD if case.right else NEUTRAL
-            rows += _pair(name, facts.reply, width, front, reply=True)
+            rows += _pair(name, facts.reply, width, front)
         for judge, grade in case.grades:
             rows += self._grade_rows(case, judge, grade, width)
         for judge, state in case.no_grade:
@@ -323,7 +323,7 @@ class View:
                 text += f", was {change.before}/{change.after.scale}, {change.cause}"
         rows = _pair("grade", text, width)
         if grade.reason is not None:
-            rows += _pair("reason", grade.reason, width, reply=True)
+            rows += _pair("reason", grade.reason, width)
         return rows
 
     def _group_detail(self, group: StaleGroup, width: int) -> list[Text]:
@@ -371,13 +371,12 @@ def _case_rows(result: CheckResult) -> dict[str, CaseRow]:
         for facts in suite.cases:
             label = f"{suite.name}/{facts.id}"
             bad = tuple(item.metric.grader_id for item in wrong.get(facts.id, ()))
-            rules = [suite.rule(item) for item in wrong.get(facts.id, ())]
             rows[label] = CaseRow(
                 label=label,
                 facts=_clean_facts(facts),
                 wrong=bad,
                 right=bool(suite.scored) and facts.id not in below,
-                rules=tuple(dict.fromkeys(rule for rule in rules if rule)),
+                rules=_rules(suite, wrong.get(facts.id, ())),
                 change=changes.get(label),
                 grades=tuple(
                     (judge, _clean_grade(found[facts.id]))
@@ -389,6 +388,17 @@ def _case_rows(result: CheckResult) -> dict[str, CaseRow]:
                 same=changed is not None and label not in changed,
             )
     return rows
+
+
+def _rules(suite: SuiteResult, wrong: Iterable[GatedMetric]) -> tuple[str, ...]:
+    """Return what is wrong for the ``regex`` graders. Two different texts name their graders."""
+    found: dict[str, list[str]] = {}
+    for item in wrong:
+        if (rule := suite.rule(item)) is not None:
+            found.setdefault(rule, []).append(item.metric.grader_id)
+    if len(found) < 2:
+        return tuple(found)
+    return tuple(f"{rule} ({', '.join(graders)})" for rule, graders in found.items())
 
 
 def _hidden(text: str | None) -> str | None:
@@ -406,7 +416,10 @@ def _clean_grade(grade: JudgeGrade) -> JudgeGrade:
 
 
 def _clean_group(group: StaleGroup) -> StaleGroup:
-    changes = tuple(replace(x, old=_hidden(x.old), new=_hidden(x.new)) for x in group.changes)
+    changes = tuple(
+        replace(x, path=redact(x.path), old=_hidden(x.old), new=_hidden(x.new))
+        for x in group.changes
+    )
     return replace(group, reason=redact(group.reason), changes=changes)
 
 
@@ -512,15 +525,10 @@ def _named(name: str, rows: Sequence[Text], tone: Tone = NEUTRAL) -> list[Text]:
 
 
 def _pair(
-    name: str,
-    text: str,
-    width: int,
-    tone: Tone = NEUTRAL,
-    *,
-    reply: bool = False,
-    soft: bool = False,
+    name: str, text: str, width: int, tone: Tone = NEUTRAL, *, soft: bool = False
 ) -> list[Text]:
-    rows = _body(text, width - _NAME) if text or not reply else [Text('""')]
+    """Return a name and a text. An empty text is visible as two quotes."""
+    rows = _body(text or '""', width - _NAME)
     for row in rows:
         if soft or tone is not NEUTRAL:
             row.stylize(SOFT if soft else style(tone.front))

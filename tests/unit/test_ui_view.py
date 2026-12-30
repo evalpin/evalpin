@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Final
 
 import pytest
 from rich.cells import cell_len
+from rich.style import Style
 
 from evalpin import errors
 from evalpin.baseref import ChangedRecording
@@ -330,6 +331,33 @@ def test_the_rule_of_a_regex_grader() -> None:
     assert "rule      does not match the pattern" in _of(View(result(found)), "qa/c-1")
 
 
+def test_two_different_rules_name_their_graders() -> None:
+    limits = [
+        metric([0], GateUnits(9000, None), grader="polite"),
+        metric([1], GateUnits(max_e4=0), grader="rude"),
+    ]
+    found = replace(suite(FOUR[:1], limits), patterns=frozenset({"polite", "rude"}))
+    rows = [row for row in _of(View(result(found)), "qa/c-1") if row.startswith("rule")]
+    assert rows == [
+        "rule      does not match the pattern (polite)",
+        "rule      matches the pattern (rude)",
+    ]
+
+
+def test_empty_texts_are_visible() -> None:
+    view = View(result(suite([case("c-1", reply="", expected=""), case("c-2", expected=None)])))
+    assert _of(view, "qa/c-1")[5:7] == ['expected  ""', 'reply     ""']
+    assert _of(view, "qa/c-2")[5:7] == ["reply     no", ""]
+    assert view.line(view.cases["qa/c-1"], 34).plain == '  · qa/c-1             ""'
+
+
+def test_a_long_name_keeps_its_end() -> None:
+    view = View(result(suite([case("c-1")], name="a-suite-with-a-long-name")))
+    row = view.rows(every=True)[1]
+    assert view.line(row, 34).plain == "  · …h-a-long-name/c-1 no"
+    assert view.detail(row, 60)[0].plain == "a-suite-with-a-long-name/c-1"
+
+
 def test_the_grades_of_a_judge() -> None:
     tones = {
         "c-1": JudgeGrade(1, 5, "Rude.\nVery."),
@@ -378,7 +406,11 @@ def test_the_grades_of_a_judge() -> None:
 def test_each_other_move_is_in_the_part_changed() -> None:
     moves = (Move.NOT_COMPARED, Move.OTHER, Move.BETTER_GRADE, Move.BETTER)
     changes = tuple(ReplyChange(f"qa/c-{n}", move, "a", "b") for n, move in enumerate(moves, 1))
-    view = View(replace(result(suite(FOUR)), reply_changes=changes))
+    # The new reply explains this grade, so it is not in a part of its own.
+    grade = GradeChange("qa/c-2.tone", GradeCause.NEW_REPLY, 5, JudgeGrade(4, 5, None))
+    view = View(
+        replace(result(suite(FOUR)), reply_changes=changes, grades=GradeReview((grade,), 1))
+    )
     assert names(view.rows()) == ["# 4 changed", "qa/c-1", "qa/c-2", "qa/c-3", "qa/c-4"]
     assert _of(view, "qa/c-1")[1] == "changed from origin/main: not compared"
 
@@ -445,6 +477,38 @@ def test_the_notes_have_one_row_for_the_weaker_gate_then_the_warnings() -> None:
     assert View(PASS).notes(100) == []
 
 
+def colors(row: Text) -> list[tuple[str, str]]:
+    """Return each colored part of a row with its color."""
+    parts = [(row.plain, row.style)]
+    parts += [(row.plain[span.start : span.end], span.style) for span in row.spans]
+    return [
+        (text.strip(), style.color.name)
+        for text, style in parts
+        if isinstance(style, Style) and style.color is not None
+    ]
+
+
+def test_the_colors() -> None:
+    view = View(FAIL)
+    assert colors(view.head(100)) == [("✕ FAIL", "red")]
+    assert colors(View(PASS).head(100)) == [("✓ PASS", "green")]
+    assert colors(View(OUTDATED).head(100)) == [("◷ STALE", "yellow")]
+    marks = [colors(view.line(view.cases[f"qa/c-{n}"], 34)) for n in (1, 3)]
+    assert marks == [[("✕", "red")], [("✓", "green")]]
+    assert colors(View(OUTDATED).line(View(OUTDATED).cases["qa/c-3"], 34)) == [("◷", "yellow")]
+    details = {row.plain: colors(row) for row in view.detail(view.cases["qa/c-2"], 60)}
+    assert details["changed from origin/main: now wrong"] == [
+        ("changed from origin/main: now wrong", "red")
+    ]
+    assert details["now       no"] == [("no", "red")]
+    assert details["was       yes"] == []
+    right = {row.plain: colors(row) for row in view.detail(view.cases["qa/c-3"], 60)}
+    assert right["reply     yes"] == [("yes", "green")]
+    notes = (Note(NoteKind.WARNING, "a warning"), Note(NoteKind.NOTICE, "a notice"))
+    rows = View(replace(PASS, notes=notes)).notes(80)
+    assert [colors(row) for row in rows] == [[("warning", "yellow")], []]
+
+
 # ---------------------------------------------------------------- search
 
 
@@ -499,7 +563,9 @@ def hostile_result(text: str) -> CheckResult:
         result(judged),
         base_ref=text,
         stale=(
-            StaleRecording("qa/c-2", REQUEST_CHANGED, (Change("params.x", text, text + "."),)),
+            StaleRecording(
+                "qa/c-2", REQUEST_CHANGED, (Change(f"params.{text}", text, text + "."),)
+            ),
             StaleRecording("qa/c-2", f"unreadable: {text}", ()),
         ),
         reply_changes=(ReplyChange("qa/c-1", Move.WORSE_GRADE, text, text, ("tone",)),),
@@ -529,7 +595,7 @@ def test_markup_stays_text() -> None:
 
 
 @pytest.mark.usefixtures("_key")
-@pytest.mark.parametrize("width", [24, 34, 100])
+@pytest.mark.parametrize("width", [24, 34, 100, 210])  # only 210 shows the end of a cut text
 @pytest.mark.parametrize("before", [0, 15, 45, 95, 195, 250, MAX_CHARS - 10])
 def test_no_row_has_a_part_of_a_key(before: int, width: int) -> None:
     """The key is at the border of each cut: a name, a row, a line of a diff, and a text."""
@@ -539,20 +605,36 @@ def test_no_row_has_a_part_of_a_key(before: int, width: int) -> None:
 
 
 @pytest.mark.usefixtures("_key")
-@pytest.mark.parametrize("side", [0, 1])
-def test_a_change_next_to_a_key_does_not_show_a_part_of_it(side: int) -> None:
-    """A diff cuts a long line around the change, so the change decides where the cut is."""
-    around = ("w" * 300, "z" * 300)
-    old, new = (
-        f"{around[0]}{mark if side == 0 else ''}{KEY}{mark if side else ''}{around[1]}"
-        for mark in ("1", "2")
-    )
-    change = Change("messages[0].content", old, new, is_text=True)
-    stale = (StaleRecording("qa/c-1", REQUEST_CHANGED, (change,)),)
-    view = View(replace(result(suite([case("c-1", STALE)])), stale=stale))
-    rows = plain(view.detail(view.rows()[1], 60))
-    assert any("***" in row for row in rows)
-    assert not any(KEY[n : n + 5] in "".join(rows) for n in range(len(KEY) - 4))
+@pytest.mark.parametrize("side", ["old", "new", "both"])
+def test_a_change_near_a_key_does_not_show_a_part_of_it(side: str) -> None:
+    """A diff cuts a long line around the change, so their distance decides where the cut is."""
+    for distance in range(0, 240, 4):
+        for before in (True, False):
+            space = "w" * distance
+            texts = {}
+            for name, mark in (("old", "1"), ("new", "2")):
+                key = KEY if side in (name, "both") else "nothing"
+                middle = f"{key}{space}{mark}" if before else f"{mark}{space}{key}"
+                texts[name] = f"{'x' * 300}{middle}{'z' * 300}"
+            change = Change("messages[0].content", texts["old"], texts["new"], is_text=True)
+            stale = (StaleRecording("qa/c-1", REQUEST_CHANGED, (change,)),)
+            view = View(replace(result(suite([case("c-1", STALE)])), stale=stale))
+            shown = "".join(row.plain for row in view.detail(view.rows()[1], 400))
+            parts = [KEY[n : n + 5] for n in range(len(KEY) - 4)]
+            assert not any(part in shown for part in parts), (distance, before)
+
+
+@pytest.mark.usefixtures("_key")
+def test_a_reason_and_a_field_name_do_not_show_a_part_of_a_key() -> None:
+    for before in range(120, 220, 4):
+        text = "x" * before + KEY + "x" * 200
+        stale = (
+            StaleRecording("qa/c-1", f"unreadable: {text}", ()),
+            StaleRecording("qa/c-2", REQUEST_CHANGED, (Change(f"params.{text}", "1", "2"),)),
+        )
+        view = View(replace(result(suite(FOUR)), stale=stale))
+        shown = "".join(row.plain for item in view.rows() for row in view.detail(item, 400))
+        assert not any(KEY[n : n + 5] in shown for n in range(len(KEY) - 4)), before
 
 
 @pytest.mark.usefixtures("_key")
@@ -571,6 +653,26 @@ def test_a_key_as_an_expected_text_does_not_change_the_result() -> None:
     assert _of(view, "qa/c-1")[5:7] == ["expected  ***", "reply     ***"]
 
 
+def test_a_short_key_is_hidden_in_names_too() -> None:
+    """The key ``qa`` is the name of the suite. No row shows it, and the result stays the same."""
+    errors.register_secret("qa")
+    try:
+        view = View(FAIL)
+        assert view.head(100).plain == (
+            "✕ FAIL  *** fell from 0.7500 to 0.5000. It needs 0.9000 or more."
+        )
+        assert not any("qa" in row.plain for row in everything(view, 100))
+    finally:
+        errors.clear_secrets()
+
+
+@pytest.mark.usefixtures("_key")
+def test_both_replies_of_a_change_have_no_key() -> None:
+    change = ReplyChange("qa/c-1", Move.OTHER, f"a {KEY}", f"b {KEY}")
+    view = View(replace(result(suite(FOUR)), reply_changes=(change,)))
+    assert view.cases["qa/c-1"].change == replace(change, before="a ***", after="b ***")
+
+
 def test_a_long_text_says_that_it_is_cut() -> None:
     lines = "\n".join(map(str, range(1000)))
     view = View(result(suite([case("c-1", reply=lines)])))
@@ -579,6 +681,13 @@ def test_a_long_text_says_that_it_is_cut() -> None:
     assert rows[start + MAX_LINES - 1] == "          199"
     assert rows[start + MAX_LINES] == "          The text is cut. It has 3889 characters."
     assert rows[start + MAX_LINES + 1] == "prompt    Answer briefly."
+
+
+def test_a_text_with_too_many_characters_says_that_it_is_cut() -> None:
+    for size, cut in ((MAX_CHARS, False), (MAX_CHARS + 1, True)):
+        rows = _of(View(result(suite([case("c-1", reply="x" * size)]))), "qa/c-1", 210)
+        assert sum(row.count("x") for row in rows if "is cut" not in row) >= MAX_CHARS
+        assert ("          The text is cut. It has 20001 characters." in rows) is cut
 
 
 def test_a_text_with_as_many_lines_as_the_limit_is_not_cut() -> None:
