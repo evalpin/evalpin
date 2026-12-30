@@ -142,8 +142,8 @@ for line in cases.read_text(encoding="utf-8").split("\n"):
 cases.write_text("".join(lines), encoding="utf-8", newline="\n")
 ```
 
-Use `{{ context }}` in the prompt template. After each change of the search or of the documents, run the script, and then
-`evalpin record`.
+Use `{{ context }}` in the prompt template. After each change of the search or of the documents, run the script, and
+then `evalpin record`.
 
 **`check` cannot see that you forgot the script.** The cases still have the old text then, and the check is green. So
 let CI run the script too. Add these two steps to the job of the [CI recipe](ci-recipe.md), after the step with
@@ -155,8 +155,8 @@ let CI run the script too. Add these two steps to the job of the [CI recipe](ci-
       - run: git diff --exit-code -- cases/qa.jsonl
 ```
 
-If the script gives a different text, the second step fails and shows the difference, and the job is red. Then run the script on your
-computer, record again, and commit the files.
+If the script gives a different text, the second step fails and shows the difference, and the job is red. Then run the
+script on your computer, record again, and commit the files.
 
 - **The script must always give the same text for the same commit.** So the documents must be in the repository, and the
   text must not contain a date or a random order. If your search needs a network or a database that changes, the step

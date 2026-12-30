@@ -224,7 +224,8 @@ suites:
           max: 0
 ```
 
-The replies and the grades are scripted here, and one grade is wrong on purpose. Run the test in the folder `judge-test`:
+The replies and the grades are scripted here, and one grade is wrong on purpose. Run the test in the folder
+`judge-test`:
 
 <!-- commands: judge -->
 ```bash
@@ -249,8 +250,8 @@ For your own judge, do these steps:
 
 1. Replace the provider `judge` with your real one, as in [step 7](#7-use-a-real-model-as-the-judge). The replies stay
    scripted, so you pay only for the grades.
-2. Copy the `model`, the `params`, the rubric, and the `scale` of your grader into both suites. If you change one of them
-   in your project, change it here too.
+2. Copy the `model`, the `params`, the rubric, and the `scale` of your grader into both suites. If you change one of
+   them in your project, change it here too.
 3. Set `pass_at` to the lowest grade that is correct for a good reply. The judge does not see this number.
 4. Write your own cases and replies. Use replies of your model if you can, also some that are nearly good.
 
