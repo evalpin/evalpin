@@ -438,6 +438,19 @@ def test_the_score_rows_have_a_limit_and_name_what_fails_below_it() -> None:
     assert len(view.scores(80, limit=7)) == 7
 
 
+def test_a_name_gets_the_room_that_its_row_does_not_need() -> None:
+    no_base = [metric([1], GateUnits(9000, None), grader="exact-answer")]
+    view = View(result(suite([case("c-1")], no_base)))
+    full = "✓ qa/exact-answer  1.0000  ━━━━━━━━━┃  needs 0.9000"
+    assert plain(view.scores(60)) == plain(view.scores(51)) == [full]
+    assert plain(view.scores(50)) == ["✓ …/exact-answer  1.0000  ━━━━━━━━━┃  needs 0.9000"]
+    # A row with a long text about its limits is cut, and the names stay.
+    band = metric([1], GateUnits(1000, None, 9900), 5000, grader="exact-band")
+    rows = plain(View(result(suite([case("c-1")], [*no_base, band]))).scores(70))
+    assert [row.split("  ")[0] for row in rows] == ["✕ qa/exact-band", "✓ qa/exact-answer"]
+    assert rows[0].endswith("…")
+
+
 def test_a_score_with_two_limits_or_an_unchecked_one_shows_all_limits() -> None:
     band = metric([1, 0], GateUnits(1000, None, 6000), 5000)
     skipped = metric([1, 0], GateUnits(None, 500), 5000, NotCompared.GRADER_CHANGED, grader="has")
