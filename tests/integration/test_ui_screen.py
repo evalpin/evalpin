@@ -442,6 +442,37 @@ def test_the_selection_stays_on_the_same_case() -> None:
     assert "expected  text 31" in every
 
 
+def test_esc_goes_back_to_the_item_from_before_the_search() -> None:
+    shown = after_keys(
+        ResultApp(made_up(30)),
+        "end slash",
+        "x x x",
+        "escape",
+        "slash 1 2 escape",
+        "slash 1 2 enter up home escape",
+    )
+    assert selected(shown[1]) == "s1/c-30"
+    assert "0 of 30 cases" in shown[2]
+    assert selected(shown[3]) == selected(shown[4]) == "s1/c-30"
+    assert selected(shown[5]) == "s1/c-12"  # the person selected this one after the search
+
+
+def test_the_search_keeps_the_selected_change(project: Path) -> None:
+    prompt = project / "prompts" / "qa.yaml"
+    prompt.write_text(prompt.read_text("utf-8").replace("briefly", "in one word"), "utf-8")
+    result = result_of(project)
+    stale = [
+        replace_fields(item, changes=(replace_fields(item.changes[0], new=f"new {n}"),))
+        for n, item in enumerate(result.stale[:3])  # more would be one group
+    ]
+    app = ResultApp(replace_fields(result, stale=tuple(stale)))
+    first, second, search = after_keys(app, "down", "slash")
+    assert "2 of 3" in second
+    rows = [[x for x in shown.split("\n") if "›" in x] for shown in (first, second, search)]  # noqa: RUF001
+    assert rows[0] != rows[1]
+    assert rows[1] == rows[2]
+
+
 def test_the_search_filters_while_a_person_types() -> None:
     app = ResultApp(made_up(120))
     first, opened, one, two, moved, kept, detail, back = after_keys(
