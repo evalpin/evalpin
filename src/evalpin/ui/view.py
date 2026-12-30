@@ -52,7 +52,7 @@ from evalpin.check_text import (
 )
 from evalpin.errors import redact
 from evalpin.paint import BAD, BOLD, GOOD, NEUTRAL, NEXT, OLD, SOFT, Tone, style
-from evalpin.scoring import GatedMetric, delta_text, format_units
+from evalpin.scoring import GatedMetric, NotCompared, delta_text, format_units
 from evalpin.stale import DiffMark, diff_lines
 from evalpin.styled import cut, cut_start, fill, safe, wrap
 
@@ -140,10 +140,14 @@ class View:
         items = named_scores(self.result)
         shown = items if len(items) <= limit else items[: max(limit - 1, 0)]
         bar = 20 if width >= _WIDE else 10
-        facts = [_score_facts(item, bar) for _, item in shown]
+        base = f" from {safe(str(self.result.base_ref))}"
+        facts = [_score_facts(item, bar, base) for _, item in shown]
+        name_width = max((cell_len(x) for x, _ in shown), default=0)
+        if 4 + name_width + max((x.cell_len for x in facts), default=0) > width:
+            facts = [_score_facts(item, bar) for _, item in shown]
         # A long text about two limits must not take the room of all names. It is cut at its end.
         used = 4 + min(max((x.cell_len for x in facts), default=0), bar + 34)
-        name_width = min(max((cell_len(x) for x, _ in shown), default=0), max(width - used, 8))
+        name_width = min(name_width, max(width - used, 8))
         rows = [
             _score_row(name, item, name_width, fact, width)
             for (name, item), fact in zip(shown, facts, strict=True)
@@ -491,13 +495,15 @@ def _score_row(name: str, item: GatedMetric, name_width: int, facts: Text, width
     return row
 
 
-def _score_facts(item: GatedMetric, bar: int) -> Text:
-    """Return the score, its bar, what it needs, and the change from the base."""
+def _score_facts(item: GatedMetric, bar: int, base: str = "") -> Text:
+    """Return the score, its bar, what it needs, and the change from the base if there is one."""
     failed = item.result == "FAIL"
     score = format_units(item.metric.score_e4)
     row = Text.assemble((score, style(BAD.front if failed else None, bold=True)), "  ")
     row.append(bar_text(item, bar))
-    delta = "" if item.delta_e4 is None else f"  {delta_text(item.delta_e4)}"
+    delta = f"  {delta_text(item.delta_e4)}{base}" if item.delta_e4 else ""
+    if item.not_compared not in (None, NotCompared.NO_BASE_REF):  # a notice says "no base ref"
+        delta = f"  {item.not_compared}"
     needs = f"  {needs_text(item):<12}{delta}"
     gate = item.metric.gate
     two_sides = gate is not None and gate.max_e4 is not None and item.needs_e4 is not None

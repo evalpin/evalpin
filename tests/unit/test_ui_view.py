@@ -141,9 +141,12 @@ def test_the_failed_score_has_a_headline_a_row_and_its_replies() -> None:
         "✕ FAIL  qa fell from 0.7500 to 0.5000. It needs 0.9000 or more."
     )
     assert plain(view.scores(100)) == [
-        "✕ qa/exact  0.5000  ━━━━━━━━━━────────┃─  needs 0.9000  -0.2500",
+        "✕ qa/exact  0.5000  ━━━━━━━━━━────────┃─  needs 0.9000  -0.2500 from origin/main",
     ]
-    assert plain(view.scores(80)) == ["✕ qa/exact  0.5000  ━━━━━────┃  needs 0.9000  -0.2500"]
+    short = "✕ qa/exact  0.5000  ━━━━━────┃  needs 0.9000  -0.2500"
+    assert cell_len(f"{short} from origin/main") == 70
+    assert plain(view.scores(70)) == [f"{short} from origin/main"]
+    assert plain(view.scores(69)) == [short]  # there is no room for a part of the name
     rows = view.rows()
     assert [view.line(row, 34, selected=n == 1).plain for n, row in enumerate(rows)] == [
         "1 now wrong",
@@ -311,7 +314,9 @@ def test_a_suite_with_no_score_has_neither_a_right_nor_a_wrong_reply() -> None:
 
 def test_if_max_is_the_only_limit_a_high_score_is_wrong() -> None:
     view = View(result(suite(FOUR, [metric([0, 1, 0, 0], GateUnits(max_e4=1000), 0)])))
-    assert plain(view.scores(80)) == ["✕ qa/exact  0.2500  ━━────────  max 0.1000    +0.2500"]
+    assert plain(view.scores(80)) == [
+        "✕ qa/exact  0.2500  ━━────────  max 0.1000    +0.2500 from origin/main"
+    ]
     assert names(view.rows()) == ["# 1 wrong reply", "qa/c-2"]
     marks = [view.line(row, 34).plain[2] for row in view.rows(every=True)[1:]]
     assert marks == ["✓", "✕", "✓", "✓"]
@@ -449,6 +454,42 @@ def test_a_name_gets_the_room_that_its_row_does_not_need() -> None:
     rows = plain(View(result(suite([case("c-1")], [*no_base, band]))).scores(70))
     assert [row.split("  ")[0] for row in rows] == ["✕ qa/exact-band", "✓ qa/exact-answer"]
     assert rows[0].endswith("…")
+
+
+def test_a_score_with_no_change_from_the_base_does_not_show_a_zero() -> None:
+    cases = [case("c-1")]
+    same, new = metric([1], GateUnits(min_e4=9000), 10000), metric([1], GateUnits(min_e4=9000))
+    lower = metric([1], GateUnits(min_e4=9000), 9900, grader="other")
+    rows = [plain(View(result(suite(cases, [item]))).scores(80)) for item in (same, new)]
+    assert rows[0] == rows[1] == ["✓ qa/exact  1.0000  ━━━━━━━━━┃  needs 0.9000"]
+    both = plain(View(result(suite(cases, [same, lower]))).scores(80))
+    assert [row.partition("needs 0.9000")[2] for row in both] == ["", "  +0.0100 from origin/main"]
+
+
+def test_a_score_that_is_not_compared_does_not_look_like_one_with_no_change() -> None:
+    cases, gate = [case("c-1")], GateUnits(min_e4=9000)
+    seen = {}
+    for why, base in ((NotCompared.NO_BASE_SCORE, None), (NotCompared.GRADER_CHANGED, 9900)):
+        found = View(result(suite(cases, [metric([1], gate, base, why)])))
+        [seen[why]] = plain(found.scores(80))
+    row = "✓ qa/exact  1.0000  ━━━━━━━━━┃  needs 0.9000"
+    assert seen == {
+        NotCompared.NO_BASE_SCORE: f"{row}  no base score",
+        NotCompared.GRADER_CHANGED: f"{row}  grader changed",
+    }
+    # With no base ref, it is the same for all scores, so a notice says it one time.
+    alone = metric([1], gate, None, NotCompared.NO_BASE_REF)
+    assert plain(View(result(suite(cases, [alone]))).scores(80)) == [row]
+
+
+def test_the_name_of_the_base_is_clean_and_does_not_take_the_room_of_a_name() -> None:
+    cases, name = [case("c-1")], "a-long-name-of-a-grader"
+    item = metric([1], GateUnits(min_e4=9000), 9900, grader=name)
+    for ref, shown in (("x\x1b[31m", "x\\u001b[31m"), ("b" * 200, None)):
+        view = View(replace(result(suite(cases, [item])), base_ref=ref))
+        [row] = plain(view.scores(100))
+        assert f"qa/{name}  1.0000" in row
+        assert row.endswith("+0.0100" if shown is None else f"+0.0100 from {shown}")
 
 
 def test_a_score_with_two_limits_or_an_unchecked_one_shows_all_limits() -> None:

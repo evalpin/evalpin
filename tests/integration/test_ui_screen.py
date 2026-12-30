@@ -422,7 +422,11 @@ def test_a_reply_that_changed_from_the_base_shows_both_replies(project: Path) ->
     assert cli.main(["record", "--config", config]) == 0
     assert cli.main(["check", "--config", config, "--write-scores"]) == 1
     result = collect(load_project(project / "evalpin.yaml", suites=()), (), "main")
-    assert "changed from main" not in after_keys(ResultApp(same))[0]
+    first = after_keys(ResultApp(same))[0]
+    assert "changed from main" not in first
+    assert "no base" not in first
+    alone = after_keys(ResultApp(result_of(project)), size=(60, 16))[0]
+    assert "no base ref" in alone
     for size in ((80, 24), (110, 30)):
         [shown] = after_keys(ResultApp(result), size=size)
         assert "1 now wrong" in shown
