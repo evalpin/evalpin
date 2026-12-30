@@ -460,6 +460,64 @@ def test_changed_recordings_gives_the_real_name_for_a_non_ascii_file(
     ]
 
 
+# ------------------------------------------------------------------ 9b. files that git does not track
+def test_a_new_recording_counts_as_added_before_git_add(repo: Path, sub_dir: Path) -> None:
+    rec = f"{SUB}/.evalpin/recordings"
+    _write(repo, f"{rec}/qa/new.json", b"n\n")
+    _write(repo, f"{rec}/été/with space.json", b"n\n")
+    _write(repo, f"{rec}/b.json", b"b1\n")
+    (repo / rec / "old.json").rename(repo / rec / "renamed.json")
+    _write(repo, ".evalpin/recordings/top.json", b"belongs to the top-level config\n")
+    _write(repo, f"{SUB}/new.json", b"not a recording\n")
+    expected = [
+        ("M", f"{rec}/b.json"),
+        ("D", f"{rec}/old.json"),
+        ("A", f"{rec}/qa/new.json"),
+        ("A", f"{rec}/renamed.json"),
+        ("A", f"{rec}/été/with space.json"),
+    ]
+    assert changed_recordings(sub_dir, "origin/main") == expected
+    _git(repo, "add", "-A")
+    assert changed_recordings(sub_dir, "origin/main") == expected
+    _commit_all(repo, "the same files", 2)
+    assert changed_recordings(sub_dir, "origin/main") == expected
+
+
+def test_a_new_file_that_is_no_recording_for_git_does_not_count(repo: Path, sub_dir: Path) -> None:
+    rec = f"{SUB}/.evalpin/recordings"
+    _write(repo, ".gitignore", b"ignored.json\n")
+    _write(repo, f"{rec}/qa/ignored.json", b"git add leaves this out\n")
+    _write(repo, f"{rec}/qa/.q-1.json.0123456789abcdef.tmp", b"{")
+    _write(repo, f"{rec}/qa/.hidden.json", b"{}")
+    _write(repo, f"{rec}/qa/notes.txt", b"x\n")
+    _write(repo, f"{rec}/inner/z.json", b"{}")
+    _git(repo / rec / "inner", "init", "-q")  # git lists only the folder: inner/
+    assert changed_recordings(sub_dir, "origin/main") == []
+
+
+def test_a_recording_that_only_the_index_lost_is_in_the_list_one_time(
+    repo: Path, sub_dir: Path
+) -> None:
+    _git(repo, "rm", "-q", "--cached", f"{SUB}/.evalpin/recordings/b.json")
+    assert changed_recordings(sub_dir, "origin/main") == [
+        ("D", f"{SUB}/.evalpin/recordings/b.json")
+    ]
+
+
+def test_a_suite_limits_the_new_recordings_too(repo: Path, sub_dir: Path) -> None:
+    rec = f"{SUB}/.evalpin/recordings"
+    for suite in ("a", "a-b", "[a]"):
+        _write(repo, f"{rec}/{suite}/x.json", b"n\n")
+    base = baseref.resolve_commit(sub_dir, "origin/main")
+
+    def paths(*suites: str) -> list[str]:
+        return [c.project_path for c in baseref.changed_recordings(sub_dir, base, suites)]
+
+    assert paths("a") == [".evalpin/recordings/a/x.json"]
+    assert paths("[a]") == [".evalpin/recordings/[a]/x.json"]  # a name, and not a pattern
+    assert paths("none") == []
+
+
 # ------------------------------------------------------------------ 10. GIT_* variables in the parent
 @pytest.mark.parametrize(
     "names",
