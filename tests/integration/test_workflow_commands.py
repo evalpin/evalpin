@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -192,6 +193,99 @@ def test_a_report_on_stdout_has_no_command(project: Path, variable: bool) -> Non
     assert result.returncode == 0
     assert result.stdout.count(SHOWN) == 2  # the line and the report
     assert not [line for line in result.stdout.splitlines() if COMMAND.search(line)]
+
+
+ANNOTATION = (
+    "::error title=evalpin check::The gate fails: qa/exact-answer 0.0000 (min 0.5000). "
+    "The log and the job summary have the details."
+)
+
+
+@pytest.fixture
+def failing(project: Path) -> Path:
+    """Return a project with a gate that fails and a recorded reply that has a command."""
+    text = CONFIG.replace("default_reply: ok", f"default_reply: '{EVIL}'")
+    (project / "evalpin.yaml").write_text(text, encoding="utf-8")
+    shutil.rmtree(project / ".evalpin")
+    evalpin(project, "record")
+    return project
+
+
+def test_only_the_annotation_is_a_command(failing: Path) -> None:
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "GITHUB_"))}
+    done = subprocess.run(
+        [sys.executable, "-m", "evalpin", "check"],
+        cwd=failing,
+        env={**env, "GITHUB_ACTIONS": "true", "PYTHONUTF8": "1"},
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        encoding="utf-8",
+        check=False,
+        timeout=60,
+    )
+    lines = done.stdout.splitlines()
+    assert done.returncode == 1
+    assert SHOWN in done.stdout
+    assert [line for line in lines if COMMAND.search(line)] == [ANNOTATION]
+    assert lines[-2:] == ["result: exit 1 GATE_FAILED (1 below min)", ANNOTATION]
+
+
+def test_the_annotation_is_not_in_stdout_or_in_a_report(failing: Path) -> None:
+    done = evalpin(
+        failing, "check", "--report-json", "r.json", "--report-md", "r.md", GITHUB_ACTIONS="true"
+    )
+    assert done.returncode == 1
+    assert done.stderr == ANNOTATION + "\n"
+    texts = [done.stdout, *((failing / name).read_text("utf-8") for name in ("r.json", "r.md"))]
+    assert not [text for text in texts if "::error title" in text]
+
+
+@pytest.mark.parametrize("value", [None, "", "false", "1"])
+def test_there_is_no_annotation_outside_of_github_actions(failing: Path, value: str | None) -> None:
+    done = evalpin(failing, "check", **({} if value is None else {"GITHUB_ACTIONS": value}))
+    assert (done.returncode, done.stderr) == (1, "")
+
+
+def test_there_is_no_annotation_if_check_passes(project: Path) -> None:
+    done = evalpin(project, "check", GITHUB_ACTIONS="true")
+    assert (done.returncode, done.stderr) == (0, "")
+
+
+def test_a_file_gets_no_annotation(failing: Path) -> None:
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "GITHUB_"))}
+    with (failing / "log.txt").open("wb") as log:
+        done = subprocess.run(
+            [sys.executable, "-m", "evalpin", "check"],
+            cwd=failing,
+            env={**env, "GITHUB_ACTIONS": "true"},
+            stdout=log,
+            stderr=log,
+            check=False,
+            timeout=60,
+        )
+    assert done.returncode == 1
+    assert "::error title" not in (failing / "log.txt").read_text("utf-8")
+
+
+def test_a_bug_in_the_annotation_does_not_change_the_result(failing: Path) -> None:
+    code = (
+        "import sys; from evalpin import annotation, cli\n"
+        "def broken(_): raise ValueError(sys.argv[1])\n"
+        "annotation.error_command = broken\n"
+        "sys.exit(cli.main(['check']))\n"
+    )
+    done = subprocess.run(  # noqa: S603 - fixed command, no user input
+        [sys.executable, "-c", code, EVIL],
+        cwd=failing,
+        env={**os.environ, "GITHUB_ACTIONS": "true", "PYTHONUTF8": "1"},
+        capture_output=True,
+        encoding="utf-8",
+        check=False,
+        timeout=60,
+    )
+    assert done.returncode == 1
+    assert "warning: the annotation for GitHub Actions is missing" in done.stdout
+    assert not [line for line in done.stdout.splitlines() if COMMAND.search(line)]
 
 
 def test_a_bug_message_and_a_traceback_have_no_command(project: Path) -> None:

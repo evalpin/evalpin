@@ -16,6 +16,7 @@ PACKAGE: Final = ROOT / "src" / "evalpin"
 LEFT_OUT: Final = {
     "__init__": "has only the version",
     "__main__": "only starts cli",
+    "annotation": "makes text",
     "check_styled": "makes text",
     "check_text": "makes text",
     "cli": "reads the options and calls the other modules",

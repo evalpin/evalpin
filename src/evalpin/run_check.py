@@ -54,6 +54,7 @@ from evalpin.errors import (
     Findings,
     KeyMaterialError,
     UsageError,
+    internal_error_line,
 )
 from evalpin.graders import LlmRubricGrader, build_grader, build_judge
 from evalpin.graders.rubric import (
@@ -887,8 +888,11 @@ def run_check(
     emit: Callable[[str], None],
     environ: Mapping[str, str] | None = None,
     form: Callable[[CheckResult], Iterable[str]] = plain_lines,
+    annotate: Callable[[CheckResult], None] | None = None,
 ) -> Findings:
     """Run ``check`` and print each line of ``form`` with ``emit``. Return what the run found.
+
+    ``annotate`` gets the result after the last line. An error in it is only a warning.
 
     The base ref is ``base_ref``, else ``origin/$GITHUB_BASE_REF`` from ``environ`` (default:
     the process environment). Raise an ``EvalpinError`` with exit code 2 for a problem in the
@@ -909,7 +913,7 @@ def run_check(
             ref = baseref.resolve_base_ref(base_ref, env)
             if write_scores:
                 paths.refuse_link_to_config(config, "write scores")
-            return _check(files, suites, ref, emit, form, new_scores=write_scores)
+            return _check(files, suites, ref, emit, form, annotate, new_scores=write_scores)
         except Exception as exc:
             for warning in files.write_error(exc):
                 with contextlib.suppress(Exception):  # the first error can come from emit
@@ -1062,6 +1066,7 @@ def _check(
     ref: str | None,
     emit: Callable[[str], None],
     form: Callable[[CheckResult], Iterable[str]],
+    annotate: Callable[[CheckResult], None] | None,
     *,
     new_scores: bool,
 ) -> Findings:
@@ -1089,6 +1094,12 @@ def _check(
         warnings.append(report.bug_warning(exc))
     for warning in warnings:
         emit(one_line(warning))
+    if annotate is not None:
+        try:
+            annotate(result)
+        except Exception as exc:
+            reason = internal_error_line(exc)
+            emit(one_line(f"warning: the annotation for GitHub Actions is missing: {reason}"))
     if result.new_scores is not None:
         write_scores(root, result.new_scores)
     return result.findings
