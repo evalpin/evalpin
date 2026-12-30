@@ -281,8 +281,9 @@ class OpenAICompatibleProvider:
         except httpx.DecodingError:
             raise MalformedResponse(f"response could not be decoded from {self._host}") from None
         except httpx.RequestError as exc:
+            problem = _certificate_problem(exc)
             raise ConnectionFailed(
-                f"connection failed to {self._host}{_certificate_problem(exc)}"
+                f"connection failed to {self._host}{problem}", bad_certificate=bool(problem)
             ) from None
 
     def _exchange_in_time(self, content: bytes, timeout_s: float) -> _RawReply:
@@ -339,9 +340,15 @@ class OpenAICompatibleProvider:
     def _parse_success(self, status: int, raw_body: bytes) -> ProviderResponse:
         usage: Usage | None = None
 
-        def malformed(reason: str) -> MalformedResponse:
+        def malformed(
+            reason: str, *, no_text: bool = False, cut: bool = False
+        ) -> MalformedResponse:
             return MalformedResponse(
-                f"{self._prefix(status)}: {reason}", usage=usage, status_code=status
+                f"{self._prefix(status)}: {reason}",
+                usage=usage,
+                status_code=status,
+                no_text=no_text,
+                cut=cut,
             )
 
         try:
@@ -358,7 +365,11 @@ class OpenAICompatibleProvider:
         message = choice.get("message") if isinstance(choice, dict) else None
         content = message.get("content") if isinstance(message, dict) else None
         if not isinstance(content, str):
-            raise malformed("the first choice has no text content")
+            raise malformed(
+                "the first choice has no text content",
+                no_text=isinstance(message, dict) and content is None,
+                cut=isinstance(choice, dict) and choice.get("finish_reason") == "length",
+            )
         finish_reason = choice.get("finish_reason")
         model = data.get("model")
         raw: dict[str, JsonValue] = {

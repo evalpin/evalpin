@@ -993,7 +993,8 @@ Each other answer has no valid score, for example a refusal, or a text that the 
 
 - The provider can refuse the request for one grade with HTTP 400, for example because of a filter. This costs
   nothing and gives no recording. `record` shows a warning, continues with the next grade, and stops with exit 5 at
-  the end. After each other error of the provider, the run stops as [for a reply](#retries).
+  the end. If the message names a param, for example `temperature`, correct the `params` of the grader. After each
+  other error of the provider, the run stops as [for a reply](#retries).
 - An answer that is equal to the graded reply has no valid score, because a weak judge can repeat the reply. So do
   not use this grader for a prompt that itself gives an object with a `score`.
 - Some providers can make sure that the answer is JSON. For OpenAI, add `response_format: {type: json_object}` to
@@ -1362,8 +1363,9 @@ If the system stops the process in the middle of a write, a temporary file can s
 complete. Delete this file, so that you do not commit it.
 
 The provider can give no reply text for a case at each run, for example because of a refusal. Then `record`
-stops at this case each time (exit 5), and the provider can bill each call. Move the case to the end of the
-cases file, or remove it.
+stops at this case each time (exit 5), and the provider can bill each call. Change the prompt, or move the case to
+the end of the cases file, or remove it. If the output limit ended the answer (`finish_reason` is `length`), increase
+the limit in the `params` of the suite. The message names the first step.
 
 ## Request key
 

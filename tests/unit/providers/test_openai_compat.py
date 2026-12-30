@@ -734,6 +734,7 @@ def test_wrong_certificate_message(reason: str) -> None:
     assert str(info.value) == (
         f"connection failed to api.openai.com: the TLS certificate is not valid: {reason}"
     )
+    assert info.value.bad_certificate
     _assert_clean(info.value)
 
 
@@ -744,6 +745,7 @@ def test_other_tls_problem_is_not_a_certificate_problem() -> None:
     with _provider(handler) as provider, pytest.raises(ConnectionFailed) as info:
         provider.complete(_request())
     assert str(info.value) == "connection failed to api.openai.com"
+    assert not info.value.bad_certificate
 
 
 def _assert_clean(error: BaseException) -> None:

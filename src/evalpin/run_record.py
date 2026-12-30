@@ -97,6 +97,11 @@ _MAX_INVALID: Final = 3
 # UTF-8 bytes for one token of a reply that is not known yet. Real text has fewer bytes.
 _BYTES_PER_TOKEN: Final = 4
 _GRADE_SIZE_FIX: Final = "Use a shorter rubric or case, smaller params of the grader, or a smaller output limit of the suite."
+# The provider refused each request with HTTP 400, for example because of a param or a filter.
+_REFUSED_FIX: Final = (
+    "If the message names a param, correct the params of the grader. "
+    "If not, change the rubric, or remove the case."
+)
 # A test replaces it, so that no test waits.
 _sleep = time.sleep
 _ZERO_PRICE = ModelPrice.model_construct(input_per_mtok=Decimal(0), output_per_mtok=Decimal(0))
@@ -535,6 +540,36 @@ def _gives_no_text(call: _PlannedCall, exc: Exception) -> bool:
     )
 
 
+def _next_step(call: _PlannedCall, exc: Exception, again: str) -> str:
+    """Return what the user can do after a failed call. ``again`` is the text about a new run."""
+    import evalpin.providers as providers  # lazy import
+
+    match exc:
+        case providers.AuthError():
+            variable = f"the environment variable that {_key_field(call.provider_id)} names"
+            return f"Check the API key in {variable}. {again}"
+        case providers.MalformedResponse():
+            if not exc.no_text:
+                step = "Check base_url in the config."
+            elif exc.cut:
+                step = f"Raise {OUTPUT_LIMIT} of the {call.owner}."
+            else:
+                step = "Change the prompt, or remove the case."
+            return f"{step} {again} A new run makes this call again, and you can pay for it again."
+        case providers.UnexpectedRedirect():
+            return f"Correct base_url in the config. {again}"
+        case providers.ConnectionFailed(bad_certificate=True):
+            return f"Correct base_url, or the certificate of the host. {again}"
+        case providers.BadRequest(status_code=404 | 405 | 501):
+            return f"Correct the model or base_url in the config. {again}"
+        case providers.BadRequest(status_code=400 | 413 | 422):
+            text = "rubric" if isinstance(call, _GradeCall) else "prompt"
+            return f"Correct the model, the params, or the {text}. {again}"
+        case providers.BadRequest():
+            return f"Look for this status in the docs of the provider. {again}"
+    return again
+
+
 def _is_refused(call: _PlannedCall, exc: ProviderFailure) -> bool:
     """Return True if the provider did not accept this one request to a judge: HTTP 400.
 
@@ -565,14 +600,11 @@ def _call(
         cost = _failed_attempt_cost(exc, worst, price)
         ledger.add_cost(cost)
         if not _gives_no_text(call, exc):
-            if isinstance(exc, providers.AuthError):  # a new run alone cannot help
-                variable = f"the environment variable that {_key_field(call.provider_id)} names"
-                again = f"Check the API key in {variable}. {again}"
             raise ProviderFailure(
                 f"{where}: the provider call failed",
                 cause=exc,
                 why=str(exc),
-                fix=again,
+                fix=_next_step(call, exc, again),
             ) from exc
         problem = str(exc)
         response = _no_text(exc.usage if isinstance(exc, providers.MalformedResponse) else None)
@@ -883,13 +915,14 @@ def _no_valid_grades(
     cause: InvalidGradeError,
     plan: _Plan,
 ) -> ProviderFailure:
+    """Return the error. ``fixes`` has one text for each paid answer, and none for a refused request."""
+    first = grade_fix(fixes) if fixes else _REFUSED_FIX
     return ProviderFailure(
         what,
         cause=cause,
         why=f"Grades {path_list(invalid)}; the last problem: {cause.problem}",
         fix=(
-            f"{grade_fix(fixes)} "
-            f"Then run record again{' without --all' if plan.replace_all else ''}. "
-            "It asks for these grades again, and you pay for each answer."
+            f"{first} Then run record again{' without --all' if plan.replace_all else ''}. "
+            f"It asks for these grades again{', and you pay for each answer' if fixes else ''}."
         ),
     )

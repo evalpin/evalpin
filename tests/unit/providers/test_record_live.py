@@ -514,8 +514,8 @@ def test_auth_and_rate_limit_errors_cost_nothing(
     assert exc_info.value.exit_code == 5
     assert isinstance(exc_info.value.cause, error)
     key = "Check the API key in the environment variable that providers.llm.api_key_env names. "
-    again = "Run record again to continue."
-    assert exc_info.value.fix == (key + again if status in (401, 403) else again)
+    first = {401: key, 403: key, 404: "Correct the model or base_url in the config. "}
+    assert exc_info.value.fix == first.get(status, "") + "Run record again to continue."
     assert len(fake_openai_server.requests) == 1
     assert lines[-1] == ("result: exit 5 PROVIDER_ERROR (0 of 2 recordings written, 1 call, $0.00)")
     assert recordings(tmp_path) == []
@@ -533,6 +533,86 @@ def test_every_other_status_costs_the_worst_case(
     assert exc_info.value.exit_code == 5
     assert len(fake_openai_server.requests) == 1
     assert lines[-1].endswith("(0 of 1 recording written, 1 call, $0.0003948)")
+
+
+@pytest.mark.parametrize(
+    ("status", "step"),
+    [
+        (302, "Correct base_url in the config. "),
+        (405, "Correct the model or base_url in the config. "),
+        (501, "Correct the model or base_url in the config. "),
+        (400, "Correct the model, the params, or the prompt. "),
+        (413, "Correct the model, the params, or the prompt. "),
+        (422, "Correct the model, the params, or the prompt. "),
+        (402, "Look for this status in the docs of the provider. "),
+        (408, ""),
+        (500, ""),
+    ],
+)
+def test_the_next_step_after_a_status_that_a_new_run_does_not_change(
+    tmp_path: Path, fake_openai_server: FakeOpenAIServer, status: int, step: str
+) -> None:
+    config = make_project(tmp_path, fake_openai_server.base_url, live="  retries: 0\n")
+    fake_openai_server.enqueue(ScriptedReply(status=status, json_body={"error": {"message": "no"}}))
+    with pytest.raises(ProviderFailure) as exc_info:
+        go(config, [], max_cost=D("0.01"))
+    assert exc_info.value.fix == f"{step}Run record again to continue."
+
+
+def _choice(message: object, finish_reason: str) -> bytes:
+    usage = {"prompt_tokens": 1000, "completion_tokens": 100}
+    choice = {"message": message, "finish_reason": finish_reason}
+    return json.dumps({"choices": [choice], "usage": usage}).encode()
+
+
+@pytest.mark.parametrize(
+    ("body", "step", "cost"),
+    [
+        (
+            _choice({"content": None, "refusal": "No."}, "stop"),
+            "Change the prompt, or remove the case.",
+            "$0.00015",
+        ),
+        (_choice({"refusal": "No."}, "stop"), "Change the prompt, or remove the case.", "$0.00015"),
+        (
+            _choice({"content": None}, "length"),
+            "Raise the output limit (max_tokens or max_completion_tokens) of the suite.",
+            "$0.00015",
+        ),
+        (_choice({"content": ["a"]}, "stop"), "Check base_url in the config.", "$0.00015"),
+        (_choice(None, "stop"), "Check base_url in the config.", "$0.00015"),
+        (b"<html>Sign in</html>", "Check base_url in the config.", "$0.0003948"),
+    ],
+)
+def test_after_a_reply_with_no_text_the_message_says_that_a_new_run_can_cost_money(
+    tmp_path: Path, fake_openai_server: FakeOpenAIServer, body: bytes, step: str, cost: str
+) -> None:
+    config = make_project(tmp_path, fake_openai_server.base_url)
+    fake_openai_server.enqueue(ScriptedReply(raw_body=body))
+    lines: list[str] = []
+    with pytest.raises(ProviderFailure) as exc_info:
+        go(config, lines, max_cost=D("0.01"))
+    assert exc_info.value.fix == (
+        f"{step} Run record again to continue. "
+        "A new run makes this call again, and you can pay for it again."
+    )
+    assert lines[-1].endswith(f"(0 of 1 recording written, 1 call, {cost})")
+
+
+@pytest.mark.parametrize(
+    ("bad", "step"), [(True, "Correct base_url, or the certificate of the host. "), (False, "")]
+)
+def test_the_next_step_after_a_failed_connection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, bad: bool, step: str
+) -> None:
+    def fail(_self: object, _request: object) -> None:
+        raise ConnectionFailed("connection failed to api.openai.com", bad_certificate=bad)
+
+    monkeypatch.setattr(OpenAICompatibleProvider, "complete", fail)
+    config = make_project(tmp_path, "https://api.openai.com/v1")
+    with pytest.raises(ProviderFailure) as exc_info:
+        go(config, [], max_cost=D("0.01"))
+    assert exc_info.value.fix == f"{step}Run record again to continue."
 
 
 def test_a_long_response_format_is_in_the_estimate(

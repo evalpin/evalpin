@@ -276,12 +276,29 @@ def test_refused_requests_do_not_block_the_other_grades(
     assert warning in text
     assert "\x1b" not in text
     assert f"error: {len(bad)} grades have no valid score." in text
+    # A refused request costs nothing, so the message says nothing about money.
+    assert (
+        "If the message names a param, correct the params of the grader. "
+        "If not, change the rubric, or remove the case. "
+        "Then run record again. It asks for these grades again.\n"
+    ) in text
+    assert "pay" not in text
     names = {f"q-{n}.tone.json" for n in range(1, 7) if n not in bad}
     assert {name for name in project.files() if "tone" in name} == names
     assert not (project.root / ".evalpin/scores.json").exists()
     models.calls.clear()
     assert project.run("record")[0] == 5
     assert models.calls == [f"grade {n}" for n in bad]
+
+
+def test_with_a_refused_request_and_a_paid_answer_the_message_is_about_the_paid_one(
+    project: Project, models: Models
+) -> None:
+    models.answers = lambda n: FILTERED if n == 1 else "I refuse." if n == 2 else GOOD
+    code, text = project.run("record")
+    assert code == 5, text
+    assert "Set response_format in the params of the grader" in text
+    assert "It asks for these grades again, and you pay for each answer." in text
 
 
 def test_a_refused_request_does_not_start_the_count_again(project: Project, models: Models) -> None:
@@ -310,6 +327,7 @@ def test_a_problem_of_the_provider_stops_at_the_first_grade(
     code, text = project.run("record")
     assert (code, models.calls[3:]) == (5, ["grade 1"]), text
     assert project.files() == ["q-1.json", "q-2.json", "q-3.json"]
+    assert ("Correct the model, the params, or the rubric." in text) == ("422" in str(error))
 
 
 @pytest.mark.parametrize("error", [REFUSED, FILTERED])
