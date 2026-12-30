@@ -41,6 +41,7 @@ from evalpin.check_text import (
     quoted,
     reason_text,
     result_text,
+    rule_texts,
     stale_groups,
     step_text,
     weaker_text,
@@ -231,15 +232,19 @@ def _limits(item: GatedMetric) -> str:
 class _Wrong:
     """A wrong reply of a metric that fails. Each text is safe. ``new``: it was right before.
 
-    ``expected`` or ``rule`` is empty if it does not apply.
+    ``expected`` or ``rules`` is empty if it does not apply.
     """
 
     label: str
     input: str
     expected: str
     reply: str
-    rule: str
+    rules: tuple[str, ...]
     new: bool
+
+    @property
+    def rule(self) -> str:
+        return ", ".join(self.rules)
 
 
 def _wrong_replies(result: CheckResult) -> list[_Wrong]:
@@ -249,7 +254,7 @@ def _wrong_replies(result: CheckResult) -> list[_Wrong]:
             safe(quoted(item.reply.input)),
             "" if item.expected is None else safe(quoted(item.expected)),
             safe(quoted(item.reply.text)),
-            ", ".join(item.rules),
+            tuple(rule_texts(item)),
             item.now_wrong,
         )
         for item in result.wrong_replies
@@ -430,11 +435,8 @@ def _reply_rows(result: CheckResult, width: int) -> list[Text]:
             continue
         name = cut_start(item.label, room - len(tag))
         rows.append(Text.assemble(space, name, new))
-        texts = (
-            ("expected", item.expected, good),
-            ("reply", item.reply, bad),
-            ("rule", item.rule, ""),
-        )
+        texts = [("expected", item.expected, good), ("reply", item.reply, bad)]
+        texts.extend(("rule", rule, style(None)) for rule in item.rules)
         for word, text, color in texts:
             if text:
                 shorter = (cut(text, room - 12), color)
