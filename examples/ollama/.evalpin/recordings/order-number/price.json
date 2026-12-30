@@ -1,0 +1,37 @@
+{
+  "cost_usd": 0,
+  "evalpin_version": "0.2.0",
+  "format_version": 1,
+  "key_material": {
+    "base_url": "http://localhost:11434/v1",
+    "key_version": 1,
+    "kind": "completion",
+    "messages": [
+      {
+        "content": "Find the order number in the message of a customer. Write only the number. If the message has no order number, write only the word none.",
+        "role": "system"
+      },
+      {
+        "content": "You charged me 120 dollars for order 55067, but the page said 95 dollars.",
+        "role": "user"
+      }
+    ],
+    "model": "qwen2.5:1.5b-instruct",
+    "params": {
+      "max_tokens": 20,
+      "seed": 1,
+      "temperature": 0
+    },
+    "provider_type": "openai-compatible"
+  },
+  "request_key": "sha256:b67f072c1db14c5099f60725044c94592fc26c1f67db1c759f966fffc68298c6",
+  "response": {
+    "finish_reason": "stop",
+    "model": "qwen2.5:1.5b-instruct",
+    "text": "55067"
+  },
+  "usage": {
+    "input_tokens": 69,
+    "output_tokens": 6
+  }
+}
