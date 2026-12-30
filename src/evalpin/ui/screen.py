@@ -24,7 +24,7 @@ from evalpin.errors import EvalpinError, error_lines
 from evalpin.paint import BAD, BOLD, GOOD, NEUTRAL, NEXT, OLD, SOFT, style
 from evalpin.styled import cut_start, safe, wrap
 from evalpin.ui.live import Confirm, RunState
-from evalpin.ui.run_view import HIDDEN, rows_of_run
+from evalpin.ui.run_view import HIDDEN, rows_of_run, short_rows_of_run
 from evalpin.ui.view import CaseRow, GroupRow, Row, Title, View
 
 if TYPE_CHECKING:
@@ -64,7 +64,7 @@ _KEYS: Final = (
     ("a", "Show all cases, or only what needs a look."),
     ("n", "Show all scores, all notes, and the next step."),
     ("r", "Record what is stale or missing. The app shows the cost and asks first."),
-    ("s", "Stop a run after the current call."),
+    ("s esc", "Stop a run after the current call."),
     ("?", "Show this help."),
     ("esc", "Go back."),
     ("q", "Quit."),
@@ -169,10 +169,6 @@ class Runs(Protocol):
 
 class RunChanged(Message):
     """The run has news. The thread of the run sends this."""
-
-    def __init__(self, live: OpenRun) -> None:
-        super().__init__()
-        self.live = live
 
 
 class ResultApp(App[None]):
@@ -344,7 +340,10 @@ class ResultApp(App[None]):
             text = (
                 f"The window is too small. The app needs {_LEAST[0]} columns and {_LEAST[1]} rows."
             )
-            return [Text(line) for line in wrap(text, width)]
+            rows = [Text(line) for line in wrap(text, width)]
+            if self.live is not None and self.page == "run" and self.status is not None:
+                rows = [*short_rows_of_run(self.status, width), *rows]
+            return rows
         if self.page == "help":
             return _help(width)
         if self.page == "run" and self.status is not None:
@@ -372,10 +371,10 @@ class ResultApp(App[None]):
         return row
 
     def _keys_row(self) -> Text:
-        if self._too_small:
-            return _keys([("q", "quit")])
         if self.page == "run" and self.live is not None:
             return self._keys_of_run()
+        if self._too_small:
+            return _keys([("q", "quit")])
         if self.page:
             return _keys([("↑↓", "scroll"), ("esc", "back"), ("q", "quit")])
         keys = [("↑↓", "move"), ("space", "scroll"), ("/", "search")]
@@ -402,31 +401,38 @@ class ResultApp(App[None]):
         status = self.status
         return self.page == "run" and status is not None and status.state is RunState.ASKS
 
+    @property
+    def _plans(self) -> bool:
+        return self.status is not None and self.status.state is RunState.PLANS
+
     def action_record(self) -> None:
         """Make the plan of a new run. It asks before the first call. One run at a time."""
         if self.runs is None or self.live is not None:
             return
-        self.live = live = self.runs.new(lambda: self._send_news(live))
+        self.live = live = self.runs.new(self._send_news)
         self.news, self.early, self.problem = False, False, []
         self.page, self.status = "run", live.status
         self.query_one(Details).top = 0
         self.draw(self.window)
         live.start()
 
-    def _send_news(self, live: OpenRun) -> None:
+    def _send_news(self) -> None:
         """Send a message to the app, in the thread of the run. An error is a no for the run."""
         if self.news:
             return  # the app did not read the status yet
         self.news = True
-        if not self.post_message(RunChanged(live)):
+        if not self.post_message(RunChanged()):
             raise RuntimeError("the app is closed")
 
-    def on_run_changed(self, event: RunChanged) -> None:
-        """Show the new status, or the new result after the end of the run."""
-        if event.live is not self.live:
-            return
+    def on_run_changed(self) -> None:
+        """Show the new status, or the new result after the end of the run.
+
+        The message can be a late one of an old run. So this always looks at the run of now.
+        """
         self.news = False  # before the look at the status, so that no change is lost
-        self.status = status = event.live.status
+        if self.live is None:
+            return
+        self.status = status = self.live.status
         if status.over:
             self.live = None
             if status.state is RunState.BUG:
@@ -438,6 +444,8 @@ class ResultApp(App[None]):
                     self.page = ""
             else:
                 self._check_again()
+                if status.state is RunState.FAILED:  # also if `esc` closed the page before the plan
+                    self.page, self.typing = "run", False
         self.draw(self.window)
 
     def _check_again(self) -> None:
@@ -483,18 +491,14 @@ class ResultApp(App[None]):
         event.prevent_default()
         if self._asks:
             self._answer(self.live, event)
-        elif event.key == "s" and self.status is not None and self.status.state is RunState.RUNS:
-            self.live.stop()
-            self.status = self.live.status  # `stop` sends no message
-            self._draw_body()
-        elif (
-            event.key == "escape"
-            and self.status is not None
-            and self.status.state is RunState.PLANS
-        ):
+        elif self._plans and event.key == "escape":
             self.live.stop()
             self.page = ""
             self.draw(self.window)
+        elif not self._plans and event.key in ("s", "escape"):  # `esc` can be a late cancel
+            self.live.stop()
+            self.status = self.live.status  # `stop` sends no message
+            self._draw_body()
 
     def _answer(self, live: OpenRun, event: Key) -> None:
         """Give the answer of this key. A ``y`` with no complete question is no answer."""
@@ -505,19 +509,20 @@ class ResultApp(App[None]):
             self.early = True
             self._draw_body()
             return
-        self.confirm = None
         live.answer(yes=yes)
-        if not yes:
+        if yes:
+            self.status = live.status  # the question is over now, before the message of the run
+        else:
             self.page = ""
-            self.draw(self.window)
+        self.draw(self.window)
 
     def _keys_of_run(self) -> Text:
         state = None if self.status is None else self.status.state
         if state is RunState.ASKS:
-            start = [] if self.hidden else [("y", "start")]
+            start = [] if self.hidden or self._too_small else [("y", "start")]
             return _keys([*start, ("esc", "cancel"), ("q", "quit")])
         if state is RunState.RUNS and self.status is not None and not self.status.stopping:
-            return _keys([("s", "stop"), ("q", "stop and quit")])
+            return _keys([("s esc", "stop"), ("q", "stop and quit")])
         return _keys([("q", "quit")])
 
     def permit_nothing(self) -> None:

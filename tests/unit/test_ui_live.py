@@ -21,9 +21,10 @@ import pytest
 
 from evalpin import cli
 from evalpin.config import load_project
-from evalpin.errors import EvalpinError, redact
+from evalpin.errors import EvalpinError, redact, register_secret
 from evalpin.ledger import usd
-from evalpin.ui.live import Confirm, LiveRun, RunState, Session, Status
+from evalpin.record_events import LiveProvider, Planned
+from evalpin.ui.live import Confirm, LiveRun, RunState, Session, Status, _question
 from evalpin.ui.start import register_keys
 
 if TYPE_CHECKING:
@@ -808,6 +809,65 @@ def test_a_bug_in_the_run_goes_to_the_app(
     assert status.state is RunState.BUG
     assert status.bug is bug
     assert status.progress.total.written == 4
+
+
+def test_after_a_yes_the_question_is_over_before_the_thread_of_the_run_wakes_up(
+    tmp_path: Path, server: Server
+) -> None:
+    screen = Screen(project(tmp_path, server))
+    screen.until(RunState.ASKS)
+    with screen.run._news:  # the thread of the run cannot go on
+        screen.run.answer(yes=True)
+        status = screen.run.status
+        assert (status.state, status.question) == (RunState.RUNS, None)
+        screen.run.answer(yes=False)  # only the first answer counts
+        screen.run.stop()
+    assert screen.end().state is RunState.DECLINED
+    assert server.calls == []
+
+
+@pytest.mark.parametrize("key", ["0", "1", "$", "."])
+def test_a_short_key_does_not_hide_the_cost(key: str) -> None:
+    register_secret(key)
+    provider = LiveProvider("llm", f"host{key}", "api_key_env")
+    plan = Planned([("qa", "q-1")] * 10, 1, [provider], Decimal("12.50"), Decimal(20))
+    question = _question(plan, Session(Decimal("0.10")))
+    assert question.title == "Record now? This makes 10 calls. 1 recording is fresh."
+    cost, host, spent = question.facts
+    assert cost == "highest possible cost $12.50 with no retry, spend cap $20.00"
+    assert spent.startswith("spent since the app started: $0.10")
+    assert "host***" in host
+
+
+@pytest.mark.parametrize(
+    ("cap", "waiting", "calls", "fact"),
+    [
+        (2, 0, "2 of 10 calls", "call cap 2, so the run stops after 2 calls"),
+        (1, 0, "1 of 10 calls", "call cap 1, so the run stops after 1 call"),
+        (9, 5, "up to 9 of 10 calls", "call cap 9, so the run stops after 9 calls"),
+        (10, 0, "10 calls", None),
+        (1000, 5, "up to 10 calls", None),
+    ],
+)
+def test_the_question_has_a_call_cap_that_stops_the_run(
+    cap: int, waiting: int, calls: str, fact: str | None
+) -> None:
+    cases = [("qa", "q-1")] * 10
+    plan = Planned(cases, 0, (), Decimal(1), Decimal(2), waiting=waiting, max_calls=cap)
+    question = _question(plan, Session())
+    assert question.title == f"Record now? This makes {calls}."
+    assert [x for x in question.facts if "call cap" in x] == ([] if fact is None else [fact])
+
+
+def test_the_call_cap_of_the_question_is_the_one_of_the_run(tmp_path: Path, server: Server) -> None:
+    screen = Screen(project(tmp_path, server), max_calls=2)
+    question = screen.until(RunState.ASKS).question
+    assert question is not None
+    assert question.title == "Record now? This makes 2 of 4 calls."
+    assert question.facts[1] == "call cap 2, so the run stops after 2 calls"
+    screen.run.answer(yes=True)
+    assert screen.end().state is RunState.FAILED
+    assert server.calls == ["Case 1", "Case 2"]
 
 
 # ---------------------------------------------------------------- the keys of the question

@@ -939,6 +939,8 @@ class MadeUpRun:
 
     def answer(self, *, yes: bool) -> None:
         self.did.append("yes" if yes else "no")
+        if yes:
+            self.status = replace_fields(self.status, state=RunState.RUNS, question=None)
 
     def stop(self) -> None:
         self.did.append("stop")
@@ -1029,10 +1031,14 @@ class Player:
             await self.pilot.pause(0.01)
 
     async def key_at(self, key: str, moment: float) -> None:
+        self.send(key, moment)
+        await self.pilot.pause()
+
+    def send(self, key: str, moment: float) -> None:
+        """Put the key into the queue of the app, and do not wait."""
         event = Key(key, key if len(key) == 1 else None)
         event.time = moment
         self.app.post_message(event)
-        await self.pilot.pause()
 
 
 def play(
@@ -1061,6 +1067,85 @@ def test_a_y_after_one_quiet_second_is_the_only_yes() -> None:
         assert player.run.did == ["start", "yes"]
         await player.key_at("y", since + 9)  # nobody needs a second one
         assert player.run.did == ["start", "yes"]
+
+    play(use)
+
+
+@pytest.mark.parametrize(
+    ("key", "stops"),
+    [("escape", True), ("s", True), ("enter", False), ("n", False), ("down", False), ("y", False)],
+)
+def test_a_key_directly_after_the_yes_does_not_hide_the_run(key: str, stops: bool) -> None:
+    async def use(player: Player) -> None:
+        since = await player.ask()
+        player.send("y", since + 1.5)
+        player.send(key, since + 1.6)
+        await player.pilot.pause()  # the run sent no message yet
+        assert player.run.did == ["start", "yes", *(["stop"] if stops else [])]
+        assert "Recording." in player.shown
+        assert ("Stops now. No new call starts." in player.shown) == stops
+        assert ("s esc stop  q stop and quit" in player.shown) == (not stops)
+        assert "3 wrong replies" not in player.shown
+
+    play(use)
+
+
+def test_after_the_yes_the_question_does_not_come_back() -> None:
+    async def use(player: Player) -> None:
+        since = await player.ask()
+        await player.key_at("y", since + 1.5)
+        await player.pilot.resize_terminal(90, 28)
+        await player.pilot.pause()
+        await player.pilot.pause(0.1)
+        assert "Recording." in player.shown
+        assert player.app.confirm is None
+        await player.key_at("s", since + 9)
+        assert player.run.did == ["start", "yes", "stop"]
+
+    play(use)
+
+
+def test_a_window_that_is_too_small_says_that_a_run_is_open() -> None:
+    async def use(player: Player) -> None:
+        since = await player.ask()
+        await player.key_at("y", since + 1.5)
+        await player.pilot.resize_terminal(50, 12)
+        await player.until(lambda: "The window is too small" in player.shown)
+        assert "A run is open. s: stop" in player.shown
+        assert "0 of 3 recordings written, 0 calls, $0.00" in " ".join(player.shown.split())
+        assert "s esc stop  q stop and quit" in player.shown
+        await player.press("s")
+        assert "The run stops." in player.shown
+        assert player.run.did == ["start", "yes", "stop"]
+
+    play(use)
+
+
+def test_an_error_after_esc_in_the_plan_is_visible() -> None:
+    async def use(player: Player) -> None:
+        await player.press("r", "escape")
+        assert "3 wrong replies" in player.shown
+        error = UsageError("the key is missing", why="LLM_KEY is not set", fix="Set it.")
+        await player.becomes(RunState.FAILED, error=error)
+        assert "LLM_KEY is not set" in player.shown
+        assert "The run changed no file." in player.shown
+
+    play(use)
+
+
+def test_late_news_of_an_old_run_does_not_block_the_new_one() -> None:
+    async def use(player: Player) -> None:
+        await player.press("r")
+        old = player.run
+        await player.becomes(RunState.STOPPED)
+        await player.press("r")
+        assert len(player.runs.made) == 2
+        thread = threading.Thread(target=old.changed)
+        thread.start()
+        thread.join()
+        player.run.becomes(RunState.ASKS, question=ASKED, progress=planned())
+        await player.pilot.pause()
+        await player.until(lambda: ASKED.title in player.shown)
 
     play(use)
 
@@ -1109,7 +1194,7 @@ def test_quit_in_the_question_and_in_a_run_permits_nothing(keys: tuple[str]) -> 
     async def in_run(player: Player) -> None:
         await player.press("r")
         await player.becomes(RunState.RUNS, progress=planned())
-        assert "s stop  q stop and quit" in player.shown
+        assert "s esc stop  q stop and quit" in player.shown
         await player.pilot.press(*keys)
 
     for use in (in_question, in_run):
@@ -1242,13 +1327,13 @@ def test_a_run_shows_its_calls_and_stops_after_the_current_one() -> None:
         await player.becomes(RunState.RUNS, progress=progress, calling=True, current="qa/q-2")
         assert "1 of 3 recordings written, 1 call, $0.50" in player.shown
         assert "Waiting for the reply to qa/q-2." in player.shown
-        await player.press("a", "slash", "n", "question_mark", "r", "y", "escape")
+        await player.press("a", "slash", "n", "question_mark", "r", "y", "enter")
         assert player.run.did == ["start"]
         assert "Recording." in player.shown
         await player.press("s")
         assert player.run.did == ["start", "stop"]
         assert "Stops after this call." in player.shown  # the run sends no message for this
-        assert "s stop" not in player.shown
+        assert "esc stop" not in player.shown
         await player.becomes(RunState.STOPPED, calling=False, current="")
         assert "You stopped the run." in player.shown
         assert "record: 1 of 3 recordings written, 1 call, $0.50" in player.shown

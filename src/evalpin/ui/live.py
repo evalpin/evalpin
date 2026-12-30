@@ -165,10 +165,16 @@ class LiveRun:
             return self._status
 
     def answer(self, *, yes: bool) -> None:
-        """Answer the question. Only the first answer counts, and only while the run asks."""
+        """Answer the question. Only the first answer counts, and only while the run asks.
+
+        After a yes, the status is the one of a run at once, and not when the thread wakes up. So
+        no reader can take the question for an open one.
+        """
         with self._news:
             if self._status.state is RunState.ASKS and self._answer is None:
                 self._answer = yes
+                if yes:
+                    self._status = replace(self._status, state=RunState.RUNS, question=None)
                 self._news.notify_all()
 
     def stop(self) -> None:
@@ -288,7 +294,6 @@ class LiveRun:
             if not (self._answer and self._permitted()):
                 self._answer = False
                 raise _NotPermittedError
-            self._status = replace(self._status, state=RunState.RUNS, question=None)
         self._tell()
         self._need_permission()  # with no call, record writes the scores now
 
@@ -305,11 +310,21 @@ def _question(plan: Planned, session: Session) -> Question:
     if not plan.cases:
         return Question("0 calls. Write the scores?", ())
     facts = plan_facts(plan, always_cap=True)
+    # Only the lines of the providers have texts of the project. A short key, such as "1", must not
+    # hide a part of the cost.
+    first = len(facts) - len(plan.providers)
+    facts[first:] = map(safe, facts[first:])
     if session.spent_usd:
         spent = f"spent since the app started: {usd(session.spent_usd)}"
         facts.append(spent if plan.cap_usd is None else f"{spent}. This run has its own spend cap")
-    calls = f"{'up to ' if plan.waiting else ''}{count(len(plan.cases), 'call')}"
+    calls = count(len(plan.cases), "call")
+    if plan.max_calls is not None and plan.max_calls < len(plan.cases):
+        calls = f"{plan.max_calls} of {calls}"
+        cap = count(plan.max_calls, "call")
+        facts.insert(1, f"call cap {plan.max_calls}, so the run stops after {cap}")
+    if plan.waiting:
+        calls = f"up to {calls}"
     title = f"Record now? This makes {calls}."
     if plan.fresh:
         title += f" {count(plan.fresh, 'recording is', 'recordings are')} fresh."
-    return Question(title, tuple(map(safe, facts)))
+    return Question(title, tuple(facts))

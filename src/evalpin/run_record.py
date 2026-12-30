@@ -717,6 +717,7 @@ def run_record(
         replace_all=replace_all,
         dry_run=dry_run,
         waiting=len(plan.waiting),
+        max_calls=ledger.max_calls,
     )
     if dry_run:
         emit(event)

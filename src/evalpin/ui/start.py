@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 import sys
+from contextlib import suppress
 from decimal import Decimal
 from importlib.metadata import PackageNotFoundError, version
 from typing import TYPE_CHECKING, Final
@@ -30,6 +31,9 @@ _KEPT_VARIABLE: Final = "TEXTUAL_ANIMATIONS"
 _SHORT_S: Final = 0.3  # most runs end so fast that a line about the wait has no use
 _STEP_S: Final = 0.5  # a wait with no end could stop Ctrl-C on Windows
 _LAST_S: Final = 1.0  # after Ctrl-C: a file that is written now becomes complete
+_WAITS_NO_CALL: Final = (
+    "evalpin: the app is closed. This waits for the end of the run. No call is open"
+)
 _WAITS: Final = (
     "evalpin: the app is closed. This waits for the end of the current call. Ctrl-C does not wait, "
     "but then the reply is lost, and you can pay for it"
@@ -75,8 +79,8 @@ def run_ui(
     except BaseException:  # Ctrl-C, or an error of Textual at the end of the app
         runs.end(write, wait=False)
         raise
-    runs.end(write)
-    return bug
+    bug_of_run = runs.end(write)
+    return bug_of_run if bug is None else bug
 
 
 class Runs:
@@ -125,24 +129,27 @@ class Runs:
         self._made.append(run)
         return run
 
-    def end(self, write: Callable[[str], None], *, wait: bool = True) -> None:
+    def end(self, write: Callable[[str], None], *, wait: bool = True) -> BaseException | None:
         """Wait for the current call after the app, and write the money of the runs.
 
-        With ``wait=False``, or after ``Ctrl-C``, the call does not end, but a write does.
+        With ``wait=False``, or after ``Ctrl-C``, the call does not end, but a write does. Return the
+        bug that stopped the last run, or None.
         """
         if not self._made:
-            return
+            return None
         run = self._made[-1]
         run.close()
         try:
             if wait and not run.wait(_SHORT_S):
-                write(_WAITS)
+                write(_WAITS if run.status.calling else _WAITS_NO_CALL)
                 while not run.wait(_STEP_S):
                     pass
         finally:
-            run.wait(_LAST_S)
+            with suppress(KeyboardInterrupt):  # a second one must not hide the money
+                run.wait(_LAST_S)
             for line in self._last_lines():
                 write(line)
+        return run.status.bug
 
     def _last_lines(self) -> list[str]:
         """Return the lines of the last run that was not a no, and the money of all runs."""

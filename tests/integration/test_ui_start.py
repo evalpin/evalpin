@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 import tomllib
+from dataclasses import replace
 from decimal import Decimal
 from importlib.metadata import PackageNotFoundError, requires
 from pathlib import Path
@@ -144,13 +145,17 @@ class MadeUpRun:
     """A run that ends after ``waits`` looks. ``None`` is Ctrl-C in the terminal."""
 
     def __init__(
-        self, *waits: bool | None, cost: str = "0.50", state: RunState = RunState.STOPPED
+        self,
+        *waits: bool | None,
+        cost: str = "0.50",
+        state: RunState = RunState.STOPPED,
+        calling: bool = False,
     ) -> None:
         self.waits, self.did = list(waits), []  # type: tuple[list[bool | None], list[str]]
         progress = Progress()
         progress.add(Planned([("qa", "q-1")], 0, (), Decimal(1), Decimal(1)))
         progress.spent_usd = Decimal(cost)
-        self.status = Status(state, progress)
+        self.status = Status(state, progress, calling=calling)
 
     def close(self) -> None:
         self.did.append("close")
@@ -161,6 +166,8 @@ class MadeUpRun:
         over = self.waits.pop(0) if self.waits else True
         if over is None:
             raise KeyboardInterrupt
+        if over:
+            self.status = replace(self.status, calling=False)
         return over
 
 
@@ -185,7 +192,7 @@ def test_after_the_app_a_quick_end_shows_only_the_money() -> None:
 
 def test_after_the_app_a_line_says_that_it_waits_for_the_call() -> None:
     written: list[str] = []
-    run = MadeUpRun(False, False, False, True)
+    run = MadeUpRun(False, False, False, True, calling=True)
     new_runs(run).end(written.append)
     assert run.did == ["close", "wait", "wait", "wait", "wait", "wait"]
     assert written[1:] == [money("0.50")]
@@ -202,6 +209,21 @@ def test_ctrl_c_ends_the_wait_and_the_money_is_still_there() -> None:
     run = MadeUpRun(False)  # the signal came in the open app
     new_runs(run).end(written.append, wait=False)
     assert run.did == ["close", "wait"]
+    assert written == [money("0.50")]
+
+
+def test_with_no_open_call_the_line_does_not_speak_of_one() -> None:
+    written: list[str] = []
+    new_runs(MadeUpRun(False, True)).end(written.append)
+    assert written == [
+        "evalpin: the app is closed. This waits for the end of the run. No call is open",
+        money("0.50"),
+    ]
+
+
+def test_a_second_ctrl_c_does_not_hide_the_money() -> None:
+    written: list[str] = []
+    new_runs(MadeUpRun(None)).end(written.append, wait=False)
     assert written == [money("0.50")]
 
 
@@ -247,6 +269,35 @@ def test_each_error_of_the_app_ends_the_run_and_shows_the_money(
     with pytest.raises(type(error)):
         start.run_ui(config=Path("x"), suites=(), base_ref=None, environ={}, write=print)
     assert ended == [False]
+
+
+@pytest.mark.parametrize("of_the_app", [None, ValueError("of the app")])
+def test_a_bug_of_the_run_after_the_app_is_not_silent(
+    ready: None, monkeypatch: pytest.MonkeyPatch, of_the_app: BaseException | None
+) -> None:
+    """The run can stop with a bug while evalpin waits for the last call."""
+    del ready
+    bug = RuntimeError("of the run")
+    run = MadeUpRun(False, True)
+
+    def show(_result: object, runs: start.Runs) -> BaseException | None:
+        runs._made.append(run)  # type: ignore[arg-type]
+        run.status = Status(RunState.BUG, run.status.progress, bug=bug)
+        return of_the_app
+
+    monkeypatch.setitem(sys.modules, "evalpin.ui.screen", SimpleNamespace(show=show))
+    monkeypatch.setattr(start.Runs, "check", lambda _self: None)
+    written: list[str] = []
+    found = start.run_ui(
+        config=Path("x"), suites=(), base_ref=None, environ={}, write=written.append
+    )
+    assert found is (of_the_app or bug)
+    assert written[-1] == money("0.50")
+
+
+@pytest.mark.parametrize("state", [RunState.DONE, RunState.STOPPED, RunState.FAILED])
+def test_a_normal_end_of_the_run_is_no_bug(state: RunState) -> None:
+    assert new_runs(MadeUpRun(True, state=state)).end(lambda _line: None) is None
 
 
 def test_each_run_has_the_same_caps_and_the_money_of_the_session() -> None:

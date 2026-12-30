@@ -48,6 +48,14 @@ def rows_of_run(
     return _calls(status, width)
 
 
+def short_rows_of_run(status: Status, width: int) -> list[Text]:
+    """Return what a window that is too small must show too: a run that costs money is open."""
+    if status.state is not RunState.RUNS:
+        return []
+    text = "The run stops." if status.stopping else "A run is open. s: stop"
+    return _rows(width, [(text, BOLD), (done_text(status.progress), "")])
+
+
 def _question(status: Status, width: int, *, early: bool) -> list[Text]:
     question = status.question
     if question is None:  # it is there in this state

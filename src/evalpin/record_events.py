@@ -39,6 +39,7 @@ class Planned:
     that are not known yet. So their number is an upper limit, and the cost is an estimate.
 
     ``replace_all``: a new run starts from the first case and does not continue.
+    ``max_calls`` is the call cap. The output of the command does not show it here.
     """
 
     cases: Sequence[tuple[str, str]]
@@ -49,6 +50,7 @@ class Planned:
     replace_all: bool = False
     dry_run: bool = False  # the run stops here
     waiting: int = 0
+    max_calls: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
