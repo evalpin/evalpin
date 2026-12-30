@@ -5,7 +5,7 @@ reply is hostile text, so it must not look like a part of the instructions.
 """
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from typing import ClassVar, Final, Literal
@@ -69,14 +69,41 @@ class Limit:
         return f"{self.pass_at} of {self.scale}" if with_scale else str(self.pass_at)
 
 
+OUTPUT_LIMIT: Final = "the output limit (max_tokens or max_completion_tokens)"
+RAISE_LIMIT: Final = f"Raise {OUTPUT_LIMIT} of the grader."
+RAISE_LIMIT_OR_JUDGE: Final = (
+    f"If the judge thinks before it answers, raise {OUTPUT_LIMIT} of the grader. "
+    "If not, use a different judge model."
+)
+READ_REPLY: Final = "Read the reply: it can be an attempt to influence the judge."
+ASK_FOR_JSON: Final = (
+    "Set response_format in the params of the grader to {type: json_object} if the server knows it, "
+    "or use a different judge model."
+)
+OTHER_JUDGE: Final = "Use a different judge model."
+
+
 class InvalidGradeError(Exception):
-    """The judge gave no valid score. This is never the score 0. ``problem`` is one line."""
+    """The judge gave no valid score. This is never the score 0. ``problem`` is one line.
+
+    ``fix`` is the first thing that the user can do, or an empty text if there is no such thing.
+    """
 
     problem: str
+    fix: str
 
-    def __init__(self, problem: str) -> None:
+    def __init__(self, problem: str, fix: str = "") -> None:
         super().__init__(problem)
         self.problem = problem
+        self.fix = fix
+
+
+def grade_fix(fixes: Iterable[str]) -> str:
+    """Return the next step for grades with no valid score, from the ``fix`` of each one."""
+    first = " ".join(dict.fromkeys(filter(None, fixes)))
+    if not first:
+        return "Change the rubric, or remove the case."
+    return f"{first} You can also change the rubric, or remove the case."
 
 
 class LlmRubricGrader:
@@ -137,36 +164,46 @@ class LlmRubricGrader:
         limit: dict[str, JsonValue] = {} if self.pass_at is None else {"pass_at": self.pass_at}
         return {**judge, "rubric": self._rubric, "scale": self.scale, **limit}
 
-    def grade(self, answer: str, reply: str) -> Grade:
+    def grade(self, answer: str, reply: str, finish_reason: str | None = None) -> Grade:
         """Read the answer of the judge. Raise ``InvalidGradeError`` if it has no valid score.
 
         The complete answer must be one object. A judge can quote the reply, and the reply can hold
         a score. So a search for an object in the text would find the score of the wrong author.
         For the same reason, an answer that is only a copy of the reply is not valid.
         """
+        cut = finish_reason == "length"
         if not answer.strip():
-            raise InvalidGradeError("the answer has no text")
+            # The recording of a paid answer with no text has no finish_reason.
+            raise InvalidGradeError(
+                "the answer has no text", RAISE_LIMIT if cut else RAISE_LIMIT_OR_JUDGE
+            )
         if normalize(answer).strip() == normalize(reply).strip():
-            raise InvalidGradeError("the answer is a copy of the reply")
+            raise InvalidGradeError("the answer is a copy of the reply", READ_REPLY)
+        other = RAISE_LIMIT if cut else OTHER_JUDGE
+        no_json = ASK_FOR_JSON if other == OTHER_JUDGE and not self._asks_for_json() else other
         try:
             found = json.loads(_no_fence(answer), object_pairs_hook=no_duplicates)
         except DuplicateKeyError:
-            raise InvalidGradeError("a key is there two times") from None
+            raise InvalidGradeError("a key is there two times", other) from None
         except (ValueError, RecursionError):
             problem = "the answer is not one JSON object with no other text"
-            raise InvalidGradeError(problem) from None
+            raise InvalidGradeError(problem, no_json) from None
         if not isinstance(found, dict):
-            raise InvalidGradeError("the answer is not a JSON object")
+            raise InvalidGradeError("the answer is not a JSON object", no_json)
         points, scale = found.get("score"), self.scale
         # Not isinstance: True is an int too.
         if type(points) is not int or not 1 <= points <= scale:
-            raise InvalidGradeError(f'"score" is not an integer from 1 to {scale}')
+            raise InvalidGradeError(f'"score" is not an integer from 1 to {scale}', other)
         reason = found.get("reason")
         if self.pass_at is None:
             score = Fraction(points - 1, scale - 1)
         else:
             score = Fraction(points >= self.pass_at)
         return Grade(points, score, reason if isinstance(reason, str) else None)
+
+    def _asks_for_json(self) -> bool:
+        form = self._params.get("response_format")
+        return isinstance(form, dict) and form.get("type") in ("json_object", "json_schema")
 
 
 def find_limit(
