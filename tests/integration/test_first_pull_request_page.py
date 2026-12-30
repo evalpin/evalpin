@@ -42,7 +42,7 @@ def shell(cwd: Path, script: str, **env: str) -> subprocess.CompletedProcess[str
 
 @pytest.fixture
 def project(tmp_path: Path) -> Path:
-    """A clone of an empty repository. Its branch is ``main``."""
+    """A new repository with an empty remote. ``git clone`` sets an upstream, and ``git init`` does not."""
     (tmp_path / "temp" / "evalpin").mkdir(parents=True)
     (tmp_path / "temp" / "evalpin" / "bin").symlink_to(BIN)
     result = shell(
@@ -53,7 +53,8 @@ def project(tmp_path: Path) -> Path:
         git config --global user.email test@example.invalid
         git config --global init.defaultBranch main
         git init -q --bare origin.git
-        git clone -q {(tmp_path / "origin.git").as_uri()} project
+        git init -q project
+        git -C project remote add origin {(tmp_path / "origin.git").as_uri()}
         """,
     )
     assert result.returncode == 0, result.stderr

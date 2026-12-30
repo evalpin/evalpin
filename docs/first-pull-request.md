@@ -21,7 +21,7 @@ evalpin init                 # exit 0
 evalpin check                # exit 0
 git add evalpin.yaml prompts cases .evalpin
 git commit -m "Add an evalpin suite"
-git push origin main
+git push -u origin main
 ```
 
 The score of the example is 0.7500, and its gate has `min: 0.7`. One of the four replies is wrong on purpose.
@@ -119,7 +119,7 @@ git commit -m "Ask for words" prompts/qa.yaml
 git push -u origin answer-in-words
 ```
 
-The check is red, with exit code 3:
+The check is red, with exit code 3. The log contains:
 
 <!-- output: stale -->
 ```text
@@ -157,7 +157,7 @@ git commit -m "Record the replies"
 git push
 ```
 
-The check is red again, now with exit code 1:
+The check is red again, now with exit code 1. The log contains:
 
 <!-- output: worse -->
 ```text
