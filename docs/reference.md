@@ -112,8 +112,9 @@ suite with the same changed fields become one block with one example.
 
 A wrong reply is a reply with the score 0. If `max` is the only limit in the gate, it is a reply with a score
 above 0. For a [`regex`](#graders) grader, the line says `does not match the pattern` or `matches the pattern`, and
-not the `expected` text. The output shows a maximum of 60 characters of each text, and of 120 for the reason of a
-judge.
+not the `expected` text. If a list shows a reply one time for all graders, and the reply has both problems, each
+text names its graders: `does not match the pattern (short), matches the pattern (no-apology)`. The output shows a
+maximum of 60 characters of each text, and of 120 for the reason of a judge.
 
 Errors go to stderr. All other lines go to stdout.
 

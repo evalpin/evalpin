@@ -35,6 +35,7 @@ from evalpin.check_text import (
     next_step,
     quoted,
     result_text,
+    rule_texts,
     stale_groups,
     step_text,
     weaker_text,
@@ -147,7 +148,7 @@ def _row(item: GatedMetric | UnscoredMetric, *, with_max: bool) -> str:
 def _wrong_line(item: WrongReply) -> str:
     want = item.expected
     expected = "" if want is None else f"expected {code_span(quoted(want))}, "
-    got = ", ".join((f"got {code_span(quoted(item.reply.text))}", *item.rules))
+    got = ", ".join((f"got {code_span(quoted(item.reply.text))}", *rule_texts(item)))
     word = f" (**{Move.WORSE}**)" if item.now_wrong else ""
     return f"- {code_span(item.label)}: {expected}{got}{word}"
 
