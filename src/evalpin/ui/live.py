@@ -18,6 +18,7 @@ from evalpin.ledger import usd
 from evalpin.record_events import (
     CallDone,
     CallFailed,
+    CallRetried,
     CallStarted,
     Planned,
     RecordEvent,
@@ -57,6 +58,9 @@ class _NotPermittedError(Exception):
 
 class Confirm:
     """The keys while a question is visible. ``shown`` and ``now`` are seconds of one clock.
+
+    ``now`` is the time when somebody pressed the key, not when the app reads it: after a slow
+    moment of the app, a key from before the question can come.
 
     A ``y`` counts only after one second with no key. So a key that somebody holds, or a word such
     as "try", never starts a run.
@@ -98,6 +102,7 @@ class Status:
     progress: Progress
     question: Question | None = None
     current: str = ""  # the case of the current call, also during the wait before a retry
+    calling: bool = False  # a call is open, so the provider can bill it
     stopping: bool = False  # the current call is the last one
     warnings: tuple[str, ...] = ()
     error: EvalpinError | None = None
@@ -112,7 +117,7 @@ class Status:
         if self.state in (RunState.PLANS, RunState.ASKS, RunState.DECLINED):
             return []
         lines = [] if self.progress.plan is None else [f"record: {done_text(self.progress)}"]
-        if self.current:
+        if self.calling:
             lines.append(f"record: the call for {self.current} did not end. You can pay for it")
         if self.error is not None:
             lines += map(safe, error_lines(self.error))
@@ -124,7 +129,8 @@ class LiveRun:
     """One run of ``record``, from the plan to the end.
 
     ``changed`` is called in the thread of the run after each event. It must only send a message to
-    the screen. If it fails, there is no screen, and that is a no.
+    the screen, and not wait for it: the app can wait for the end of this thread at that time. If it
+    fails, there is no screen, and that is a no.
     """
 
     config: Path
@@ -177,7 +183,10 @@ class LiveRun:
         self.stop()
 
     def wait(self, timeout: float | None = None) -> bool:
-        """Wait for the end of the thread. Return whether no call can be open."""
+        """Wait for the end of the thread, and return whether it is over.
+
+        The process can end without this. But then a write can leave a temporary file.
+        """
         if self._thread.ident is not None:
             self._thread.join(timeout)
         return not self._thread.is_alive()
@@ -209,14 +218,20 @@ class LiveRun:
         with self._news:
             self.session.spent_usd += self._status.progress.spent_usd
             self._status = replace(
-                self._status, state=state, question=None, current="", error=error, bug=bug
+                self._status,
+                state=state,
+                question=None,
+                current="",
+                calling=False,
+                error=error,
+                bug=bug,
             )
         self._tell()
 
     def _tell(self) -> None:
         try:
             self.changed()
-        except Exception:  # no screen: no more calls, and no error in the run
+        except BaseException:  # no screen (CancelledError too): no more calls, and no error here
             self.close()
 
     def _permitted(self) -> bool:
@@ -224,13 +239,21 @@ class LiveRun:
         alive = threading.main_thread().is_alive()
         return alive and not self._gone and not self._status.stopping
 
+    def _need_permission(self) -> None:
+        """Raise if nobody permits the next step. This look comes after all that can fail."""
+        with self._news:
+            if not (self._answer and self._permitted()):
+                raise _NotPermittedError
+
     def _emit(self, event: RecordEvent) -> None:
         """Take an event of ``run_record``. Only the plan and the start of a call can raise."""
+        if isinstance(event, CallStarted):
+            self._need_permission()
         with self._news:
-            if isinstance(event, CallStarted) and not (self._answer and self._permitted()):
-                raise _NotPermittedError
             self._add(event)
         self._tell()
+        if isinstance(event, CallStarted):
+            self._need_permission()  # again: the message can show that the app is gone
         if isinstance(event, Planned) and not _cannot_start(event):
             self._ask(event)
 
@@ -241,9 +264,12 @@ class LiveRun:
         progress.add(event)
         self._status = replace(self._status, progress=progress)
         if isinstance(event, CallStarted):
-            self._status = replace(self._status, current=safe(f"{event.suite}/{event.case_id}"))
+            current = safe(f"{event.suite}/{event.case_id}")
+            self._status = replace(self._status, current=current, calling=True)
+        if isinstance(event, CallRetried):
+            self._status = replace(self._status, calling=False)
         if isinstance(event, CallDone | CallFailed):
-            self._status = replace(self._status, current="")
+            self._status = replace(self._status, current="", calling=False)
         if isinstance(event, Warned):
             warnings = (*self._status.warnings, safe(event.text))
             self._status = replace(self._status, warnings=warnings)
@@ -262,6 +288,7 @@ class LiveRun:
                 raise _NotPermittedError
             self._status = replace(self._status, state=RunState.RUNS, question=None)
         self._tell()
+        self._need_permission()  # with no call, record writes the scores now
 
 
 def _cannot_start(plan: Planned) -> bool:

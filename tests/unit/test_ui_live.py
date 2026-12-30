@@ -5,6 +5,7 @@ The server counts the calls. No test has a screen: ``Screen`` below does what a 
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import subprocess
@@ -182,6 +183,8 @@ class Screen:
         self.seen: list[RunState] = []
         self.history: list[Status] = []
         self.broken_in: RunState | None = None
+        self.at_state: dict[RunState, Callable[[], None]] = {}
+        self.at_call: dict[str, Callable[[], None]] = {}  # what happens when this call starts
         self.run = LiveRun(
             config=config,
             suites=(),
@@ -200,8 +203,14 @@ class Screen:
             if not self.seen or self.seen[-1] is not state:
                 self.seen.append(state)
             self.news.notify_all()
+            if action := self.at_state.pop(state, None):
+                action()
             if state is self.broken_in:
                 raise RuntimeError("no app")
+            if self.history[-1].calling and (
+                action := self.at_call.pop(self.history[-1].current, None)
+            ):
+                action()
 
     def until(self, state: RunState) -> Status:
         with self.news:
@@ -314,6 +323,29 @@ def test_with_no_calls_the_scores_need_a_yes_too(tmp_path: Path, server: Server)
     assert len(server.calls) == 4
 
 
+@pytest.mark.parametrize("way", ["broken", "close"])
+def test_if_the_app_ends_after_the_yes_there_are_no_new_scores(
+    tmp_path: Path, server: Server, way: str
+) -> None:
+    """With no call, nothing comes between the yes and the score file."""
+    config = project(tmp_path, server)
+    first = Screen(config)
+    first.until(RunState.ASKS)
+    first.run.answer(yes=True)
+    first.end()
+    (tmp_path / ".evalpin" / "scores.json").unlink()
+    before = files(tmp_path)
+    screen = Screen(config)
+    screen.until(RunState.ASKS)
+    if way == "broken":
+        screen.broken_in = RunState.RUNS
+    else:
+        screen.at_state[RunState.RUNS] = screen.run.close
+    screen.run.answer(yes=True)
+    assert screen.end().state is RunState.STOPPED
+    assert files(tmp_path) == before
+
+
 # ---------------------------------------------------------------- the stop
 
 
@@ -386,11 +418,21 @@ def test_a_stop_during_the_wait_before_a_retry_makes_no_new_attempt(
 ) -> None:
     server.status = lambda _number: 503
     screen = Screen(project(tmp_path, server, retries=3))
-    monkeypatch.setattr("evalpin.run_record._sleep", lambda _s: screen.run.stop())
+    in_the_wait: list[Status] = []
+
+    def sleep(_seconds: float) -> None:
+        in_the_wait.append(screen.run.status)
+        screen.run.stop()
+
+    monkeypatch.setattr("evalpin.run_record._sleep", sleep)
     screen.until(RunState.ASKS)
     screen.run.answer(yes=True)
     assert screen.end().state is RunState.STOPPED
     assert server.calls == ["Case 1"]
+    (status,) = in_the_wait
+    assert (status.current, status.calling) == ("qa/q-1", False)
+    (line,) = status.last_lines()  # no call is open, so there is no line about it
+    assert line.startswith("record: 0 of 4 recordings written, 1 call, $0.0000")
 
 
 # ---------------------------------------------------------------- the end of the app
@@ -433,6 +475,46 @@ def test_if_the_app_ends_in_a_run_no_new_call_starts(
     assert status.state is RunState.STOPPED
     assert status.progress.total.written == 1
     assert server.calls == ["Case 1"]
+
+
+@pytest.mark.parametrize("way", ["error", "cancelled", "close", "stop"])
+@pytest.mark.parametrize("number", [1, 2])
+def test_if_the_app_ends_at_the_start_of_a_call_this_call_does_not_go_out(
+    tmp_path: Path, server: Server, way: str, number: int
+) -> None:
+    """The message about the call comes before the call, so the app can be gone after it."""
+    session = Session()
+    screen = Screen(project(tmp_path, server), session)
+    screen.until(RunState.ASKS)
+
+    def end() -> None:
+        if way == "close":
+            screen.run.close()
+        elif way == "stop":
+            screen.run.stop()
+        else:
+            raise RuntimeError("no app") if way == "error" else asyncio.CancelledError
+
+    screen.at_call = {f"qa/q-{number}": end}
+    screen.run.answer(yes=True)
+    status = screen.end()
+    assert server.calls == ["Case 1"][: number - 1]
+    assert (status.state, status.bug) == (RunState.STOPPED, None)
+    assert status.progress.total.calls == number - 1
+    assert session.spent_usd == Decimal("0.00002") * (number - 1)
+    assert not status.calling
+
+
+def test_an_error_at_the_last_message_is_not_a_bug(tmp_path: Path, server: Server) -> None:
+    def gone() -> None:
+        raise asyncio.CancelledError
+
+    run = LiveRun(
+        config=project(tmp_path, server), suites=(), environ={}, session=Session(), changed=gone
+    )
+    run.start()  # there is no key, so the first message is also the last one
+    assert run.wait(TIME_S)
+    assert run.status.state is RunState.FAILED
 
 
 def test_if_the_main_thread_is_gone_a_yes_starts_nothing(
