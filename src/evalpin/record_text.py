@@ -173,12 +173,17 @@ def result_text(progress: Progress, code: int) -> str:
         if plan.waiting:
             return f"exit {code} {name} (dry run, up to {calls}, about {cost} with no retry)"
         return f"exit {code} {name} (dry run, {calls}, at most {cost} with no retry)"
-    total = progress.total
+    return f"exit {code} {name} ({done_text(progress)})"
+
+
+def done_text(progress: Progress) -> str:
+    """Return ``3 of 4 recordings written, 4 calls, $0.01``."""
+    plan, total = progress.plan, progress.total
     calls = count(total.calls, "call")
     done = f"{written_text(total)} written"
     if plan is not None and not total.planned:
         done = f"{count(plan.fresh, 'recording is', 'recordings are')} fresh"
-    return f"exit {code} {name} ({done}, {calls}, {usd(total.cost_usd)})"
+    return f"{done}, {calls}, {usd(total.cost_usd)}"
 
 
 class RecordOutput:
@@ -267,10 +272,13 @@ class RecordOutput:
         self._write(f"result: {result_text(self.progress, code)}")
 
 
-def plan_facts(plan: Planned) -> list[str]:
-    """Return the possible cost, and one line for each provider that gets a key."""
+def plan_facts(plan: Planned, *, always_cap: bool = False) -> list[str]:
+    """Return the possible cost, and one line for each provider that gets a key.
+
+    With no spend cap, the cost is there only in a dry run or with ``always_cap``.
+    """
     lines: list[str] = []
-    if plan.cases and (plan.dry_run or plan.cap_usd is not None):
+    if plan.cases and (always_cap or plan.dry_run or plan.cap_usd is not None):
         cap = "no spend cap" if plan.cap_usd is None else f"spend cap {usd(plan.cap_usd)}"
         kind = "estimated cost" if plan.waiting else "highest possible cost"
         lines.append(f"{kind} {usd(plan.worst_case_usd)} with no retry, {cap}")

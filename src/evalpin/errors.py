@@ -100,6 +100,7 @@ def clear_secrets() -> None:
 
 def _all_needles() -> list[str]:
     needles: list[str] = []
+    # A copy, because a run in the app can add a key in its own thread.
     for forms in (*_SECRETS.values(), *_PARTS.values()):
         for form in forms:
             needles.append(form)
