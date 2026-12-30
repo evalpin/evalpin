@@ -64,7 +64,24 @@ def test_arguments_reach_the_pipeline(
     assert cli.main(["check", *args]) == 0
     assert seen.pop("emit") is cli._write_stdout
     assert seen.pop("form") is plain_lines
+    assert seen.pop("annotate") is None
     assert seen == expected
+
+
+@pytest.mark.parametrize(("value", "annotates"), [("true", True), ("false", False), ("", False)])
+def test_only_github_actions_gets_the_annotation(
+    monkeypatch: pytest.MonkeyPatch, value: str, annotates: bool
+) -> None:
+    seen: dict[str, object] = {}
+
+    def run_check(**kwargs: object) -> Findings:
+        seen.update(kwargs)
+        return Findings()
+
+    monkeypatch.setattr(evalpin.run_check, "run_check", run_check)
+    monkeypatch.setenv("GITHUB_ACTIONS", value)
+    assert cli.main(["check"]) == 0
+    assert seen["annotate"] is (cli._write_annotation if annotates else None)
 
 
 @pytest.mark.parametrize(
