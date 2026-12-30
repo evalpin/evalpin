@@ -51,6 +51,9 @@ Open the app, and compare with `main`:
 evalpin ui --base-ref main
 ```
 
+In a window with 90 columns or more, you see this. In a smaller window, for example 80 x 24, the details are below the
+list:
+
 <!-- screen: start -->
 ```text
 ✕ FAIL  qa fell from 0.7500 to 0.5000. It needs 0.7000 or more.
@@ -96,9 +99,10 @@ close it and start it again.
 | `esc` | Go back. |
 | `q`, `ctrl+q` | Close the app. |
 
-You can also select a case and scroll with the mouse.
+`Ctrl-C` does not close the app. You can also select a case and scroll with the mouse.
 
-The search looks in the names, the inputs, the expected texts, and the replies. For example, press `/` and write `sun`.
+The search looks in the names, the inputs, the expected texts, and the replies in your files. It does not look in the
+replies on the base branch, which the details show as `was`. For example, press `/` and write `sun`.
 The list then has only `qa/q-4`, because its question has this word. `enter` keeps this list, so that you can move in it.
 `esc` ends the search.
 
