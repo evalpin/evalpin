@@ -14,6 +14,23 @@ The `key_version` is still 1. The recordings and the score file of version 0.1.0
 makes no new call for them. The
 [limits](https://github.com/evalpin/evalpin/blob/main/README.md#limits) are in the README.
 
+### Security
+
+- **The CI recipe of 0.1.0 lets a pull request pass the check without a check.** With this recipe, a pull
+  request can run its own code in the job before `evalpin check`. The package on PyPI is not affected.
+  **An update of evalpin does not correct this. If you copied the recipe, change your own workflow:** add
+  the last two lines to each `setup-uv` step, also in the workflow that makes the recordings again.
+
+  ```yaml
+  with:
+    version: "0.13.15"
+    working-directory: ${{ runner.temp }}
+    enable-cache: false
+  ```
+
+  The advisory [GHSA-4w9x-fm5m-px37](https://github.com/evalpin/evalpin/security/advisories/GHSA-4w9x-fm5m-px37)
+  also shows how to find a file on `main` that can start such code, and when to replace the API key. (#263)
+
 ### Changed: read this before you upgrade
 
 These changes can cost money or stop a job that passed before:
@@ -25,7 +42,7 @@ These changes can cost money or stop a job that passed before:
   set `retries: 0` in `live`. (#198)
 - **The output of `check` and `record` is new.** A script that reads its lines can break. Use the exit
   code, the line that starts with `result:`, or the new JSON report. `check` now shows up to 60
-  characters of each wrong or changed reply in the log, the job summary, and the report. (#180, #181, #182,
+  characters of wrong and changed replies in the log, the job summary, and the report. (#180, #181, #182,
   #184, #186)
 - **The log of GitHub Actions has colors,** also in a pipe. `NO_COLOR=1` gives the plain text. (#181)
 - **The Markdown report has a different layout.** Its title with the result is the same. (#183)
