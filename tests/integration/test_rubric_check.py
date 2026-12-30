@@ -420,9 +420,10 @@ def test_the_next_step_of_a_grade_that_is_not_valid_is_not_only_record(
     assert code == 3
     (step,) = [line for line in text.splitlines() if line.startswith("next: ")]
     assert step == (
-        f"next: A grade has no valid score. {first} You can also change the rubric, or remove the case. "
+        f"next: A grade has no valid score. {first} You can also remove the case, or change the rubric. "
         "Then run `evalpin record`, and commit the files in .evalpin/. "
-        "With no change, the judge can give the same answer, and you pay again."
+        "You pay for this grade again, and for each grade of the grader after a changed rubric, "
+        "model, or param."
     )
 
     (tmp_path / ".evalpin/recordings/qa/q-2.tone.json").unlink()

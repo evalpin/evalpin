@@ -213,7 +213,8 @@ def test_a_failed_call_keeps_the_old_recordings_and_says_how_to_start_again(
     assert list(replies(tmp_path).values()) == ["new", "new", "old", "old", "old", "old"]
     assert capsys.readouterr().err == (
         "error: s1/c3: the provider call failed. HTTP 500. "
-        "Run record to continue with the stale and missing cases, or record --all to start again.\n"
+        "Run record to continue with the stale and missing cases, or record --all to start again. "
+        "You can pay for this call again.\n"
     )
 
 
