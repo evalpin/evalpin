@@ -321,11 +321,28 @@ def ui(
         str | None,
         typer.Option("--base-ref", metavar="REF", help="Git ref of the base branch."),
     ] = None,
+    max_cost: Annotated[
+        str | None,
+        typer.Option("--max-cost", metavar="USD", help="Spend cap for each run."),
+    ] = None,
+    max_calls: Annotated[
+        int | None,
+        typer.Option("--max-calls", metavar="N", min=1, help="Call cap for each run."),
+    ] = None,
 ) -> int:
     """Show the result of check in a terminal app. It needs the extra evalpin[ui]. Not for CI."""
+    cost = None if max_cost is None else _parse_max_cost(max_cost)
     from evalpin.ui.start import run_ui
 
-    bug = run_ui(config=config, suites=suite or [], base_ref=base_ref, environ=os.environ)
+    bug = run_ui(
+        config=config,
+        suites=suite or [],
+        base_ref=base_ref,
+        environ=os.environ,
+        write=_write_stderr,
+        max_cost=cost,
+        max_calls=max_calls,
+    )
     if bug is not None:
         # Not `raise`: an error of a library in the app is a bug too, also if its type has a different code.
         return _report_internal(bug, ctx.obj if isinstance(ctx.obj, _Run) else _Run())

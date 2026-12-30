@@ -9,17 +9,20 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import replace as replace_fields
+from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
 import pytest
 
 pytest.importorskip("textual", reason="needs the extra `ui`")
 
-from textual.events import MouseScrollDown, Paste
+from textual.events import Key, MouseScrollDown, Paste
+from textual.message import Message as ScreenMessage
 
 from evalpin import cli
 from evalpin.check_result import (
@@ -32,12 +35,15 @@ from evalpin.check_result import (
     SuiteResult,
 )
 from evalpin.config import load_project
-from evalpin.errors import register_secret
+from evalpin.errors import UsageError, register_secret
 from evalpin.messages import Message
+from evalpin.record_events import CallDone, Planned
+from evalpin.record_text import Progress
 from evalpin.run_check import collect
 from evalpin.scoring import GatedMetric, GateUnits, MetricScore
 from evalpin.ui import screen
-from evalpin.ui.screen import ResultApp
+from evalpin.ui.live import Question, RunState, Status
+from evalpin.ui.screen import Details, ResultApp, RunError
 from evalpin.ui.view import Row, View
 
 if TYPE_CHECKING:
@@ -875,6 +881,419 @@ def test_all_keys_in_one_write(terminal: Callable[..., Terminal], keys: str, row
     assert "Marks" not in app.read()
     app.press("\x11")
     assert app.end() == 0
+
+
+# ------------------------------------------------------------------ a run, made up
+#
+# These tests prove what the screen does with a key and with a status. The run is made up: it reads
+# no project and makes no call. So they do not prove that no call goes out, or which files change.
+
+
+class MadeUpRun:
+    """A run that does nothing. The test sets each status, in a thread as the real one."""
+
+    def __init__(self, changed: Callable[[], None]) -> None:
+        self.changed = changed
+        self.status = Status(RunState.PLANS, Progress())
+        self.did: list[str] = []
+
+    def start(self) -> None:
+        self.did.append("start")
+
+    def answer(self, *, yes: bool) -> None:
+        self.did.append("yes" if yes else "no")
+
+    def stop(self) -> None:
+        self.did.append("stop")
+        self.status = replace_fields(self.status, stopping=True)
+
+    def close(self) -> None:
+        self.did.append("close")
+
+    def becomes(self, state: RunState, **more: Any) -> None:
+        self.status = replace_fields(self.status, state=state, **more)
+        thread = threading.Thread(target=self.changed)
+        thread.start()
+        thread.join()
+
+
+class MadeUpRuns:
+    """Each run asks ``question`` at once, if there is one."""
+
+    def __init__(self, result: CheckResult, question: Question | None = None) -> None:
+        self.result, self.question = result, question
+        self.made: list[MadeUpRun] = []
+        self.checks = 0
+
+    def check(self) -> CheckResult:
+        self.checks += 1
+        return self.result
+
+    def new(self, changed: Callable[[], None]) -> MadeUpRun:
+        self.made.append(MadeUpRun(changed))
+        return self.made[-1]
+
+
+def planned(calls: int = 3) -> Progress:
+    progress = Progress()
+    cases = [("qa", f"q-{n}") for n in range(1, calls + 1)]
+    progress.add(Planned(cases, 0, (), Decimal("12.50"), Decimal(20)))
+    return progress
+
+
+ASKED: Final = Question(
+    "Record? 3 calls",
+    (
+        "highest possible cost $12.50 with no retry, spend cap $20.00",
+        "provider llm: host llm.example.invalid, key from providers.llm.api_key_env",
+    ),
+)
+
+
+class Player:
+    """An app with a made-up run, and keys with a time that the test says."""
+
+    def __init__(self, pilot: Any, app: ResultApp, runs: MadeUpRuns) -> None:
+        self.pilot, self.app, self.runs = pilot, app, runs
+
+    @property
+    def run(self) -> MadeUpRun:
+        return self.runs.made[-1]
+
+    @property
+    def shown(self) -> str:
+        return text_of(self.app)
+
+    async def press(self, *keys: str) -> None:
+        await self.pilot.press(*keys)
+        await self.pilot.pause()
+
+    async def becomes(self, state: RunState, **more: Any) -> None:
+        self.run.becomes(state, **more)
+        await self.pilot.pause()
+        await self.pilot.pause()
+
+    async def ask(self, question: Question = ASKED) -> float:
+        """Open the question, and return the time when a person can see it."""
+        await self.press("r")
+        await self.becomes(RunState.ASKS, question=question, progress=planned())
+        return await self.since()
+
+    async def since(self) -> float:
+        await self.until(lambda: self.app.confirm is not None)
+        assert self.app.confirm is not None
+        return self.app.confirm._last
+
+    async def until(self, found: Callable[[], bool]) -> None:
+        end = time.monotonic() + 5
+        while not found():
+            assert time.monotonic() < end, self.shown
+            await self.pilot.pause(0.01)
+
+    async def key_at(self, key: str, moment: float) -> None:
+        event = Key(key, key if len(key) == 1 else None)
+        event.time = moment
+        self.app.post_message(event)
+        await self.pilot.pause()
+
+
+def play(
+    use: Callable[[Player], Any],
+    size: tuple[int, int] = (100, 30),
+    result: CheckResult | None = None,
+) -> MadeUpRuns:
+    runs = MadeUpRuns(result or made_up(3))
+    app = ResultApp(runs.result, runs)
+    with_pilot(app, lambda pilot: use(Player(pilot, app, runs)), size)
+    return runs
+
+
+def test_a_y_after_one_quiet_second_is_the_only_yes() -> None:
+    async def use(player: Player) -> None:
+        since = await player.ask()
+        for text in (*ASKED.facts, ASKED.title, "Press y to start.", "y start  esc no  q quit"):
+            assert text in player.shown
+        assert "3 wrong replies" not in player.shown
+        await player.key_at("y", since + 0.9)
+        assert player.run.did == ["start"]
+        assert "This y was too early." in player.shown
+        await player.key_at("y", since + 1.8)
+        assert player.run.did == ["start"]
+        await player.key_at("y", since + 2.8)
+        assert player.run.did == ["start", "yes"]
+        await player.key_at("y", since + 9)  # nobody needs a second one
+        assert player.run.did == ["start", "yes"]
+
+    play(use)
+
+
+@pytest.mark.parametrize(
+    "key", ["n", "enter", "escape", "space", "Y", "r", "a", "slash", "down", "s", "ctrl+c", "tab"]
+)
+def test_each_other_key_closes_the_question(key: str) -> None:
+    async def use(player: Player) -> None:
+        since = await player.ask()
+        await player.key_at(key, since + 5)
+        assert player.run.did == ["start", "no"]
+        assert "3 wrong replies" in player.shown
+        await player.press("r")  # this run is not over, so there is no second one
+        assert len(player.runs.made) == 1
+        await player.becomes(RunState.DECLINED, question=None)
+        await player.key_at("y", since + 9)
+        assert player.run.did == ["start", "no"]
+        assert player.runs.checks == 0
+        await player.press("r")
+        assert len(player.runs.made) == 2
+
+    play(use)
+
+
+def test_a_click_or_a_paste_is_no_answer() -> None:
+    async def use(player: Player) -> None:
+        await player.ask()
+        for row in range(1, 28):
+            await player.pilot.click(offset=(5, row))
+        for text in ("y", "r\ry\r", "y\n"):
+            player.app.post_message(Paste(text))
+        await player.pilot.pause()
+        assert player.run.did == ["start"]
+        assert ASKED.title in player.shown
+
+    play(use)
+
+
+@pytest.mark.parametrize("keys", [("q",), ("ctrl+q",)])
+def test_quit_in_the_question_and_in_a_run_permits_nothing(keys: tuple[str]) -> None:
+    async def in_question(player: Player) -> None:
+        await player.ask()
+        await player.pilot.press(*keys)
+
+    async def in_run(player: Player) -> None:
+        await player.press("r")
+        await player.becomes(RunState.RUNS, progress=planned())
+        assert "s stop  q stop and quit" in player.shown
+        await player.pilot.press(*keys)
+
+    for use in (in_question, in_run):
+        did = play(use).made[0].did
+        assert did[:2] == ["start", "close"]
+        assert "yes" not in did
+
+
+def test_a_y_before_the_question_does_not_wait_for_it() -> None:
+    async def use(player: Player) -> None:
+        await player.press("r", "y", "y")
+        assert "Making the plan." in player.shown
+        await player.becomes(RunState.ASKS, question=ASKED, progress=planned())
+        assert player.run.did == ["start"]
+        assert ASKED.title in player.shown
+
+    play(use)
+
+
+def test_a_key_that_waits_for_the_app_has_the_time_when_somebody_pressed_it() -> None:
+    async def use(player: Player) -> None:
+        await player.ask()
+        player.app.post_message(Key("y", "y"))
+        time.sleep(1.3)  # the app does nothing for so long
+        await player.pilot.pause()
+        assert player.run.did == ["start"]
+        assert "This y was too early." in player.shown
+
+    play(use)
+
+
+def test_the_quiet_second_starts_after_the_drawing(monkeypatch: pytest.MonkeyPatch) -> None:
+    drawn: list[float] = []
+    render = Details.render
+
+    def slow(self: Details) -> Any:
+        found = render(self)
+        if ASKED.title in found.plain:
+            time.sleep(0.4)
+            drawn.append(ScreenMessage().time)
+        return found
+
+    monkeypatch.setattr(Details, "render", slow)
+
+    async def use(player: Player) -> None:
+        await player.press("r")
+        player.run.becomes(RunState.ASKS, question=ASKED, progress=planned())
+        early = Key("y", "y")
+        assert await player.since() >= drawn[0]
+        await player.key_at("y", early.time)  # from the time of the drawing
+        await player.key_at("y", drawn[0] + 0.8)
+        assert player.run.did == ["start"]
+
+    play(use)
+
+
+def test_a_question_that_does_not_fit_takes_no_yes() -> None:
+    long = Question("Record? 3 calls", (*ASKED.facts, *(f"provider p{n}: host" for n in range(20))))
+
+    async def use(player: Player) -> None:
+        await player.press("r")
+        await player.becomes(RunState.ASKS, question=long, progress=planned())
+        for size in ((60, 16), (30, 8), (100, 24)):
+            await player.pilot.resize_terminal(*size)
+            await player.until(lambda: "The window is too small" in player.shown)
+            assert "y start" not in player.shown
+            assert "$12" not in player.shown
+            await player.key_at("y", ScreenMessage().time + 60)
+            assert player.run.did == ["start"]
+        await player.pilot.resize_terminal(100, 40)
+        await player.pilot.pause()
+        for fact in long.facts:
+            assert fact in player.shown
+        since = await player.since()  # the second starts again
+        assert abs(ScreenMessage().time - since) < 1
+        await player.key_at("y", since + 0.9)
+        assert player.run.did == ["start"]
+        await player.pilot.resize_terminal(100, 24)  # and now it is too small again
+        await player.pilot.pause()
+        await player.key_at("y", since + 60)
+        assert player.run.did == ["start"]
+        await player.key_at("n", since + 61)
+        assert player.run.did == ["start", "no"]
+
+    play(use, size=(60, 16))
+
+
+@pytest.mark.parametrize("size", [(60, 16), (80, 24), (120, 30)])
+def test_the_cost_is_complete_in_each_window(size: tuple[int, int]) -> None:
+    facts = (*ASKED.facts, "provider judge: host judge.example.invalid, key from a.b")
+
+    async def use(player: Player) -> None:
+        await player.ask(Question(ASKED.title, facts))
+        shown = " ".join(player.shown.split())
+        for text in (ASKED.title, *facts, "y start"):
+            assert text in shown
+        assert "…" not in player.shown
+        assert "more rows" not in player.shown
+
+    play(use, size=size)
+
+
+def test_a_run_shows_its_calls_and_stops_after_the_current_one() -> None:
+    async def use(player: Player) -> None:
+        await player.press("r")
+        progress = planned()
+        progress.add(CallDone("qa", "q-1", None, Decimal("0.50"), Decimal("0.50")))
+        await player.becomes(RunState.RUNS, progress=progress, calling=True, current="qa/q-2")
+        assert "1 of 3 recordings written, 1 call, $0.50" in player.shown
+        assert "The call for qa/q-2 is open." in player.shown
+        await player.press("a", "slash", "n", "question_mark", "r", "y", "escape")
+        assert player.run.did == ["start"]
+        assert "Recording." in player.shown
+        await player.press("s")
+        assert player.run.did == ["start", "stop"]
+        assert "Stops after this call." in player.shown  # the run sends no message for this
+        assert "s stop" not in player.shown
+        await player.becomes(RunState.STOPPED, calling=False, current="")
+        assert "You stopped the run." in player.shown
+        assert "record: 1 of 3 recordings written, 1 call, $0.50" in player.shown
+        assert player.runs.checks == 1
+        await player.press("r")
+        assert len(player.runs.made) == 2
+        assert player.run.did == ["start"]
+
+    play(use)
+
+
+def test_after_a_run_the_app_has_the_new_result(project: Path) -> None:
+    good = made_up(1)
+
+    async def use(player: Player) -> None:
+        player.runs.result = good
+        await player.press("r")
+        await player.becomes(RunState.DONE, progress=planned())
+        assert "The run is complete." in player.shown
+        await player.press("escape")
+        assert "1 wrong reply" in player.shown
+        assert "s1/c-1" in player.shown
+
+    play(use, result=result_of(project))
+
+
+def test_an_error_of_the_run_and_of_the_new_files_are_both_visible() -> None:
+    async def use(player: Player) -> None:
+        def broken() -> CheckResult:
+            raise UsageError("the file is \x1b[31mbroken", why="reasons", fix="Correct it.")
+
+        player.runs.check = broken  # type: ignore[method-assign]
+        await player.press("r")
+        error = UsageError("the key is missing", why="LLM_KEY is not set", fix="Set it.")
+        await player.becomes(RunState.FAILED, error=error, warnings=("one [red]warning[/]",))
+        for text in ("the key is missing", "LLM_KEY is not set", "Set it.", "Correct it."):
+            assert text in player.shown
+        assert "one [red]warning[/]" in player.shown
+        assert "The result above is old" in player.shown
+        assert "\x1b" not in player.shown
+        assert "record again" not in player.shown
+        await player.press("escape")
+        assert "3 wrong replies" in player.shown
+
+    play(use)
+
+
+@pytest.mark.parametrize("bug", [ValueError("made up"), SystemExit(3)])
+def test_a_bug_in_the_run_is_a_bug_of_the_app(bug: BaseException) -> None:
+    runs = MadeUpRuns(made_up(3))
+    app = ResultApp(runs.result, runs)
+
+    async def use(pilot: Any) -> None:
+        await Player(pilot, app, runs).press("r")
+        runs.made[0].becomes(RunState.BUG, bug=bug)
+        await pilot.pause()
+
+    with pytest.raises((ValueError, RunError)):
+        with_pilot(app, use)
+    assert app.bug is bug or "SystemExit" in str(app.bug)
+
+
+def test_a_bug_in_the_screen_permits_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    runs = MadeUpRuns(made_up(3))
+    app = ResultApp(runs.result, runs)
+
+    def broken(*_args: object, **_more: object) -> list[Any]:
+        raise ValueError("made up")
+
+    async def use(pilot: Any) -> None:
+        player = Player(pilot, app, runs)
+        await player.press("r")
+        monkeypatch.setattr("evalpin.ui.screen.rows_of_run", broken)
+        player.run.becomes(RunState.RUNS, progress=planned())
+        await pilot.pause()
+
+    with pytest.raises(ValueError, match="made up"):
+        with_pilot(app, use)
+    assert runs.made[0].did[:2] == ["start", "close"]
+
+
+def test_news_after_the_end_of_the_app_is_an_error_for_the_run() -> None:
+    kept: list[MadeUpRun] = []
+
+    async def use(player: Player) -> None:
+        await player.press("r")
+        kept.append(player.run)
+
+    play(use)
+    with pytest.raises(RuntimeError):
+        kept[0].changed()
+
+
+def test_the_key_r_is_in_the_last_row_only_if_it_has_work(project: Path) -> None:
+    async def use(player: Player) -> None:
+        shown.append(player.shown.split("\n")[-1])
+
+    shown: list[str] = []
+    play(use, result=result_of(project))
+    prompt = project / "prompts" / "qa.yaml"
+    prompt.write_text(prompt.read_text("utf-8").replace("briefly", "in one word"), "utf-8")
+    for size in ((60, 20), (80, 24), (100, 30)):
+        play(use, result=result_of(project), size=size)
+    assert ["r record" in row for row in shown] == [False, True, True, True]
+    assert all("? help  q quit" in row for row in shown)
 
 
 @posix

@@ -6,7 +6,7 @@ import asyncio
 import contextlib
 import signal
 import time
-from typing import TYPE_CHECKING, ClassVar, Final
+from typing import TYPE_CHECKING, ClassVar, Final, Protocol
 
 from rich.style import Style
 from rich.text import Text
@@ -14,13 +14,17 @@ from rich.traceback import Traceback
 from textual.app import App
 from textual.containers import Container
 from textual.geometry import Size
+from textual.message import Message
 from textual.widget import Widget
 from textual.widgets import Static
 from textual.worker import WorkerFailed
 
 from evalpin.check_styled import MARKS
+from evalpin.errors import EvalpinError, error_lines
 from evalpin.paint import BAD, BOLD, GOOD, NEUTRAL, NEXT, OLD, SOFT, style
 from evalpin.styled import cut_start, safe, wrap
+from evalpin.ui.live import Confirm, RunState
+from evalpin.ui.run_view import HIDDEN, rows_of_run
 from evalpin.ui.view import CaseRow, GroupRow, Row, Title, View
 
 if TYPE_CHECKING:
@@ -33,6 +37,7 @@ if TYPE_CHECKING:
     from textual.events import Click, Key, Paste, Resize
 
     from evalpin.check_result import CheckResult
+    from evalpin.ui.live import Status
 
 _MARGIN = 2
 _PATIENCE = 2.0  # seconds for the app to close after a signal
@@ -45,6 +50,7 @@ _GAP = 3  # an empty cell, the line, and an empty cell
 _WIDEST = 100  # a longer row of a text is hard to read
 _WHEEL = 3  # rows for one step of the mouse wheel
 _ALL = 1_000_000
+_LOOK_S = 0.02  # how often the app looks if the question is drawn
 _HINT = "Search in names, inputs, and replies. esc: back"
 _LONGEST = 200  # characters of a search
 _KEY: Final = style(NEXT.front, bold=True)
@@ -57,6 +63,8 @@ _KEYS: Final = (
     ("/", "Search in names, inputs, and replies. Then enter keeps the list."),
     ("a", "Show all cases, or only what needs a look."),
     ("n", "Show all scores, all notes, and the next step."),
+    ("r", "Record what is stale or missing. The app shows the cost and asks first."),
+    ("s", "Stop a run after the current call."),
     ("?", "Show this help."),
     ("esc", "Go back."),
     ("q", "Quit."),
@@ -79,6 +87,7 @@ class Pane(Widget):
         super().__init__(id=name)
         self.count = 0
         self.top = 0
+        self.drawn = False  # the rows of now were on the screen
         self._row: Callable[[int], Text] = lambda _number: Text()
         self._keep: tuple[int, int] | None = None
 
@@ -87,6 +96,7 @@ class Pane(Widget):
     ) -> None:
         """Take new rows. The rows from ``keep[0]`` to ``keep[1]`` stay in the window."""
         self.count, self._row, self._keep = count, row, keep
+        self.drawn = False
         self.refresh(layout=True)
 
     def scroll_rows(self, rows: int) -> None:
@@ -101,6 +111,7 @@ class Pane(Widget):
         return self.count
 
     def render(self) -> Text:
+        self.drawn = True
         height = self.size.height
         if self._keep is not None:
             first, last = self._keep
@@ -138,6 +149,32 @@ class Details(Pane):
         self.scroll_rows(-_WHEEL)
 
 
+class OpenRun(Protocol):
+    """What the app needs of a run. ``live.LiveRun`` is the real one."""
+
+    @property
+    def status(self) -> Status: ...
+    def start(self) -> None: ...
+    def answer(self, *, yes: bool) -> None: ...
+    def stop(self) -> None: ...
+    def close(self) -> None: ...
+
+
+class Runs(Protocol):
+    """What the app needs of the project. ``start.Runs`` is the real one."""
+
+    def check(self) -> CheckResult: ...
+    def new(self, changed: Callable[[], None]) -> OpenRun: ...
+
+
+class RunChanged(Message):
+    """The run has news. The thread of the run sends this."""
+
+    def __init__(self, live: OpenRun) -> None:
+        super().__init__()
+        self.live = live
+
+
 class ResultApp(App[None]):
     """The result of ``check``. Each text is a ``Text``, because Textual reads a ``str`` as markup."""
 
@@ -153,6 +190,7 @@ class ResultApp(App[None]):
         ("slash", "search", "Search"),
         ("a", "every", "All cases"),
         ("n", "page('notes')", "Notes"),
+        ("r", "record", "Record"),
         ("question_mark", "page('help')", "Help"),
         ("escape", "back", "Back"),
         ("q", "quit", "Quit"),
@@ -173,8 +211,16 @@ class ResultApp(App[None]):
     .beside #text {{ width: 1fr; }}
     """
 
-    def __init__(self, result: CheckResult) -> None:
+    def __init__(self, result: CheckResult, runs: Runs | None = None) -> None:
         super().__init__(ansi_color=True)
+        self.runs = runs
+        self.live: OpenRun | None = None  # the run that is not over
+        self.status: Status | None = None  # what the page of the run shows, also after its end
+        self.news = False  # a message of the run waits, so the next one is not necessary
+        self.confirm: Confirm | None = None  # only while a person can see the complete question
+        self.early = False  # the last `y` came too early
+        self.hidden = False  # the question has more rows than the window
+        self.problem: list[str] = []  # why `check` could not read the new files
         self.view = View(result)
         self.every = False  # all cases, and not only what needs a look
         self.term = ""  # the text of the search
@@ -183,7 +229,9 @@ class ResultApp(App[None]):
         self.places: list[int] = []  # the items that a person can select
         self.place = 0  # the index in `places`
         self._fill()
-        self.page = ""  # or `notes`, or `help`: a page is in place of the list and the details
+        self.page = (
+            ""  # or `notes`, `help`, or `run`: a page is in place of the list and the details
+        )
         self.window = Size(0, 0)
         self.bug: BaseException | None = None
         self.interrupted_at: float | None = None
@@ -233,7 +281,10 @@ class ResultApp(App[None]):
         self._write("head", [self.view.head(width)])
         self._write("scores", self.view.scores(width - _MARGIN, most_scores, "n"))
         self._write("notes", notes)
+        self.confirm, self.hidden = None, False
         self._draw_body()
+        if self._asks:
+            self._look_at_question()
 
     @property
     def _width(self) -> int:
@@ -293,6 +344,10 @@ class ResultApp(App[None]):
             return [Text(line) for line in wrap(text, width)]
         if self.page == "help":
             return _help(width)
+        if self.page == "run" and self.status is not None:
+            if self.hidden:
+                return [Text(line) for line in wrap(HIDDEN, width)]
+            return rows_of_run(self.status, width, early=self.early, problem=self.problem)
         view = self.view
         if self.page == "notes":
             return _parts(view.scores(width, _ALL), view.all_notes(width), view.next_step(width))
@@ -316,11 +371,15 @@ class ResultApp(App[None]):
     def _keys_row(self) -> Text:
         if self._too_small:
             return _keys([("q", "quit")])
+        if self.page == "run" and self.live is not None:
+            return self._keys_of_run()
         if self.page:
             return _keys([("↑↓", "scroll"), ("esc", "back"), ("q", "quit")])
         keys = [("↑↓", "move"), ("space", "scroll"), ("/", "search")]
         keys += [("esc", "back") if self.every or self.term else ("a", "all")]
         keys += [("n", "next step" if self.view.next_step(self._width) else "notes")]
+        if self.runs is not None and (self.view.result.stale or self.view.result.missing):
+            keys += [("r", "record")]
         keys += [("?", "help"), ("q", "quit")]
         place = f"{self.place + 1} of {len(self.places)}" if self.places else ""
         for name in ("space", "↑↓"):  # the help has them too
@@ -331,6 +390,137 @@ class ResultApp(App[None]):
             row.append(" " * room).append(place, SOFT)
         row.truncate(self._width, overflow="ellipsis")
         return row
+
+    # ---------------------------------------------------------------- the run of record
+
+    @property
+    def _asks(self) -> bool:
+        """Say if the page is the question of the run."""
+        status = self.status
+        return self.page == "run" and status is not None and status.state is RunState.ASKS
+
+    def action_record(self) -> None:
+        """Make the plan of a new run. It asks before the first call. One run at a time."""
+        if self.runs is None or self.live is not None:
+            return
+        self.live = live = self.runs.new(lambda: self._send_news(live))
+        self.news, self.early, self.problem = False, False, []
+        self.page, self.status = "run", live.status
+        self.query_one(Details).top = 0
+        self.draw(self.window)
+        live.start()
+
+    def _send_news(self, live: OpenRun) -> None:
+        """Send a message to the app, in the thread of the run. An error is a no for the run."""
+        if self.news:
+            return  # the app did not read the status yet
+        self.news = True
+        if not self.post_message(RunChanged(live)):
+            raise RuntimeError("the app is closed")
+
+    def on_run_changed(self, event: RunChanged) -> None:
+        """Show the new status, or the new result after the end of the run."""
+        if event.live is not self.live:
+            return
+        self.news = False  # before the look at the status, so that no change is lost
+        self.status = status = event.live.status
+        if status.over:
+            self.live = None
+            if status.state is RunState.BUG:
+                bug = status.bug  # Textual keeps only an `Exception`
+                self._handle_exception(bug if isinstance(bug, Exception) else RunError(repr(bug)))
+                return
+            if status.state is RunState.DECLINED:
+                if self.page == "run":
+                    self.page = ""
+            else:
+                self._check_again()
+        self.draw(self.window)
+
+    def _check_again(self) -> None:
+        """Show the files that are on disk now. If they have an error, the old result stays."""
+        if self.runs is None:
+            return
+        try:
+            self.view = View(self.runs.check())
+        except EvalpinError as error:
+            self.problem = [safe(line) for line in error_lines(error)]
+            return
+        self._fill()
+
+    def _look_at_question(self) -> None:
+        """Permit an answer when the complete question is on the screen.
+
+        ``call_after_refresh`` is not sufficient: Textual can call it before the drawing.
+        ``Message().time`` is the clock of the keys too.
+        """
+        if not self._asks or self.hidden or self.confirm is not None:
+            return
+        if not self.query_one(Details).drawn:
+            self.set_timer(_LOOK_S, self._look_at_question)
+        elif self._question_fits:
+            self.confirm = Confirm(Message().time)
+        else:
+            self.hidden = True
+            self._draw_body()
+
+    @property
+    def _question_fits(self) -> bool:
+        text = self.query_one(Details)
+        return not self._too_small and text.size.height >= text.count
+
+    def _key_of_run(self, event: Key) -> None:
+        """Take a key while a run is open. Only here, a key becomes a yes.
+
+        One case has no protection: a slow connection can cut a pasted text into parts. A ``y`` that
+        comes alone after more than one second looks like the ``y`` of a person.
+        """
+        if self.live is None or event.key == "q":  # `q` also stops the run
+            return
+        event.prevent_default()
+        if self._asks:
+            self._answer(self.live, event)
+        elif event.key == "s" and self.status is not None and self.status.state is RunState.RUNS:
+            self.live.stop()
+            self.status = self.live.status  # `stop` sends no message
+            self._draw_body()
+        elif (
+            event.key == "escape"
+            and self.status is not None
+            and self.status.state is RunState.PLANS
+        ):
+            self.live.stop()
+            self.page = ""
+            self.draw(self.window)
+
+    def _answer(self, live: OpenRun, event: Key) -> None:
+        """Give the answer of this key. A ``y`` with no complete question is no answer."""
+        if event.key == "y" and not (self.confirm and self._question_fits):
+            return
+        yes = False if self.confirm is None else self.confirm.key(event.key, event.time)
+        if yes is None:
+            self.early = True
+            self._draw_body()
+            return
+        self.confirm = None
+        live.answer(yes=yes)
+        if not yes:
+            self.page = ""
+            self.draw(self.window)
+
+    def _keys_of_run(self) -> Text:
+        state = None if self.status is None else self.status.state
+        if state is RunState.ASKS:
+            start = [] if self.hidden else [("y", "start")]
+            return _keys([*start, ("esc", "no"), ("q", "quit")])
+        if state is RunState.RUNS and self.status is not None and not self.status.stopping:
+            return _keys([("s", "stop"), ("q", "stop and quit")])
+        return _keys([("q", "quit")])
+
+    def permit_nothing(self) -> None:
+        """Tell the run that the app is at its end: no new call starts."""
+        if self.live is not None:
+            self.live.close()
 
     # ---------------------------------------------------------------- the keys and the mouse
 
@@ -388,6 +578,9 @@ class ResultApp(App[None]):
 
         A text field of Textual gets the focus later, and the letters before that would be keys.
         """
+        if self.page == "run" and self.live is not None:
+            self._key_of_run(event)
+            return
         if not self.typing:
             return
         if event.key == "enter":
@@ -431,6 +624,7 @@ class ResultApp(App[None]):
 
     async def action_quit(self) -> None:
         """Close the app. ``q`` and the ``ctrl+q`` of Textual both come here."""
+        self.permit_nothing()
         self.exit()
 
     def close_soon(self) -> None:
@@ -445,6 +639,7 @@ class ResultApp(App[None]):
         Textual would print a traceback with the values of local variables, and one of them can be
         an API key. Its ``run`` then returns as if there was no bug.
         """
+        self.permit_nothing()
         self._return_code = 1
         if self.bug is None:
             # An error in a thread has a cover, and only the error below it says what happened.
@@ -498,17 +693,21 @@ def _help(width: int) -> list[Text]:
     return rows
 
 
+class RunError(Exception):
+    """The thread of the run has stopped with an error that is not an ``Exception``."""
+
+
 class TerminalReadError(Exception):
     """The thread of Textual that reads the keys has stopped."""
 
 
-def show(result: CheckResult) -> BaseException | None:
+def show(result: CheckResult, runs: Runs | None = None) -> BaseException | None:
     """Show the result until the user closes the app. Return the bug that stopped it, or None.
 
     Raise ``KeyboardInterrupt`` for a SIGINT, after the terminal is normal again. ``Ctrl-C`` in the
     app is only a key.
     """
-    app = ResultApp(result)
+    app = ResultApp(result, runs)
     before = signal.getsignal(signal.SIGINT)
 
     def close(_signum: int, _frame: FrameType | None) -> None:
@@ -524,6 +723,7 @@ def show(result: CheckResult) -> BaseException | None:
     try:
         app.run()
     finally:
+        app.permit_nothing()
         signal.signal(signal.SIGINT, before)
     if app.interrupted_at is not None and app.bug is None:
         raise KeyboardInterrupt

@@ -826,6 +826,10 @@ def test_a_bug_in_the_run_goes_to_the_app(
         ([("escape", 0.1)], False),
         ([("Y", 5.0)], False),
         ([("r", 0.3), ("y", 0.5)], None),
+        ([("y", -0.5)], None),  # somebody pressed it while the question was drawn
+        ([("y", -0.5), ("y", 0.5)], None),  # the question is visible for only half a second
+        ([("y", -0.5), ("y", 0.5), ("y", 1.5)], True),
+        ([("n", -0.5)], False),
     ],
 )
 def test_only_a_y_after_one_quiet_second_is_a_yes(

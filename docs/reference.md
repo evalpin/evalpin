@@ -497,6 +497,8 @@ have. Install the extra `ui`. These commands also update an older evalpin:
 | `--config PATH` | `evalpin.yaml` | The config file. |
 | `--suite NAME` | All suites | Show only this suite. Repeat the flag for more suites. |
 | `--base-ref REF` | `origin/$GITHUB_BASE_REF`, if this variable is set | The git ref of the base branch. |
+| `--max-cost USD` | `live.max_cost_usd` | The spend cap for each run that you start in the app. |
+| `--max-calls N` | `live.max_calls`, or 1000 | The call cap for each run that you start in the app. |
 | `--help` | None | Print the help and stop. |
 
 From top to bottom, the app shows the result, the scores, the notes, the list, and the last row with the keys. The list
@@ -513,6 +515,8 @@ the list, or below it in a window with less than 90 columns.
 | `/` | Search in the names, the inputs, the expected texts, and the replies of all cases. `enter` keeps the list. |
 | `a` | Show all cases, or only what a person must look at. |
 | `n` | Show all scores, all notes, and the next step. |
+| `r` | Record what is stale or missing. The app shows the cost and asks before the first call. |
+| `s` | Stop a run after the current call. |
 | `?` | Show the keys and the marks. |
 | `esc` | Close the page, the search, or the list of all cases. |
 | `q`, `ctrl+q` | Close the app. |
@@ -523,7 +527,8 @@ The mouse can select a case and scroll.
   and notes. The key `n` shows all of them.
 - When you close the app, the exit code is 0, also if the result is `FAIL`. The gate of a pull request is
   `evalpin check`.
-- The app reads the files one time, at the start. It changes no file and makes no call.
+- The app reads the files at the start and after a run. It changes no file and makes no call before you answer a
+  question with `y`.
 - The app does not start without the extra, if the variable `CI` is set, or if the standard input, output, or error is
   not a terminal (exit 2). A terminal with `TERM=dumb` cannot show the app, so this is exit 2 too.
 - In the app, `Ctrl-C` does not stop evalpin. Press `q`.

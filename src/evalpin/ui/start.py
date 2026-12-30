@@ -1,4 +1,4 @@
-"""The start of ``evalpin ui``: the conditions, the environment, and the result of ``check``.
+"""The start and the end of ``evalpin ui``: the conditions, the result of ``check``, and the runs.
 
 This module does not import Textual. Only `run_ui` loads ``ui/screen.py``, after all conditions are true.
 """
@@ -13,17 +13,27 @@ from typing import TYPE_CHECKING, Final
 from evalpin.errors import UsageError, hide_parts, register_secret
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping, MutableMapping, Sequence
+    from collections.abc import Callable, Iterable, Mapping, MutableMapping, Sequence
+    from decimal import Decimal
     from pathlib import Path
     from typing import TextIO
 
+    from evalpin.check_result import CheckResult
     from evalpin.config import ProviderConfig
+    from evalpin.ui.live import LiveRun
 
 # The range of the extra ``ui`` in pyproject.toml. Another package can bring a different version.
 FIRST_VERSION: Final = (8, 2, 8)
 NEXT_MAJOR: Final = 9
 _INSTALL: Final = 'Run: pip install "evalpin[ui]" or: uv tool install "evalpin[ui]"'
 _KEPT_VARIABLE: Final = "TEXTUAL_ANIMATIONS"
+_SHORT_S: Final = 0.3  # most runs end so fast that a line about the wait has no use
+_STEP_S: Final = 0.5  # a wait with no end could stop Ctrl-C on Windows
+_LAST_S: Final = 1.0  # after Ctrl-C: a file that is written now becomes complete
+_WAITS: Final = (
+    "evalpin: the app is closed. This waits for the end of the current call. Ctrl-C does not wait, "
+    "but then the reply is lost, and you can pay for it"
+)
 
 
 def run_ui(
@@ -32,8 +42,13 @@ def run_ui(
     suites: Sequence[str],
     base_ref: str | None,
     environ: MutableMapping[str, str],
+    write: Callable[[str], None],
+    max_cost: Decimal | None = None,
+    max_calls: int | None = None,
 ) -> BaseException | None:
     """Show the result of ``check`` until the user closes the app. Return the bug that stopped it.
+
+    ``write`` gets the lines for the normal terminal after the app. The caps are for each run.
 
     Raise an ``EvalpinError`` with exit code 2, before any screen, if the app cannot start or if
     ``check`` stops with this code for these files.
@@ -42,18 +57,91 @@ def run_ui(
     remove_variables(environ)
     # Import here, so that a refused start is fast.
     from evalpin import baseref
-    from evalpin.config import load_project
-    from evalpin.run_check import collect
 
-    ref = baseref.resolve_base_ref(base_ref, environ)
-    project = load_project(config, suites=suites)
-    # Before the first text of a case or a recording. ``check`` loads no key, so it hides none.
-    register_keys(project.loaded.config.providers.values(), environ)
-    result = collect(project, suites, ref)
+    runs = Runs(
+        config=config,
+        suites=suites,
+        base_ref=baseref.resolve_base_ref(base_ref, environ),
+        environ=environ,
+        max_cost=max_cost,
+        max_calls=max_calls,
+    )
+    result = runs.check()
 
     from evalpin.ui.screen import show
 
-    return show(result)
+    try:
+        bug = show(result, runs)
+    except KeyboardInterrupt:
+        runs.end(write, wait=False)
+        raise
+    runs.end(write)
+    return bug
+
+
+class Runs:
+    """The project of the app: ``check`` for the files of now, and the runs of ``record``."""
+
+    def __init__(
+        self,
+        *,
+        config: Path,
+        suites: Sequence[str],
+        base_ref: str | None,
+        environ: Mapping[str, str],
+        max_cost: Decimal | None = None,
+        max_calls: int | None = None,
+    ) -> None:
+        from evalpin.ui.live import Session
+
+        self._config, self._suites, self._base_ref = config, suites, base_ref
+        self._environ, self._max_cost, self._max_calls = environ, max_cost, max_calls
+        self._session = Session()  # the money of all runs until the process ends
+        self._last: LiveRun | None = None
+
+    def check(self) -> CheckResult:
+        """Return the result for the files that are on disk now."""
+        from evalpin.config import load_project
+        from evalpin.run_check import collect
+
+        project = load_project(self._config, suites=self._suites)
+        # Before the first text of a case or a recording. ``check`` loads no key, so it hides none.
+        register_keys(project.loaded.config.providers.values(), self._environ)
+        return collect(project, self._suites, self._base_ref)
+
+    def new(self, changed: Callable[[], None]) -> LiveRun:
+        """Return a run that did not start. Each one has the same caps, and not what is left."""
+        from evalpin.ui.live import LiveRun
+
+        self._last = LiveRun(
+            self._config,
+            self._suites,
+            self._environ,
+            self._session,
+            changed,
+            max_cost=self._max_cost,
+            max_calls=self._max_calls,
+        )
+        return self._last
+
+    def end(self, write: Callable[[str], None], *, wait: bool = True) -> None:
+        """Wait for the current call after the app, and write the money of the last run.
+
+        With ``wait=False``, or after ``Ctrl-C``, the call does not end, but a write does.
+        """
+        run = self._last
+        if run is None:
+            return
+        run.close()
+        try:
+            if wait and not run.wait(_SHORT_S):
+                write(_WAITS)
+                while not run.wait(_STEP_S):
+                    pass
+        finally:
+            run.wait(_LAST_S)
+            for line in run.status.last_lines():
+                write(line)
 
 
 def refuse_start(environ: Mapping[str, str]) -> None:

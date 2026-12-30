@@ -75,7 +75,8 @@ class Confirm:
             return False
         if now - self._last >= QUIET_S:
             return True
-        self._last = now
+        # Not before `shown`: a key can come while the question is drawn.
+        self._last = max(self._last, now)
         return None
 
 
