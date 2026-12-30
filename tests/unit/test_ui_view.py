@@ -1,0 +1,611 @@
+"""Tests for the rows of the app. The expected rows are written by hand."""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+import time
+from dataclasses import replace
+from fractions import Fraction
+from typing import TYPE_CHECKING, Final
+
+import pytest
+from rich.cells import cell_len
+
+from evalpin import errors
+from evalpin.baseref import ChangedRecording
+from evalpin.check_result import (
+    CaseFacts,
+    CaseState,
+    CheckResult,
+    GradeCause,
+    GradeChange,
+    GradeReview,
+    JudgeGrade,
+    Move,
+    Note,
+    NoteKind,
+    Reply,
+    ReplyChange,
+    StaleRecording,
+    SuiteResult,
+    WeakerGate,
+    WeakerKind,
+)
+from evalpin.messages import Message
+from evalpin.recordings import EDITED_BY_HAND, REQUEST_CHANGED
+from evalpin.scoring import GatedMetric, GateUnits, MetricScore, NotCompared
+from evalpin.stale import Change
+from evalpin.ui.view import MAX_CHARS, MAX_LINES, CaseRow, GroupRow, Row, Title, View
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator, Sequence
+
+    from rich.text import Text
+
+FRESH, STALE, MISSING = CaseState.FRESH, CaseState.STALE, CaseState.MISSING
+KEY: Final = "sk-made-up-0123456789"  # gitleaks:allow
+
+
+@pytest.fixture
+def _key() -> Iterator[None]:
+    errors.register_secret(KEY)
+    yield
+    errors.clear_secrets()
+
+
+def case(
+    name: str,
+    state: CaseState = FRESH,
+    reply: str | None = "no",
+    *,
+    expected: str | None = "yes",
+    text: str = "Is it?",
+) -> CaseFacts:
+    messages = (Message("system", "Answer briefly."), Message("user", text))
+    return CaseFacts(name, state, messages, expected, reply)
+
+
+def metric(
+    scores: Sequence[float | Fraction],
+    gate: GateUnits | None = None,
+    base_e4: int | None = None,
+    not_compared: NotCompared | None = None,
+    *,
+    grader: str = "exact",
+    suite: str = "qa",
+) -> GatedMetric:
+    """Return a metric with these scores for c-1, c-2, and so on."""
+    each = tuple((f"c-{n}", Fraction(score)) for n, score in enumerate(scores, 1))
+    total = round(sum(score for _, score in each) / len(each) * 10000)
+    found = MetricScore(suite, grader, total, len(each), "sha256:0", gate, each)
+    return GatedMetric(found, base_e4, not_compared)
+
+
+def suite(
+    cases: Sequence[CaseFacts], metrics: Sequence[GatedMetric] = (), name: str = "qa"
+) -> SuiteResult:
+    replies = {x.id: Reply(x.input, x.expected, x.reply or "") for x in cases if x.state is FRESH}
+    return SuiteResult(name, len(cases), tuple(metrics), replies, cases=tuple(cases))
+
+
+def result(*suites: SuiteResult) -> CheckResult:
+    return CheckResult(
+        suites=suites,
+        base_ref="origin/main",
+        stale=(),
+        missing=(),
+        differences=(),
+        changed=(),
+        notes=(),
+        fix=None,
+    )
+
+
+def changed(*labels: str) -> tuple[ChangedRecording, ...]:
+    return tuple(ChangedRecording("M", f"app/.evalpin/recordings/{x}.json") for x in labels)
+
+
+def plain(rows: Sequence[Text]) -> list[str]:
+    return [row.plain.rstrip() for row in rows]
+
+
+def names(rows: Sequence[Row]) -> list[str]:
+    """Return the titles, the labels of the cases, and the first label of each group."""
+    found: list[str] = []
+    for row in rows:
+        match row:
+            case Title():
+                found.append(f"# {row.text}")
+            case CaseRow():
+                found.append(row.label)
+            case GroupRow():
+                found.append(f"group {row.group.labels[0]}")
+    return found
+
+
+FOUR: Final = (case("c-1"), case("c-2"), case("c-3", reply="yes"), case("c-4", reply="yes"))
+FAIL: Final = replace(
+    result(suite(FOUR, [metric([0, 0, 1, 1], GateUnits(9000, None), 7500)])),
+    reply_changes=(ReplyChange("qa/c-2", Move.WORSE, "yes", "no", ("exact",)),),
+    changed=changed("qa/c-2"),
+)
+PASS: Final = result(suite(FOUR[2:], [metric([1, 1], GateUnits(9000, None), 10000)]))
+
+
+def test_the_failed_score_has_a_headline_a_row_and_its_replies() -> None:
+    view = View(FAIL)
+    assert view.head(100).plain == (
+        "✕ FAIL  qa fell from 0.7500 to 0.5000. It needs 0.9000 or more."
+    )
+    assert plain(view.scores(100)) == [
+        "✕ qa/exact  0.5000  ━━━━━━━━━━────────┃─  needs 0.9000  -0.2500",
+    ]
+    assert plain(view.scores(80)) == ["✕ qa/exact  0.5000  ━━━━━────┃  needs 0.9000  -0.2500"]
+    rows = view.rows()
+    assert [view.line(row, 34, selected=n == 1).plain for n, row in enumerate(rows)] == [
+        "1 now wrong",
+        "› ✕ qa/c-2             no",  # noqa: RUF001
+        "1 other wrong reply",
+        "  ✕ qa/c-1             no",
+    ]
+    assert plain(view.detail(rows[1], 60)) == [
+        "qa/c-2",
+        "changed from origin/main: now wrong",
+        "",
+        "Is it?",
+        "",
+        "expected  yes",
+        "was       yes",
+        "now       no",
+        "",
+        "prompt    Answer briefly.",
+    ]
+    assert plain(view.detail(rows[3], 60))[:8] == [
+        "qa/c-1",
+        "same recording as on origin/main",
+        "",
+        "Is it?",
+        "",
+        "expected  yes",
+        "reply     no",
+        "",
+    ]
+
+
+def test_the_headline_keeps_only_whole_sentences() -> None:
+    view = View(FAIL)
+    assert view.head(63).plain.endswith("It needs 0.9000 or more.")
+    assert view.head(62).plain == "✕ FAIL  qa fell from 0.7500 to 0.5000."
+    assert view.head(20).plain == "✕ FAIL  qa fell fro…"
+
+
+def test_a_pass_with_no_change_has_an_empty_list_and_all_cases() -> None:
+    view = View(PASS)
+    assert view.rows() == []
+    assert view.empty() == "There is nothing in the list that needs a look."
+    assert [view.line(row, 34).plain for row in view.rows(every=True)] == [
+        "all 2 cases",
+        "  ✓ qa/c-3             yes",
+        "  ✓ qa/c-4             yes",
+    ]
+
+
+def test_an_empty_list_says_why() -> None:
+    no_base = replace(PASS, base_ref=None, changed=None)
+    assert View(no_base).empty() == "There is no base branch, so no reply is compared."
+    mismatch = replace(PASS, differences=("qa/exact: score",))
+    assert View(mismatch).empty() == (
+        "Each recording is up to date, but the score file does not agree with them."
+    )
+    too_high = result(suite(FOUR[2:], [metric([1, 1], GateUnits(1000, None, 9000))]))
+    assert View(too_high).rows() == []
+    assert View(too_high).empty() == "A score fails, but no single reply is the cause."
+    assert View(PASS).empty(term="x") == "No case has this text."
+
+
+def test_with_no_base_the_details_do_not_speak_of_one() -> None:
+    view = View(replace(PASS, base_ref=None, changed=None))
+    assert plain(view.detail(view.cases["qa/c-3"], 60))[:3] == ["qa/c-3", "", "Is it?"]
+
+
+def test_a_new_recording_is_not_the_same_as_on_the_base() -> None:
+    new = (ChangedRecording("A", ".evalpin/recordings/qa/c-3.json"),)
+    view = View(replace(PASS, changed=new))
+    assert plain(view.detail(view.cases["qa/c-3"], 60))[:3] == ["qa/c-3", "", "Is it?"]
+    assert "same recording as on origin/main" in plain(view.detail(view.cases["qa/c-4"], 60))
+
+
+# ---------------------------------------------------------------- stale and missing
+
+CHANGE: Final = Change("messages[0].content", "Answer.", "Answer briefly.", is_text=True)
+OUTDATED: Final = replace(
+    result(
+        suite(
+            [
+                case("c-1", STALE, "old"),
+                case("c-2", STALE, None),
+                case("c-3", MISSING, None),
+                case("c-4", reply="yes"),
+            ]
+        )
+    ),
+    stale=(
+        StaleRecording("qa/c-1", REQUEST_CHANGED, (CHANGE,)),
+        StaleRecording("qa/c-2", EDITED_BY_HAND, ()),
+        StaleRecording("qa/c-4.tone", REQUEST_CHANGED, (Change("params.seed", "1", "2"),)),
+    ),
+    missing=("qa/c-3", "qa/c-4.kind"),
+)
+
+
+def test_stale_and_missing_recordings() -> None:
+    view = View(OUTDATED)
+    rows = view.rows()
+    assert plain([view.line(row, 34) for row in rows]) == [
+        "3 changes",
+        "  qa: edited                     1",
+        "  qa: prompt                     1",
+        "  qa: seed                       1",
+        "2 with no recording",
+        "  ◷ qa/c-3",
+        "  ◷ qa/c-4             yes",
+    ]
+    assert plain(view.detail(rows[1], 60)) == [
+        "EDITED",
+        "qa/c-2",
+        "Somebody edited this by hand. Read it before you record",
+        "again.",
+    ]
+    assert plain(view.detail(rows[2], 60)) == [
+        "STALE",
+        "qa/c-1",
+        "The request changed. - is in the recording, + is now.",
+        "",
+        "messages[0].content",
+        "- Answer.",
+        "+ Answer briefly.",
+    ]
+    assert plain(view.detail(rows[5], 60)) == [
+        "qa/c-3",
+        "There is no recording.",
+        "",
+        "Is it?",
+        "",
+        "expected  yes",
+        "",
+        "prompt    Answer briefly.",
+    ]
+    assert plain(view.detail(rows[6], 60))[5:9] == [
+        "expected  yes",
+        "reply     yes",
+        "grade     tone: the recording is stale",
+        "grade     kind: no recording",
+    ]
+
+
+def test_a_stale_case_shows_the_old_reply_as_recorded() -> None:
+    view = View(OUTDATED)
+    rows = plain(view.detail(view.cases["qa/c-1"], 60))
+    assert rows[1] == "The recording is stale."
+    assert "recorded  old" in rows
+    assert not any(row.startswith(("recorded", "reply")) for row in _of(view, "qa/c-2"))
+
+
+def _of(view: View, label: str, width: int = 60) -> list[str]:
+    return plain(view.detail(view.cases[label], width))
+
+
+# ---------------------------------------------------------------- the kinds of a result
+
+HALF: Final = Fraction(1, 2)
+
+
+def test_the_mark_of_a_case_is_the_score_of_its_graders() -> None:
+    both = [metric([1, 1, 1, 0]), metric([1, HALF, 0, 0], grader="tone")]
+    view = View(result(suite(FOUR, both)))
+    marks = [view.line(row, 34).plain[2] for row in view.rows(every=True)[1:]]
+    assert marks == ["✓", "·", "✕", "✕"]
+    assert "wrong for tone" in _of(view, "qa/c-3")
+    assert not any(row.startswith("wrong for") for row in _of(view, "qa/c-4"))  # for both
+
+
+def test_a_suite_with_no_score_has_neither_a_right_nor_a_wrong_reply() -> None:
+    view = View(result(suite(FOUR)))
+    assert {view.line(row, 34).plain[2] for row in view.rows(every=True)[1:]} == {"·"}
+
+
+def test_if_max_is_the_only_limit_a_high_score_is_wrong() -> None:
+    view = View(result(suite(FOUR, [metric([0, 1, 0, 0], GateUnits(max_e4=1000), 0)])))
+    assert plain(view.scores(80)) == ["✕ qa/exact  0.2500  ━━────────  max 0.1000    +0.2500"]
+    assert names(view.rows()) == ["# 1 wrong reply", "qa/c-2"]
+    marks = [view.line(row, 34).plain[2] for row in view.rows(every=True)[1:]]
+    assert marks == ["✓", "✕", "✓", "✓"]
+
+
+def test_the_rule_of_a_regex_grader() -> None:
+    found = replace(
+        suite(FOUR, [metric([0, 1, 1, 1], GateUnits(9000, None))]), patterns=frozenset({"exact"})
+    )
+    assert "rule      does not match the pattern" in _of(View(result(found)), "qa/c-1")
+
+
+def test_the_grades_of_a_judge() -> None:
+    tones = {
+        "c-1": JudgeGrade(1, 5, "Rude.\nVery."),
+        "c-2": JudgeGrade(2, 5, None),
+        "c-3": JudgeGrade(5, 5, "Good."),
+        "c-4": JudgeGrade(4, 5, ""),
+    }
+    scores = [Fraction(n, 4) for n in (0, 1, 4, 3)]
+    judged = replace(
+        suite(FOUR, [metric(scores, GateUnits(9000, None), grader="tone")]),
+        judges=1,
+        grades={"tone": tones},
+    )
+    found = replace(
+        result(judged),
+        reply_changes=(ReplyChange("qa/c-2", Move.WORSE_GRADE, "yes", "no", ("tone",)),),
+        grades=GradeReview(
+            (
+                GradeChange("qa/c-2.tone", GradeCause.NEW_REPLY, 5, tones["c-2"]),
+                GradeChange("qa/c-3.tone", GradeCause.SAME_REQUEST, 1, tones["c-3"]),
+            ),
+            files=2,
+        ),
+    )
+    view = View(found)
+    assert names(view.rows()) == [
+        "# 1 worse grade",
+        "qa/c-2",
+        "# 2 with a bad grade",
+        "qa/c-1",
+        "qa/c-4",
+        "# 1 with a new grade, same request",
+        "qa/c-3",
+    ]
+    assert _of(view, "qa/c-1")[6:10] == [
+        "reply     no",
+        "grade     tone 1/5",
+        "reason    Rude.",
+        "          Very.",
+    ]
+    assert "grade     tone 2/5, was 5/5, new reply" in _of(view, "qa/c-2")
+    assert "grade     tone 5/5, was 1/5, same request" in _of(view, "qa/c-3")
+    assert 'reason    ""' in _of(view, "qa/c-4")
+
+
+def test_each_other_move_is_in_the_part_changed() -> None:
+    moves = (Move.NOT_COMPARED, Move.OTHER, Move.BETTER_GRADE, Move.BETTER)
+    changes = tuple(ReplyChange(f"qa/c-{n}", move, "a", "b") for n, move in enumerate(moves, 1))
+    view = View(replace(result(suite(FOUR)), reply_changes=changes))
+    assert names(view.rows()) == ["# 4 changed", "qa/c-1", "qa/c-2", "qa/c-3", "qa/c-4"]
+    assert _of(view, "qa/c-1")[1] == "changed from origin/main: not compared"
+
+
+def test_a_case_is_one_time_in_the_list() -> None:
+    twice = [
+        metric([0, 0, 1, 1], GateUnits(9000, None)),
+        metric([0, 1, 1, 1], GateUnits(9000, None), grader="has"),
+    ]
+    assert names(View(result(suite(FOUR, twice))).rows()) == [
+        "# 2 wrong replies",
+        "qa/c-1",
+        "qa/c-2",
+    ]
+
+
+# ---------------------------------------------------------------- scores and notes
+
+
+def test_the_score_rows_have_a_limit_and_name_what_fails_below_it() -> None:
+    good = [metric([1], GateUnits(5000, None), grader=f"g{n}") for n in range(3)]
+    bad = [metric([0], GateUnits(5000, None), grader=f"b{n}") for n in range(4)]
+    view = View(result(suite([case("c-1")], [*good, *bad])))
+    assert [row[:7] for row in plain(view.scores(80, limit=4))] == [
+        "✕ qa/b0",
+        "✕ qa/b1",
+        "✕ qa/b2",
+        "  and 4",
+    ]
+    assert plain(view.scores(80, limit=4))[-1] == "  and 4 more, 1 FAIL"
+    assert len(view.scores(80, limit=7)) == 7
+
+
+def test_a_score_with_two_limits_or_an_unchecked_one_shows_all_limits() -> None:
+    band = metric([1, 0], GateUnits(1000, None, 6000), 5000)
+    skipped = metric([1, 0], GateUnits(None, 500), 5000, NotCompared.GRADER_CHANGED, grader="has")
+    rows = plain(View(result(suite(FOUR[:2], [band, skipped]))).scores(100))
+    assert rows[0].endswith("  min 0.1000, max 0.6000, base 0.5000")
+    assert "max_drop 0.0500 (not checked), base 0.5000" in rows[1]
+    assert rows[1].startswith("! qa/has")
+
+
+def test_the_notes_have_one_row_for_the_weaker_gate_then_the_warnings() -> None:
+    weaker = (
+        WeakerGate(WeakerKind.MIN, "qa", "exact", 9000, 5000),
+        WeakerGate(WeakerKind.SUITE, "old"),
+    )
+    notes = (Note(NoteKind.NOTICE, "a notice"), Note(NoteKind.WARNING, "a warning"))
+    view = View(replace(PASS, weaker=weaker, notes=notes, changed=changed("qa/c-1")))
+    assert plain(view.notes(100)) == [
+        "weaker    Gate weakened from origin/main: 2 changes",
+        "warning   a warning",
+        "and 2 more",
+    ]
+    assert plain(view.all_notes(100)) == [
+        "weaker    qa/exact: min is lower: was 0.9000, now 0.5000",
+        "weaker    old: the suite is removed",
+        "warning   a warning",
+        "notice    a notice",
+        "notice    recordings changed from the base: 1 modified (qa/c-1)",
+    ]
+    one = View(replace(PASS, weaker=weaker[1:]))
+    assert plain(one.notes(100)) == ["weaker    old: the suite is removed"]
+    assert View(PASS).notes(100) == []
+
+
+# ---------------------------------------------------------------- search
+
+
+@pytest.mark.parametrize(
+    ("term", "found"),
+    [
+        ("C-1", ["qa/c-1"]),
+        ("rome", ["qa/c-1"]),
+        ("JA", ["qa/c-2"]),
+        ("naïve", ["qa/c-2"]),
+        ("%", []),
+    ],
+)
+def test_the_search_looks_in_the_name_the_input_the_reply_and_the_expected_text(
+    term: str, found: list[str]
+) -> None:
+    cases = [case("c-1", text="Is it Rome?"), case("c-2", reply="Ja", expected="naïve")]
+    view = View(result(suite(cases)))
+    title = f"# {len(found)} of 2 cases"
+    assert names(view.rows(term=term)) == [title, *found]
+
+
+# ---------------------------------------------------------------- hostile and large text
+
+HOSTILE: Final = "[@click=app.yes]go[/] \x1b]0;title\x07 \u202eabc ::error::x\r\nsecond\x00 line"
+
+
+def everything(view: View, width: int) -> list[Text]:
+    rows = [view.head(width), *view.scores(width), *view.notes(width), *view.all_notes(width)]
+    for row in (*view.rows(), *view.rows(every=True)):
+        rows += [view.line(row, width), view.line(row, width, selected=True)]
+        rows += view.detail(row, width)
+    return rows
+
+
+def hostile_result(text: str) -> CheckResult:
+    """Return a result with this text at each place that a project or a provider can write."""
+    facts = [
+        replace(
+            case("c-1", reply=text, expected=text, text=text),
+            messages=(Message("system", text), Message("assistant", text), Message("user", text)),
+        ),
+        case("c-2", STALE, text, expected=text, text=text),
+    ]
+    judged = replace(
+        suite(facts[:1], [metric([0], GateUnits(9000, None), grader="tone")]),
+        judges=1,
+        grades={"tone": {"c-1": JudgeGrade(1, 5, text)}},
+        cases=tuple(facts),
+    )
+    return replace(
+        result(judged),
+        base_ref=text,
+        stale=(
+            StaleRecording("qa/c-2", REQUEST_CHANGED, (Change("params.x", text, text + "."),)),
+            StaleRecording("qa/c-2", f"unreadable: {text}", ()),
+        ),
+        reply_changes=(ReplyChange("qa/c-1", Move.WORSE_GRADE, text, text, ("tone",)),),
+        notes=(Note(NoteKind.WARNING, text),),
+        weaker=(WeakerGate(WeakerKind.CASES, "qa", None, 2, 1, (text,)),),
+        changed=(ChangedRecording("M", text),),
+    )
+
+
+@pytest.mark.parametrize("width", [24, 34, 56, 100])
+@pytest.mark.parametrize("text", [HOSTILE, "界" * 300, "x" * 300, "a b " * 90, ""])
+def test_no_row_has_a_control_character_or_is_too_wide(text: str, width: int) -> None:
+    for row in everything(View(hostile_result(text)), width):
+        assert row.plain.isprintable(), row.plain
+        assert "\u202e" not in row.plain
+        assert cell_len(row.plain) <= width, row.plain
+
+
+def test_markup_stays_text() -> None:
+    view = View(hostile_result(HOSTILE))
+    rows = view.detail(view.cases["qa/c-1"], 100)
+    assert any("[@click=app.yes]go[/]" in row.plain for row in rows)
+    for row in everything(view, 100):
+        for span in row.spans:
+            assert not getattr(span.style, "meta", None)
+            assert "click" not in str(span.style)
+
+
+@pytest.mark.usefixtures("_key")
+@pytest.mark.parametrize("width", [24, 34, 100])
+@pytest.mark.parametrize("before", [0, 15, 45, 95, 195, 250, MAX_CHARS - 10])
+def test_no_row_has_a_part_of_a_key(before: int, width: int) -> None:
+    """The key is at the border of each cut: a name, a row, a line of a diff, and a text."""
+    for text in ("x" * before + f"{KEY} end", "x " * (before // 2) + f"\n{KEY}\nend"):
+        for row in everything(View(hostile_result(text)), width):
+            assert not any(KEY[n : n + 5] in row.plain for n in range(len(KEY) - 4)), row.plain
+
+
+@pytest.mark.usefixtures("_key")
+@pytest.mark.parametrize("side", [0, 1])
+def test_a_change_next_to_a_key_does_not_show_a_part_of_it(side: int) -> None:
+    """A diff cuts a long line around the change, so the change decides where the cut is."""
+    around = ("w" * 300, "z" * 300)
+    old, new = (
+        f"{around[0]}{mark if side == 0 else ''}{KEY}{mark if side else ''}{around[1]}"
+        for mark in ("1", "2")
+    )
+    change = Change("messages[0].content", old, new, is_text=True)
+    stale = (StaleRecording("qa/c-1", REQUEST_CHANGED, (change,)),)
+    view = View(replace(result(suite([case("c-1", STALE)])), stale=stale))
+    rows = plain(view.detail(view.rows()[1], 60))
+    assert any("***" in row for row in rows)
+    assert not any(KEY[n : n + 5] in "".join(rows) for n in range(len(KEY) - 4))
+
+
+@pytest.mark.usefixtures("_key")
+def test_the_search_does_not_find_a_part_of_a_key() -> None:
+    view = View(result(suite([case("c-1", reply=f"My key is {KEY}.")])))
+    assert names(view.rows(term=KEY[3:9])) == ["# 0 of 1 case"]
+    assert names(view.rows(term="my key")) == ["# 1 of 1 case", "qa/c-1"]
+
+
+@pytest.mark.usefixtures("_key")
+def test_a_key_as_an_expected_text_does_not_change_the_result() -> None:
+    """The scores come from the real texts. Only the shown texts have no key."""
+    facts = case("c-1", reply=KEY, expected=KEY)
+    view = View(result(suite([facts], [metric([1], GateUnits(9000, None))])))
+    assert view.head(80).plain.startswith("✓ PASS")
+    assert _of(view, "qa/c-1")[5:7] == ["expected  ***", "reply     ***"]
+
+
+def test_a_long_text_says_that_it_is_cut() -> None:
+    lines = "\n".join(map(str, range(1000)))
+    view = View(result(suite([case("c-1", reply=lines)])))
+    rows = [row for row in _of(view, "qa/c-1") if row]
+    start = rows.index("reply     0")
+    assert rows[start + MAX_LINES - 1] == "          199"
+    assert rows[start + MAX_LINES] == "          The text is cut. It has 3889 characters."
+    assert rows[start + MAX_LINES + 1] == "prompt    Answer briefly."
+
+
+def test_a_text_with_as_many_lines_as_the_limit_is_not_cut() -> None:
+    lines = "\n".join(map(str, range(MAX_LINES)))
+    rows = _of(View(result(suite([case("c-1", reply=lines)]))), "qa/c-1")
+    assert "          199" in rows
+    assert not any("is cut" in row for row in rows)
+
+
+def test_a_long_line_loses_no_word() -> None:
+    words = [f"w{n}" for n in range(900)]
+    rows = _of(View(result(suite([case("c-1", reply=" ".join(words))]))), "qa/c-1")
+    start = next(n for n, row in enumerate(rows) if row.startswith("reply"))
+    end = rows.index("", start)
+    assert " ".join(row[10:] for row in rows[start:end]).split() == words
+
+
+@pytest.mark.parametrize("text", ["x" * 10**6, "界" * 350_000, "\x1b" * 10**6, "a\n" * 500_000])
+def test_a_reply_of_one_megabyte_does_not_stop_the_app(text: str) -> None:
+    view = View(result(suite([case("c-1", reply=text)])))
+    start = time.perf_counter()
+    view.line(view.cases["qa/c-1"], 34)
+    view.detail(view.cases["qa/c-1"], 60)
+    assert time.perf_counter() - start < 5  # it was 27 s before the text had pieces
+
+
+def test_the_module_does_not_load_textual() -> None:
+    code = "import sys, evalpin.ui.view; print('textual' in sys.modules)"
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)  # noqa: S603
+    assert done.stdout.strip() == "False"
