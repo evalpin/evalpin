@@ -161,6 +161,11 @@ def in_the_thread_for_the_keys(self):
     from textual.drivers.linux_driver import LinuxDriver
     LinuxDriver.run_input_thread = broken
 
+def hang(self):
+    import time
+    print("the app hangs", file=sys.__stderr__, flush=True)
+    time.sleep(60)
+
 def with_an_error_of_evalpin(self):
     from evalpin.errors import UsageError
     raise UsageError("broken part")
@@ -168,7 +173,7 @@ def with_an_error_of_evalpin(self):
 where = sys.argv[1]
 if where == "keys":
     in_the_thread_for_the_keys(None)
-functions = {{"worker": in_a_worker, "usage": with_an_error_of_evalpin}}
+functions = {{"hang": hang, "worker": in_a_worker, "usage": with_an_error_of_evalpin}}
 name = where if where not in functions else "on_mount"
 if where != "keys":
     setattr(screen.ResultApp, name, functions.get(where, broken))
@@ -387,7 +392,59 @@ def test_ctrl_c_from_outside_ends_with_130_and_a_normal_terminal(
     app.shows("✕ FAIL")
     app.process.send_signal(signal.SIGINT)
     assert app.end() == 130
-    assert "Traceback" not in app.text
+    assert app.after == "interrupted"
+
+
+@posix
+def test_a_second_signal_stops_an_app_that_does_not_answer(
+    terminal: Callable[..., Terminal],
+) -> None:
+    import signal
+
+    app = terminal("-c", WITH_A_BUG, "hang", "ui")
+    app.shows("the app hangs")
+    app.process.send_signal(signal.SIGINT)
+    time.sleep(0.2)
+    app.process.send_signal(signal.SIGINT)  # too early: an app that answers is not broken off
+    time.sleep(2)
+    assert app.process.poll() is None
+    app.process.send_signal(signal.SIGINT)
+    assert app.end() == 130
+
+
+# Send signals to the own process at an exact place.
+SIGNALS = """
+import functools, os, signal, sys
+from evalpin import cli
+from evalpin.ui.screen import ResultApp
+
+where, number = sys.argv[1], int(sys.argv[2])
+real = getattr(ResultApp, where)
+
+@functools.wraps(real)  # Textual looks at the parameters
+def with_signals(self, *args):
+    for _ in range(number):
+        os.kill(os.getpid(), signal.SIGINT)
+    return real(self, *args)
+
+setattr(ResultApp, where, with_signals)
+sys.exit(cli.main(sys.argv[3:]))
+"""
+
+
+@posix
+@pytest.mark.parametrize("number", ["1", "3"])
+@pytest.mark.parametrize("where", ["compose", "on_mount", "draw", "exit", "_close_all"])
+def test_a_signal_at_each_time_ends_with_130(
+    terminal: Callable[..., Terminal], where: str, number: str
+) -> None:
+    """Before the screen is open, while it opens, and while it closes."""
+    app = terminal("-c", SIGNALS, where, number, "ui")
+    if where in ("exit", "_close_all"):
+        app.shows("✕ FAIL")
+        app.press("q")
+    assert app.end() == 130
+    assert app.after == "interrupted"
 
 
 @posix
