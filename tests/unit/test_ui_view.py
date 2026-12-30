@@ -506,6 +506,8 @@ def test_the_next_step_is_the_one_of_check() -> None:
     ]
     assert colors(view.next_step(100)[0]) == [("next", "blue")]
     assert View(PASS).next_step(100) == []
+    hostile = View(replace(OUTDATED, fix="Run \x1b]0;title\x07 it."))
+    assert plain(hostile.next_step(100)) == ["next      Run \\u001b]0;title\\u0007 it."]
     assert "Correct the prompt" in View(FAIL).next_step(200)[0].plain
 
 
