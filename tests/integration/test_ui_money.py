@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import re
 import signal
 import sys
 import threading
@@ -25,6 +24,7 @@ import pytest
 pytest.importorskip("textual", reason="needs the extra `ui`")
 
 from textual.events import Key
+from textual.message import Message
 
 from evalpin import cli, run_record
 from evalpin.ui import start
@@ -359,7 +359,7 @@ def test_a_y_for_a_question_that_is_not_complete_makes_no_call(
         await player.pilot.press("r")
         await player.until(lambda: player.app.status is not None and player.app._asks)
         await player.shows("too small")
-        await player.key("y", time.monotonic() + 9)
+        await player.key("y", Message().time + 9)
         await player.no_call()
         await player.pilot.resize_terminal(100, 30)
         since = await player.since()
@@ -495,7 +495,7 @@ def test_an_error_of_the_plan_has_no_question(
             assert "The planned calls can cost up to $2.50; the cap is $1.00" in player.shown
         else:
             assert "the API key of the provider" in player.shown
-        await player.key("y", time.monotonic() + 9)
+        await player.key("y", Message().time + 9)
         await player.no_call()
 
     play(project, server, use, max_cost=Decimal(1) if fault == "cap" else None)
@@ -509,10 +509,7 @@ def test_with_no_calls_the_scores_need_a_yes_too(project: Path, server: Server) 
         (project / "evalpin.yaml").write_text(text.replace("id: exact,", "id: same,"), "utf-8")
         before = files(project)
         await player.pilot.press("escape")
-        run = player.runs.new(player.app._send_news)  # `r` is off: nothing is stale or missing
-        player.app.live, player.app.page = run, "run"
-        run.start()
-        since = await player.since()
+        since = await player.ask()
         assert "0 calls. Write the scores?" in player.shown
         await player.pilot.pause(QUIET_S + 0.5)
         assert files(project) == before
@@ -797,7 +794,7 @@ def test_a_signal_does_not_wait_for_the_call(
     began = time.monotonic()
     app.process.send_signal(number)
     app.until(lambda: app.process.poll() is not None)
-    assert time.monotonic() - began < 4
+    assert time.monotonic() - began < LIMIT_S / 2  # the server holds the reply for longer
     assert app.process.wait() == code
     app.read()
     if number == signal.SIGINT:
@@ -825,6 +822,7 @@ def test_no_call_starts_after_the_terminal_is_gone(
     time.sleep(1.5)
     assert server.calls == CASES[:1]
     app.process.wait(LIMIT_S)
+    assert server.calls == CASES[:1]
     assert recorded(project) == (0 if with_signal else 1)
 
 
@@ -848,9 +846,9 @@ def test_ctrl_c_while_a_recording_is_written_leaves_no_temporary_file(
 
 
 @posix
-@pytest.mark.parametrize("bug", ["bug_in_the_drawing", "bug_in_the_run"])
+@pytest.mark.parametrize(("bug", "written"), [("bug_in_the_drawing", 1), ("bug_in_the_run", 0)])
 def test_a_bug_makes_no_new_call_and_shows_the_money(
-    terminal: Start, server: Server, bug: str
+    terminal: Start, server: Server, bug: str, written: int
 ) -> None:
     """A bug of the run comes after ``q`` here, so the app cannot show it."""
     server.free.clear()
@@ -862,7 +860,7 @@ def test_a_bug_makes_no_new_call_and_shows_the_money(
     app.until(lambda: WAITS in app.after)
     server.free.set()
     assert app.end() == 70
-    assert re.search(r"record: \d of 4 recordings written, 1 call, \$0\.125", app.after)
+    assert f"record: {written} of 4 recordings written, 1 call, $0.125" in app.after
     assert "internal error" in app.after
     assert KEY not in app.text
     time.sleep(0.5)
