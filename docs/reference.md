@@ -307,7 +307,7 @@ the table are about the report, so they are only in the output, after the result
 | `warning: <suite>/<grader>: <number> grades come from a different model than on the base: was <name>, now <name>` | The scores are perhaps not comparable. |
 | `warning: <suite>/<grader>: the number of cases changed: base <number>, now <number>` | The change added or removed cases. This alone can change the score. This line is not there if the removed cases in [Gate weakened](#gate-weakened) explain the new number completely. If the number is the same, for example with one removed and one new case, there is also no line. |
 | `notice: cases file changed: <path>` | The file is different from the base branch. Look for changed `expected` values and easy new cases, and for removed cases if [Gate weakened](#gate-weakened) cannot show them: the suite has no gate, or the base branch has no score file. |
-| `notice: recordings changed from the base: <list>` | The number and the names of the modified and deleted recordings, and the number of added ones. The report has a section for them. |
+| `notice: recordings changed from the base: <list>` | The number and the names of the modified and deleted recordings, and the number of added ones. A new recording counts before `git add` too, but not if git ignores it. The report has a section for them. |
 | `notice: the replies on the base are not known (<number>): <names>` | evalpin cannot read these recordings on the base branch, so it cannot compare the replies. |
 | `notice: the replies on the base are not known: <reason>` | `git` cannot read the recordings of the base branch. |
 | `notice: <suite>/<grader>: the replies on the base are not compared: <reason>` | The pattern of a [`regex`](#graders) grader went above a limit on these replies. So these replies are `not compared`, or `now wrong` or `worse grade` if a different grader shows it. The result does not change. |
@@ -516,8 +516,28 @@ have. Install the extra `ui`. These commands also update an older evalpin:
 | `--base-ref REF` | `origin/$GITHUB_BASE_REF`, if this variable is set | The git ref of the base branch. |
 | `--help` | None | Print the help and stop. |
 
-- Press `q` or `ctrl+q` to close the app. The exit code is then 0, also if the result is `FAIL`. The gate of a pull
-  request is `evalpin check`.
+From top to bottom, the app shows the result, the scores, the notes, the list, and the last row with the keys. The list
+has what a person must look at: changes that make a recording stale, cases with no recording, wrong replies, bad
+grades, and replies that are different from the base branch. The details of the selected case are at the right side of
+the list, or below it in a window with less than 90 columns.
+
+| Key | What it does |
+|-----|--------------|
+| `↑`, `↓`, `k`, `j` | Go to the previous or the next item. In the help and the notes, scroll. |
+| `home`, `end` | Go to the first or the last item. |
+| `space`, `pgdn` | Scroll down in the details. |
+| `b`, `pgup` | Scroll up in the details. |
+| `n` | Show all scores, all notes, and the next step. |
+| `?` | Show the keys and the marks. |
+| `esc` | Go back to the list. |
+| `q`, `ctrl+q` | Close the app. |
+
+The mouse can select a case and scroll.
+
+- The window must have 60 columns and 16 rows or more. In a window with less than 30 rows, the app shows fewer scores
+  and notes. The key `n` shows all of them.
+- When you close the app, the exit code is 0, also if the result is `FAIL`. The gate of a pull request is
+  `evalpin check`.
 - The app reads the files one time, at the start. It changes no file and makes no call.
 - The app does not start without the extra, if the variable `CI` is set, or if the standard input, output, or error is
   not a terminal (exit 2). A terminal with `TERM=dumb` cannot show the app, so this is exit 2 too.

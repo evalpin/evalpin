@@ -290,7 +290,7 @@ def test_new_suite_and_new_metric_have_no_base_score(tmp_path: Path) -> None:
         "               and 13 more",
         "",
     ]
-    assert lines[:-5] == [
+    assert lines[:-6] == [
         "evalpin check  2 suites, 40 cases, base origin/main",
         "",
         " " * 31 + "score   base    needs   min     max_drop",
@@ -306,7 +306,10 @@ def test_new_suite_and_new_metric_have_no_base_score(tmp_path: Path) -> None:
         "",
         "warning: new/exact-answer: no base score; `max_drop` is not checked",
     ]
-    assert lines[-5] == CASES_CHANGED
+    assert lines[-6:-4] == [
+        CASES_CHANGED,
+        "notice: recordings changed from the base: 20 added (new 20)",
+    ]
     assert lines[-1] == "result: exit 1 GATE_FAILED (2 below min, 1 over max_drop)"
 
 
@@ -454,6 +457,18 @@ def test_changed_recordings_line_has_at_most_20_paths(
     assert lines[-3] == (
         f"notice: recordings changed from the base: {total} modified ({names}{more})"
     )
+
+
+def test_the_line_is_the_same_before_git_add_and_after_the_commit(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    write_project(repo / SUB, {"qa": suite("")}, total=2, correct=2)
+    commit_base(repo)
+    config = write_project(repo / SUB, {"qa": suite("")}, total=5, correct=5)
+    before = check(config)[1]
+    assert "notice: recordings changed from the base: 3 added (qa 3)" in before
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "three cases")
+    assert check(config)[1] == before
 
 
 def test_suite_flag_lists_only_the_changed_recordings_of_the_selected_suites(
@@ -608,7 +623,9 @@ def test_a_base_that_is_head_with_no_score_file_has_both_lines(tmp_path: Path) -
     commit_base(repo)
     git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
     _, lines = check(write_project(repo, {"qa": suite()}))
-    assert [line.split(":")[0] for line in lines[-4:]] == ["warning", "notice", "", "result"]
+    starts = [line.split(":")[0] for line in lines[-5:]]
+    assert starts == ["warning", "notice", "notice", "", "result"]
+    assert lines[-3] == "notice: recordings changed from the base: 20 added (qa 20)"
 
 
 # --- exit 2: a base that cannot be read is never a pass ---
