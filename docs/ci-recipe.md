@@ -37,6 +37,8 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.15"
+          working-directory: ${{ runner.temp }}
+          enable-cache: false
       - run: uvx evalpin==0.2.0 check
 ```
 
@@ -259,6 +261,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.15"
+          working-directory: ${{ runner.temp }}
           enable-cache: false
       - name: Install evalpin, with no secret in this step
         run: uv tool install evalpin==0.2.0
