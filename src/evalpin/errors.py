@@ -87,7 +87,7 @@ def clear_secrets() -> None:
 
 def _all_needles() -> list[str]:
     needles: list[str] = []
-    for forms in _SECRETS.values():
+    for forms in tuple(_SECRETS.values()):  # a run in the app can add a key in its thread
         for form in forms:
             needles.append(form)
             needles.append(_BEARER_PREFIX + form)
