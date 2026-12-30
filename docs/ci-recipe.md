@@ -66,9 +66,15 @@ release that contains it.
 ```
 
 - Replace `COMMIT_SHA` with the full commit SHA of a release. The Action then installs the code of this commit.
+- In a release after 0.2.0, the Action also installs the dependencies from the `uv.lock` of its commit. These are the
+  versions that our CI tests. If the hash of a package is wrong, the installation fails, and `check` does not run.
+  The Action of 0.2.0 installs the newest permitted version of each dependency.
+- With `uv.lock`, the Action gets the packages from `files.pythonhosted.org`, and only as wheels. If your runner can
+  use only the package index of your company, set `version`. Also set it if a package has no wheel for your system.
 - `config` is the path of the config file. The default is `evalpin.yaml`.
 - `version` installs an exact version from PyPI in place of the code of the Action, for example
-  `version: 0.2.0`.
+  `version: 0.2.0`. Then the Action does not use `uv.lock`, and it does not check the hashes. So use
+  `version` only if you need it.
 - `base-ref` is for an event with no base branch. In a merge queue, set it to
   `${{ github.event.merge_group.base_sha }}` and add `fetch-depth: 0` to the checkout. In a pull request, this value
   is empty, and the Action uses the base branch. With no base, `check` does not apply `max_drop`.
@@ -373,5 +379,5 @@ jobs:
 - We tested `record` with one real provider: the Claude API through its OpenAI-compatible endpoint.
   We did not test it with the API of OpenAI.
 - The statements about events, secrets, tokens, and branch rules are from the documentation of GitHub.
-- The installation does not lock the dependencies of evalpin. A bad version of a dependency can read the
-  key in the record step.
+- The installation with `uvx` or `uv tool install` does not lock the dependencies of evalpin. A bad version of a
+  dependency can read the key in the record step.

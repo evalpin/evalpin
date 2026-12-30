@@ -40,6 +40,7 @@ from evalpin.messages import Message
 from evalpin.recordings import REQUEST_CHANGED
 from evalpin.scoring import GatedMetric, GateUnits, MetricScore
 from evalpin.stale import Change, crop, diff_lines, find_changes
+from evalpin.ui.start import register_keys
 from evalpin.ui.view import View
 
 if TYPE_CHECKING:
@@ -218,6 +219,33 @@ def test_a_key_in_a_problem_before_the_screen(
         assert leaks(str(caught.value), KEY) == []
 
 
+@pytest.mark.parametrize(
+    "value", [f"{KEY}\n", f" {KEY}\r\n", f"{KEY[:15]}\n{KEY[15:]}", f"{KEY}\n\n{DIGITS[-40:]}"]
+)
+def test_a_key_with_a_line_break(value: str) -> None:
+    """``record`` refuses it, but it is in the environment, so ``ui`` hides each of its parts."""
+    provider = OpenAICompatibleProviderConfig(
+        type="openai-compatible", base_url="https://api.example.com/v1", api_key_env="A_KEY"
+    )
+    register_keys([provider], {"A_KEY": value})
+    for text in (value, value.strip(), json.dumps({"reply": value})):
+        old, new = material(f"Use {text} a"), material(f"Use {text} b.\n{text}")
+        for width in WIDTHS:
+            result = rows(stale(old, new), width)
+            assert "***" in result
+            for part in value.split():
+                assert leaks(result, part) == []
+
+
+def test_a_key_with_only_spaces_hides_nothing() -> None:
+    provider = OpenAICompatibleProviderConfig(
+        type="openai-compatible", base_url="https://api.example.com/v1", api_key_env="A_KEY"
+    )
+    for value in ("", " ", " \r\n"):
+        register_keys([provider], {"A_KEY": value})
+    assert shown(material("a b"), material("a  c")) == "messages[0].content\na b\na  c"
+
+
 def test_two_keys_in_place_of_each_other_leave_a_visible_change() -> None:
     first, second = KEYS[30], DIGITS[-40:]
     for key in (first, second):
@@ -318,6 +346,7 @@ def view_parts(result: CheckResult, width: int) -> list[str]:
     """Return the text of each part of the app. A key can be divided between two rows of a part."""
     view = View(result)
     parts = [[view.head(width)], view.scores(width), view.notes(width), view.all_notes(width)]
+    parts.append(view.next_step(width))
     for row in (*view.rows(), *view.rows(every=True)):
         parts += [[view.line(row, width)], view.detail(row, width)]
     return ["\n".join(row.plain for row in part) for part in parts]

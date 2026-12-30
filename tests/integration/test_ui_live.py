@@ -18,9 +18,11 @@ from typing import TYPE_CHECKING, Final
 import pytest
 
 from evalpin import cli
-from evalpin.errors import EvalpinError
+from evalpin.config import load_project
+from evalpin.errors import EvalpinError, redact
 from evalpin.ledger import usd
 from evalpin.ui.live import Confirm, LiveRun, RunState, Session, Status
+from evalpin.ui.start import register_keys
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
@@ -601,6 +603,31 @@ def test_a_key_in_the_config_stops_the_run_before_the_question(
     assert "the value of a secret" in status.last_lines()[0]
     assert KEY not in "".join(status.last_lines())
     assert server.calls == []
+
+
+def test_a_word_that_is_a_part_of_a_key_does_not_stop_the_run(
+    tmp_path: Path, server: Server
+) -> None:
+    """The app hides each part of a key with a space, and ``record`` looks only for complete keys."""
+    config = project(tmp_path, server)
+    spare = """\
+  spare:
+    type: openai-compatible
+    base_url: http://127.0.0.1:9/v1
+    api_key_env: SPARE_KEY
+"""
+    text = config.read_text(encoding="utf-8").replace("live:", f"{spare}live:")
+    config.write_text(text, encoding="utf-8")
+    environ = {"LLM_KEY": KEY, "SPARE_KEY": "Case Hello."}  # words of the prompt and the reply
+    register_keys(load_project(config).loaded.config.providers.values(), environ)
+    assert redact("Case 1") == "*** 1"
+    screen = Screen(config, environ=environ)
+    screen.until(RunState.ASKS)
+    screen.run.answer(yes=True)
+    assert screen.end().state is RunState.DONE
+    recording = (tmp_path / ".evalpin/recordings/qa/q-1.json").read_text(encoding="utf-8")
+    assert '"Case 1"' in recording
+    assert '"Hello."' in recording
 
 
 def test_a_warning_goes_to_the_app(tmp_path: Path, server: Server) -> None:

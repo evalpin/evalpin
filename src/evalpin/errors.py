@@ -47,6 +47,8 @@ REDACTED: Final = "***"
 _BEARER_PREFIX: Final = "Bearer "
 # value -> the forms in which the value can occur in a text (see `_forms`)
 _SECRETS: dict[str, tuple[str, ...]] = {}
+# The same for each part that is only hidden (see `hide_parts`)
+_PARTS: dict[str, tuple[str, ...]] = {}
 
 
 def _forms(value: str) -> tuple[str, ...]:
@@ -80,14 +82,26 @@ def register_secret(value: str) -> None:
         _SECRETS[value] = _forms(value)
 
 
+def hide_parts(value: str) -> None:
+    """Hide each part of a secret with a space or a line break too, for a text on more than one line.
+
+    Only `redact` uses the parts. A part can be a normal word, so `contains_secret` ignores it:
+    a run must not stop for it. Only the terminal app calls this. ``record`` refuses such a key.
+    """
+    for part in value.split():
+        _PARTS[part] = _forms(part)
+
+
 def clear_secrets() -> None:
     """Forget every registered value. For tests, and for a second run in one process."""
     _SECRETS.clear()
+    _PARTS.clear()
 
 
 def _all_needles() -> list[str]:
     needles: list[str] = []
-    for forms in tuple(_SECRETS.values()):  # a run in the app can add a key in its thread
+    # A copy, because a run in the app can add a key in its own thread.
+    for forms in (*_SECRETS.values(), *_PARTS.values()):
         for form in forms:
             needles.append(form)
             needles.append(_BEARER_PREFIX + form)
@@ -110,7 +124,7 @@ def redact(text: str) -> str:
     ``***``, so no fragment of a value stays when values overlap. With no registered value
     the text is returned as is.
     """
-    if not _SECRETS:
+    if not _SECRETS and not _PARTS:
         return text
     mask = bytearray(len(text))
     for needle in _all_needles():
