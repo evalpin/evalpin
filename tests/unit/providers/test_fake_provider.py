@@ -1,11 +1,15 @@
 """Tests for the fake provider."""
 
-from typing import TYPE_CHECKING
+from collections.abc import Iterable
+from typing import TYPE_CHECKING, Final
 
 import pytest
 
+from evalpin.config import Config
+from evalpin.keys import build_key_material, request_key
 from evalpin.messages import JsonValue, Message, ProviderRequest, ProviderResponse, Role, Usage
 from evalpin.providers.fake import FakeProvider
+from evalpin.render import normalize
 
 if TYPE_CHECKING:
     from evalpin.providers import Provider
@@ -141,3 +145,55 @@ def test_empty_match_matches_any_last_user_message() -> None:
 def test_fits_provider_protocol() -> None:
     provider: Provider = FakeProvider(rules=[], default_reply="x")
     assert provider.type_name == "fake"
+
+
+# "e" and a separate accent, and a Windows line end. The message has the other form of both.
+RULES_NOT_NORMAL: Final = (("Cafe\u0301", "coffee"), ("one\r\ntwo", "lines"))
+
+
+@pytest.mark.parametrize(("message", "reply"), [("A Caf\u00e9?", "coffee"), ("one\ntwo", "lines")])
+def test_match_is_normalized_like_the_message(message: str, reply: str) -> None:
+    assert normalize(message) == message
+    provider = FakeProvider(rules=RULES_NOT_NORMAL, default_reply="d")
+    assert provider.complete(_req(("user", message))).text == reply
+
+
+@pytest.mark.parametrize("matches", [("Caf\u00e9", "Cafe\u0301"), ("Cafe\u0301", "Caf\u00e9")])
+def test_the_first_of_two_rules_that_become_equal_wins(matches: tuple[str, str]) -> None:
+    provider = FakeProvider(rules=[(matches[0], "1"), (matches[1], "2")], default_reply="d")
+    assert provider.complete(_req(("user", "Caf\u00e9"))).text == "1"
+
+
+def test_an_empty_match_before_a_match_that_is_not_normal_wins() -> None:
+    provider = FakeProvider(rules=[("", "any"), *RULES_NOT_NORMAL], default_reply="d")
+    assert provider.complete(_req(("user", "Caf\u00e9"))).text == "any"
+
+
+def test_the_request_key_of_a_rule_that_is_not_normal_stays() -> None:
+    """The key had the normal form before the provider had it. So each old recording stays fresh."""
+
+    def key(rules: Iterable[tuple[str, str]]) -> str:
+        config = Config.model_validate(
+            {
+                "version": 1,
+                "providers": {
+                    "p": {"type": "fake", "rules": [{"match": m, "reply": r} for m, r in rules]}
+                },
+                "suites": [
+                    {
+                        "name": "s",
+                        "provider": "p",
+                        "model": "m",
+                        "prompt": "p.yaml",
+                        "cases": "c.jsonl",
+                        "graders": [{"id": "g", "type": "exact"}],
+                    }
+                ],
+            }
+        )
+        message = Message("user", "Caf\u00e9")
+        return request_key(build_key_material(config.suites[0], config.providers["p"], [message]))
+
+    old = "sha256:65d9c4b2ee006dad0240a4ea63547bc06bffd8876a3e619fe4348d924985e52a"
+    assert key(RULES_NOT_NORMAL) == old
+    assert key((normalize(match), reply) for match, reply in RULES_NOT_NORMAL) == old

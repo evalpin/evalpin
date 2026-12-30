@@ -4,6 +4,7 @@ from collections.abc import Iterable
 from typing import ClassVar, NamedTuple
 
 from evalpin.messages import ProviderRequest, ProviderResponse, Usage
+from evalpin.render import normalize
 
 
 class _Rule(NamedTuple):
@@ -19,7 +20,8 @@ class FakeProvider:
     type_name: ClassVar[str] = "fake"
 
     def __init__(self, *, rules: Iterable[tuple[str, str]], default_reply: str) -> None:
-        self._rules = tuple(_Rule(m, r) for m, r in rules)
+        # Each message is normalized, so a text with a different form is never in it.
+        self._rules = tuple(_Rule(normalize(m), r) for m, r in rules)
         self._default_reply = default_reply
 
     def complete(self, request: ProviderRequest) -> ProviderResponse:
