@@ -158,13 +158,6 @@ jobs:
             evalpin check --config examples/quickstart/evalpin.yaml --base-ref HEAD
           '
       - run: evalpin init demo && evalpin check --config demo/evalpin.yaml
-      # TEMPORARY: show the annotation for a gate that fails.
-      - run: |
-          cp -r examples/quickstart fails
-          sed -i 's/min: 0.7/min: 0.9/' fails/evalpin.yaml
-          GITHUB_ACTIONS= evalpin check --config fails/evalpin.yaml --write-scores || true
-      - run: evalpin check --config fails/evalpin.yaml
-        continue-on-error: true
       - run: bash scripts/readme_commands.sh
 
   dogfood:
@@ -181,14 +174,6 @@ jobs:
       - uses: $/ # the action.yml of this commit
         with:
           config: examples/quickstart/evalpin.yaml
-      # TEMPORARY: show the annotation of the Action for stale recordings.
-      - run: |
-          cp -r examples/quickstart stale
-          sed -i 's/Answer briefly/Answer/' stale/prompts/qa.yaml
-      - uses: $/
-        continue-on-error: true
-        with:
-          config: stale/evalpin.yaml
 
   docs-build:
     # Builds the docs site. A warning, such as a broken link, is an error. Nothing is published.
