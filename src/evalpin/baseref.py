@@ -18,7 +18,7 @@ import subprocess
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final
 
-from evalpin.errors import BaseRefError
+from evalpin.errors import BaseRefError, redact
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Mapping, Sequence
@@ -187,11 +187,11 @@ def _run_git(
     except OSError as exc:
         raise BaseRefError(
             "git could not start",
-            why=str(exc)[:_STDERR_LIMIT],
+            why=redact(str(exc))[:_STDERR_LIMIT],
             fix="Check that git is installed and that evalpin can run it.",
         ) from exc
     if result.returncode not in ok_codes:
-        stderr = _display(result.stderr).strip()[:_STDERR_LIMIT]
+        stderr = redact(_display(result.stderr)).strip()[:_STDERR_LIMIT]
         raise BaseRefError(
             f"git {args[0]} failed with exit code {result.returncode}",
             why=stderr or None,

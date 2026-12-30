@@ -37,7 +37,7 @@ if TYPE_CHECKING:
 _PROG_NAME = "evalpin"
 _INTERRUPTED_TEXT = "interrupted"
 _CONFIG = Path("evalpin.yaml")
-_COMMANDS = ("check", "record", "init")
+_COMMANDS = ("check", "record", "init", "ui")
 _VERBOSE = ("--verbose", "-v")
 _WINDOWS = os.name == "nt"
 
@@ -314,6 +314,35 @@ def init(
 
     run_init(folder, _write_stdout)
     return int(errors.ExitCode.OK)
+
+
+@app.command()
+def ui(
+    ctx: typer.Context,
+    config: Annotated[
+        Path, typer.Option("--config", metavar="PATH", help="Config file.")
+    ] = _CONFIG,
+    suite: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--suite",
+            metavar="NAME",
+            help="Show only this suite. Repeat the flag for more suites.",
+        ),
+    ] = None,
+    base_ref: Annotated[
+        str | None,
+        typer.Option("--base-ref", metavar="REF", help="Git ref of the base branch."),
+    ] = None,
+) -> int:
+    """Show the result of check in a terminal app. It needs the extra evalpin[ui]. Not for CI."""
+    from evalpin.ui.start import run_ui
+
+    bug = run_ui(config=config, suites=suite or [], base_ref=base_ref, environ=os.environ)
+    if bug is not None:
+        # Not `raise`: an error of a library in the app is a bug too, also if its type has a different code.
+        return _report_internal(bug, ctx.obj if isinstance(ctx.obj, _Run) else _Run())
+    return int(errors.ExitCode.OK)  # the app is closed. The gate is `check`
 
 
 # ---------------------------------------------------------------- top-level handler
