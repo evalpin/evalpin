@@ -320,8 +320,8 @@ def _question(plan: Planned, session: Session) -> Question:
     calls = count(len(plan.cases), "call")
     if plan.max_calls is not None and plan.max_calls < len(plan.cases):
         calls = f"{plan.max_calls} of {calls}"
-        cap = count(plan.max_calls, "call")
-        facts.insert(1, f"call cap {plan.max_calls}, so the run stops after {cap}")
+        most = count(plan.max_calls, "call")
+        facts.insert(1, f"call cap {plan.max_calls}, so the run makes at most {most}")
     if plan.waiting:
         calls = f"up to {calls}"
     title = f"Record now? This makes {calls}."

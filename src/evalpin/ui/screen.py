@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import signal
+import sys
 import time
 from typing import TYPE_CHECKING, ClassVar, Final, Protocol
 
@@ -25,6 +26,7 @@ from evalpin.paint import BAD, BOLD, GOOD, NEUTRAL, NEXT, OLD, SOFT, style
 from evalpin.styled import cut_start, safe, wrap
 from evalpin.ui.live import Confirm, RunState
 from evalpin.ui.run_view import HIDDEN, rows_of_run, short_rows_of_run
+from evalpin.ui.start import is_terminal
 from evalpin.ui.view import CaseRow, GroupRow, Row, Title, View
 
 if TYPE_CHECKING:
@@ -51,6 +53,7 @@ _WIDEST = 100  # a longer row of a text is hard to read
 _WHEEL = 3  # rows for one step of the mouse wheel
 _ALL = 1_000_000
 _LOOK_S = 0.02  # how often the app looks if the question is drawn
+_TERMINAL_S = 0.5  # how often the app looks if its terminal is still there
 _HINT = "Search in names, inputs, and replies. esc: back"
 _LONGEST = 200  # characters of a search
 _KEY: Final = style(NEXT.front, bold=True)
@@ -244,8 +247,19 @@ class ResultApp(App[None]):
 
     def on_mount(self) -> None:
         self._own_loop = asyncio.get_running_loop()
+        self.set_interval(_TERMINAL_S, self._look_at_terminal)
         self.draw(self.size)
         if self.interrupted_at is not None:  # the signal came before the screen
+            self.exit()
+
+    @property
+    def _terminal_is_gone(self) -> bool:
+        """Say if nobody can see the app. Textual does not see it, and there can be no SIGHUP."""
+        return not self.is_headless and not is_terminal(sys.__stdin__)
+
+    def _look_at_terminal(self) -> None:
+        if self._terminal_is_gone:
+            self.permit_nothing()
             self.exit()
 
     def on_resize(self, event: Resize) -> None:
@@ -418,6 +432,8 @@ class ResultApp(App[None]):
 
     def _send_news(self) -> None:
         """Send a message to the app, in the thread of the run. An error is a no for the run."""
+        if self._terminal_is_gone:  # also directly before each call
+            raise RuntimeError("the terminal is gone")
         if self.news:
             return  # the app did not read the status yet
         self.news = True

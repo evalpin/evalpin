@@ -92,7 +92,7 @@ jobs:
       - run: uv sync --locked --extra ui
       # Without the package, the tests of the screen are skipped. This step fails then.
       - run: uv run --locked --extra ui python -c "import evalpin.ui.screen"
-      - run: uv run --locked --extra ui pytest tests/integration/test_ui_start.py tests/integration/test_ui_screen.py
+      - run: uv run --locked --extra ui pytest tests/integration/test_ui_start.py tests/integration/test_ui_screen.py tests/integration/test_ui_money.py
 
   # Two jobs, because these tests take 7 to 11 minutes on Windows. The two values of "tests" are opposites, so
   # each test runs in exactly one job.

@@ -556,7 +556,7 @@ The key `r` starts a run of [`evalpin record`](#evalpin-record) for the recordin
 
 - **The question:** the app makes the plan, and then asks. The question has the number of calls, each provider and its
   host, the highest possible cost with no retry, and the spend cap. With new replies for a judge, it is an estimated
-  cost. If the call cap is lower than the number of calls, the question says after how many calls the run stops. If
+  cost. If the call cap is lower than the number of calls, the question says that too. If
   there is nothing to call, the app asks before it writes the scores.
 - **The answer:** only `y` starts the run, and only after one second with no key. Any other key cancels. If the window
   is too small for the complete question, the app does not take a `y`.
@@ -569,6 +569,7 @@ The key `r` starts a run of [`evalpin record`](#evalpin-record) for the recordin
 - **`q` during a run:** no new call starts, and the app closes. evalpin then waits for the current call, writes its
   recording, and prints the number of calls and the cost. `Ctrl-C` ends this wait. The reply is then lost, and the
   provider can bill it.
+- **If the terminal closes during a run,** no new call starts.
 - **After you close the app,** the terminal shows the number of calls and the cost of the last run. If an
   earlier run also had a cost, a second line has the money of all runs.
 

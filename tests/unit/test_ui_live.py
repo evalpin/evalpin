@@ -842,9 +842,9 @@ def test_a_short_key_does_not_hide_the_cost(key: str) -> None:
 @pytest.mark.parametrize(
     ("cap", "waiting", "calls", "fact"),
     [
-        (2, 0, "2 of 10 calls", "call cap 2, so the run stops after 2 calls"),
-        (1, 0, "1 of 10 calls", "call cap 1, so the run stops after 1 call"),
-        (9, 5, "up to 9 of 10 calls", "call cap 9, so the run stops after 9 calls"),
+        (2, 0, "2 of 10 calls", "call cap 2, so the run makes at most 2 calls"),
+        (1, 0, "1 of 10 calls", "call cap 1, so the run makes at most 1 call"),
+        (9, 5, "up to 9 of 10 calls", "call cap 9, so the run makes at most 9 calls"),
         (10, 0, "10 calls", None),
         (1000, 5, "up to 10 calls", None),
     ],
@@ -864,7 +864,7 @@ def test_the_call_cap_of_the_question_is_the_one_of_the_run(tmp_path: Path, serv
     question = screen.until(RunState.ASKS).question
     assert question is not None
     assert question.title == "Record now? This makes 2 of 4 calls."
-    assert question.facts[1] == "call cap 2, so the run stops after 2 calls"
+    assert question.facts[1] == "call cap 2, so the run makes at most 2 calls"
     screen.run.answer(yes=True)
     assert screen.end().state is RunState.FAILED
     assert server.calls == ["Case 1", "Case 2"]

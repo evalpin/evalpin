@@ -827,7 +827,8 @@ def test_all_keys_in_one_write(terminal: Callable[..., Terminal], keys: str, row
 # ------------------------------------------------------------------ a run, made up
 #
 # These tests prove what the screen does with a key and with a status. The run is made up: it reads
-# no project and makes no call. So they do not prove that no call goes out, or which files change.
+# no project and makes no call. So they do not prove that no call goes out, or which files change:
+# `test_ui_money.py` does this with the real run.
 
 
 class MadeUpRun:

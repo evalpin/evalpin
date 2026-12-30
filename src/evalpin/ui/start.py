@@ -137,18 +137,23 @@ class Runs:
         """
         if not self._made:
             return None
+
+        def say(line: str) -> None:
+            with suppress(OSError):  # the terminal is gone, but the reply must come to the disk
+                write(line)
+
         run = self._made[-1]
         run.close()
         try:
             if wait and not run.wait(_SHORT_S):
-                write(_WAITS if run.status.calling else _WAITS_NO_CALL)
+                say(_WAITS if run.status.calling else _WAITS_NO_CALL)
                 while not run.wait(_STEP_S):
                     pass
         finally:
             with suppress(KeyboardInterrupt):  # a second one must not hide the money
                 run.wait(_LAST_S)
             for line in self._last_lines():
-                write(line)
+                say(line)
         return run.status.bug
 
     def _last_lines(self) -> list[str]:
@@ -180,7 +185,7 @@ def refuse_start(environ: Mapping[str, str]) -> None:
     # Textual draws on stderr on Linux and macOS, and on stdout on Windows. It reads stdin.
     streams = {"input": sys.stdin, "output": sys.stdout, "error": sys.stderr}
     for name, stream in streams.items():
-        if not _is_terminal(stream):
+        if not is_terminal(stream):
             raise UsageError(
                 "`evalpin ui` needs a terminal",
                 why=f"The standard {name} is not a terminal",
@@ -226,7 +231,8 @@ def _package_problem() -> str | None:
     return f"The app needs Textual {first} or newer, and below {NEXT_MAJOR}, but {found} is there"
 
 
-def _is_terminal(stream: TextIO | None) -> bool:
+def is_terminal(stream: TextIO | None) -> bool:
+    """Say if a person can use this stream. After the terminal is closed, it is not one."""
     try:
         return stream is not None and stream.isatty()
     except ValueError:  # a closed stream
