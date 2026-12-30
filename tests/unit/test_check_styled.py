@@ -222,9 +222,26 @@ def test_a_max_drop_that_is_not_checked_is_visible_after_a_pass(form: object) ->
     assert callable(form)
     text = form(SKIPPED)
     assert "not checked" in text.lower()
-    assert "grader changed" in text
+    assert "the grader changed" in text
     assert "max_drop is not checked for 1 score." in text
     assert text.index("a warning") < text.index("a notice") < text.index("result: exit 0")
+
+
+@pytest.mark.parametrize(
+    ("why", "words"),
+    [
+        (NotCompared.NO_BASE_REF, "no base branch"),
+        (NotCompared.NO_BASE_SCORE, "no base score"),
+        (NotCompared.GRADER_CHANGED, "the grader changed"),
+    ],
+)
+def test_the_reason_for_no_comparison_has_the_words_of_the_plain_text(
+    why: NotCompared, words: str
+) -> None:
+    result = replace(EMPTY, suites=(suite("qa", 9000, GateUnits(None, 500), None, why),))
+    assert f"max_drop 0.0500 is not checked: {words}" in "\n".join(plain_lines(result))
+    assert f"max_drop 0.0500 (not checked), {words}" in screen(result)
+    assert f"max_drop is not checked: {words}" in log(result)
 
 
 @pytest.mark.parametrize("form", [screen, log])

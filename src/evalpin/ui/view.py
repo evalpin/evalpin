@@ -22,7 +22,6 @@ from evalpin.check_result import (
     GradeChange,
     JudgeGrade,
     Move,
-    NoteKind,
     ReplyChange,
     SuiteResult,
 )
@@ -36,13 +35,14 @@ from evalpin.check_styled import (
     limits_text,
     named_scores,
     needs_text,
+    note_texts,
     reason_of,
     state_of,
 )
 from evalpin.check_text import (
+    NOT_COMPARED,
     StaleGroup,
     case_names,
-    changed_text,
     count,
     grade_text,
     next_step,
@@ -212,16 +212,9 @@ class View:
         different = [f"{scorefile.MISMATCH}: {text}" for text in self.result.differences]
         if short and len(different) > 1:
             different = [f"{scorefile.MISMATCH}: {count(len(different), 'difference')}"]
-        found: list[tuple[str, Tone, str]] = [("weaker", OLD, text) for text in weaker]
-        found += [("stale", OLD, text) for text in different]
-        found += [
-            (str(note.kind), OLD if note.kind is NoteKind.WARNING else NEUTRAL, note.text)
-            for note in self.result.sorted_notes
-        ]
-        if self.result.changed:
-            text = f"recordings changed from the base: {changed_text(self.result.changed)}"
-            found.append((str(NoteKind.NOTICE), NEUTRAL, text))
-        return [(word, tone, safe(text)) for word, tone, text in found]
+        found = [("weaker", OLD, safe(text)) for text in weaker]
+        found += [("stale", OLD, safe(text)) for text in different]
+        return found + note_texts(self.result)
 
     # ---------------------------------------------------------------- the list
 
@@ -514,7 +507,7 @@ def _score_facts(item: GatedMetric, bar: int, base: str = "") -> Text:
     row.append(bar_text(item, bar))
     delta = f"  {delta_text(item.delta_e4)}{base}" if item.delta_e4 else ""
     if item.not_compared not in (None, NotCompared.NO_BASE_REF):  # a notice says "no base ref"
-        delta = f"  {item.not_compared}"
+        delta = f"  {NOT_COMPARED[item.not_compared]}"
     needs = f"  {needs_text(item):<12}{delta}"
     gate = item.metric.gate
     two_sides = gate is not None and gate.max_e4 is not None and item.needs_e4 is not None

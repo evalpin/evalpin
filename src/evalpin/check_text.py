@@ -51,7 +51,7 @@ GRADE_HINT: Final = "`check` cannot find an edited grade. To check them, run `ev
 _STATUS_WIDTH: Final = 5
 _WIDE_NAME: Final = 38  # a longer name of a metric gets its own line
 _KINDS: Final = (("M", "modified"), ("T", "type changed"), ("D", "deleted"), ("A", "added"))
-_NOT_COMPARED: Final = {
+NOT_COMPARED: Final = {
     NotCompared.NO_BASE_REF: "no base branch",
     NotCompared.NO_BASE_SCORE: "no base score",
     NotCompared.GRADER_CHANGED: "the grader changed",
@@ -293,7 +293,7 @@ def failed_rules(item: GatedMetric, base_ref: str | None) -> list[str]:
     if item.above_max:
         reasons.append(f"above max: {format_units(metric.score_e4)} > {units_or_dash(gate.max_e4)}")
     if item.max_drop_skipped and item.not_compared is not None:
-        why = _NOT_COMPARED[item.not_compared]
+        why = NOT_COMPARED[item.not_compared]
         reasons.append(f"max_drop {units_or_dash(gate.max_drop_e4)} is not checked: {why}")
     return reasons
 
