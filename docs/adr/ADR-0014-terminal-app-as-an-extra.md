@@ -43,12 +43,15 @@ Most installations of evalpin run in CI. They must not get more packages for an 
 11. If the app ends for any reason, no new call starts. A question with no answer is a "no".
 12. Each text of a project or a provider goes through the same function as in the output of `check` before the app shows
     it. The function makes control characters visible, and it hides the API keys of the config. Textual does not do this
-    [1]. The app registers these keys when it starts. It cannot know a key that is not in the environment. The app never
-    gives such a text to Textual as markup, because markup can contain a link that starts an action.
+    [1]. The app registers these keys when it starts. It cannot know a key that is not in the environment. With a short
+    key, such as `x` for a local server, the app also hides the same letters in a reply. `check` loads no key, so it
+    shows them. The app never gives such a text to Textual as markup, because markup can contain a link that starts an
+    action.
 13. The app turns off the parts of Textual that it does not need: the variables that press keys, write a log, or load a
     different driver [2], and the command palette, which can write a picture of the screen to a file.
 14. If the app has a bug, evalpin prints its own short message and stops with exit 70. Textual prints the values of
     local variables, and one of them can be an API key [12]. So evalpin replaces this part of Textual.
+    With `--verbose`, evalpin adds its own traceback, with no API key and no values of local variables.
 15. The app uses the 16 colors of the terminal theme and no background colors, as `check` does in a terminal. Each
     color also has a word or a symbol. `NO_COLOR` removes the colors.
 
