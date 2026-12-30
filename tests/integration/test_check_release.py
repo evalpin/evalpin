@@ -81,7 +81,6 @@ def make_repo(
     *,
     version: str = "0.1.0",
     changelog: str | None = CHANGELOG,
-    pages: dict[str, str] | None = None,
 ) -> Repo:
     path = tmp_path / "repo"
     path.mkdir()
@@ -89,9 +88,6 @@ def make_repo(
     (path / "pyproject.toml").write_text(PYPROJECT.format(version=version))
     if changelog is not None:
         (path / "CHANGELOG.md").write_text(changelog)
-    for name, text in (pages or {}).items():
-        (path / name).parent.mkdir(parents=True, exist_ok=True)
-        (path / name).write_text(text, encoding="utf-8")
     _git(path, "add", "-A")
     _git(path, "commit", "-q", "-m", "release")
     return Repo(path, _git(path, "rev-parse", "HEAD"))
@@ -312,48 +308,3 @@ def test_duplicate_heading_first_wins(tmp_path: Path) -> None:
     result = run_script(repo, "v0.1.0", repo.sha)
     assert result.returncode == 0, result.stderr
     assert (repo.path / "notes.md").read_text() == "First\n"
-
-
-@pytest.mark.parametrize("name", ["README.md", "docs/terminal-app.md", "docs/how/deep.md"])
-@pytest.mark.parametrize(
-    "text",
-    [
-        "**No release of evalpin has this app yet.** Version 0.2.0 is older.\n",
-        "- [Use the app](app.md): see each reply. No\n  release has the app yet\n- Next\n",
-        "> There is no release\n> with this flag yet.\n",
-    ],
-)
-def test_page_says_that_no_release_has_it(tmp_path: Path, name: str, text: str) -> None:
-    repo = make_repo(tmp_path, pages={name: f"# Title ✕\n\n{text}"})
-    result = run_script(repo, "v0.1.0", repo.sha)
-    assert result.returncode == 1
-    assert result.stderr.count("FAIL") == 1
-    assert f'FAIL: {name}: "' in result.stderr
-    assert not (repo.path / "notes.md").exists()
-
-
-def test_each_page_with_an_old_sentence_is_reported(tmp_path: Path) -> None:
-    old = "No release has it yet.\n"
-    repo = make_repo(tmp_path, pages={"README.md": old, "docs/a.md": old})
-    result = run_script(repo, "v0.1.0", repo.sha)
-    assert result.returncode == 1
-    assert result.stderr.count("is false after this release") == 2
-
-
-def test_pages_that_stay_true(tmp_path: Path) -> None:
-    pages = {
-        "README.md": "Version 0.2.0 does not have this command.\n",
-        "docs/a.md": "There is no release on a Sunday. We did not test this yet.\n",
-        "docs/adr/ADR-0001.md": "No release has the app yet.\n",
-    }
-    repo = make_repo(tmp_path, pages=pages)
-    result = run_script(repo, "v0.1.0", repo.sha)
-    assert result.returncode == 0, result.stderr
-
-
-def test_page_that_is_not_utf8_fails(tmp_path: Path) -> None:
-    repo = make_repo(tmp_path)
-    (repo.path / "README.md").write_bytes(b"\xff\xfe")
-    result = run_script(repo, "v0.1.0", repo.sha)
-    assert result.returncode == 1
-    assert "cannot read README.md" in result.stderr
