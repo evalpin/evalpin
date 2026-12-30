@@ -102,8 +102,8 @@ def grade_fix(fixes: Iterable[str]) -> str:
     """Return the next step for grades with no valid score, from the ``fix`` of each one."""
     first = " ".join(dict.fromkeys(filter(None, fixes)))
     if not first:
-        return "Change the rubric, or remove the case."
-    return f"{first} You can also change the rubric, or remove the case."
+        return "Remove the case, or change the rubric."
+    return f"{first} You can also remove the case, or change the rubric."
 
 
 class LlmRubricGrader:
