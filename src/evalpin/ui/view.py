@@ -79,7 +79,7 @@ class CaseRow:
 
     ``right`` is true if each grader gives the best score. If ``wrong`` is empty and ``right`` is
     false, a judge gave a grade between the two, or the suite has no score. ``rules`` says what is
-    wrong for a ``regex`` grader. ``same`` is true if the recording is the one of the base.
+    wrong for a ``regex`` grader.
     ``no_grade`` has the judges with a stale or missing recording for this case, and which it is.
     """
 
@@ -92,7 +92,6 @@ class CaseRow:
     grades: tuple[tuple[str, JudgeGrade], ...] = ()
     grade_changes: tuple[GradeChange, ...] = ()
     no_grade: tuple[tuple[str, CaseState], ...] = ()
-    same: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,7 +106,10 @@ type Row = Title | CaseRow | GroupRow
 
 @dataclass(slots=True)
 class View:
-    """The rows for one result. ``width`` is always the number of cells that a row can have."""
+    """The rows for one result. ``width`` is the number of cells that a row can have.
+
+    With under 20 cells, a row can be wider: there is no room for the marks and the names.
+    """
 
     result: CheckResult
     cases: dict[str, CaseRow] = field(init=False)
@@ -328,16 +330,19 @@ class View:
         return sum(len(suite.metrics) for suite in self.result.suites if suite.name == name)
 
     def _word(self, case: CaseRow) -> tuple[str, Tone]:
-        """Return what happened to the case. It says nothing that the result does not know."""
+        """Return what happened to the case, or an empty text.
+
+        ``CheckResult.changed`` does not have a new recording that git does not track. So a case
+        that is not in it can be new, and nothing here says that it is the same as on the base.
+        """
         if case.facts.state is CaseState.MISSING:
             return "There is no recording.", OLD
         if case.facts.state is CaseState.STALE:
             return "The recording is stale.", OLD
-        base = self.result.base_ref
-        if case.change is not None:
-            word = f"changed from {base}: {case.change.move}"
-            return word, MOVE_TONES.get(case.change.move, NEUTRAL)
-        return (f"same recording as on {base}" if case.same else ""), NEUTRAL
+        if case.change is None:
+            return "", NEUTRAL
+        word = f"changed from {self.result.base_ref}: {case.change.move}"
+        return word, MOVE_TONES.get(case.change.move, NEUTRAL)
 
     def _grade_rows(self, case: CaseRow, judge: str, grade: JudgeGrade, width: int) -> list[Text]:
         text = f"{judge} {grade_text(grade)}"
@@ -387,7 +392,6 @@ def _case_rows(result: CheckResult) -> dict[str, CaseRow]:
         name, _, judge = label.partition(".")
         if judge:
             no_grade.setdefault(name, []).append((judge, state))
-    changed = None if result.changed is None else {_label_of(x.path) for x in result.changed}
     rows: dict[str, CaseRow] = {}
     for suite in result.suites:
         wrong, below = _wrong(suite)
@@ -408,7 +412,6 @@ def _case_rows(result: CheckResult) -> dict[str, CaseRow]:
                 ),
                 grade_changes=tuple(graded.get(label, ())),
                 no_grade=tuple(no_grade.get(label, ())),
-                same=changed is not None and label not in changed,
             )
     return rows
 
@@ -455,10 +458,6 @@ def _wrong(suite: SuiteResult) -> tuple[dict[str, list[GatedMetric]], set[str]]:
 def _case_label(label: str) -> str:
     """Return ``qa/q-1`` for the grade ``qa/q-1.tone``. A name of a case has no dot."""
     return label.partition(".")[0]
-
-
-def _label_of(path: str) -> str:
-    return path.partition(".evalpin/recordings/")[2].removesuffix(".json")
 
 
 def _has(case: CaseRow, term: str) -> bool:

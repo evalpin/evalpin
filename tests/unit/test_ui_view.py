@@ -163,9 +163,8 @@ def test_the_failed_score_has_a_headline_a_row_and_its_replies() -> None:
         "",
         "prompt    Answer briefly.",
     ]
-    assert plain(view.detail(rows[3], 60))[:8] == [
+    assert plain(view.detail(rows[3], 60))[:7] == [
         "qa/c-1",
-        "same recording as on origin/main",
         "",
         "Is it?",
         "",
@@ -209,13 +208,6 @@ def test_an_empty_list_says_why() -> None:
 def test_with_no_base_the_details_do_not_speak_of_one() -> None:
     view = View(replace(PASS, base_ref=None, changed=None))
     assert plain(view.detail(view.cases["qa/c-3"], 60))[:3] == ["qa/c-3", "", "Is it?"]
-
-
-def test_a_new_recording_is_not_the_same_as_on_the_base() -> None:
-    new = (ChangedRecording("A", ".evalpin/recordings/qa/c-3.json"),)
-    view = View(replace(PASS, changed=new))
-    assert plain(view.detail(view.cases["qa/c-3"], 60))[:3] == ["qa/c-3", "", "Is it?"]
-    assert "same recording as on origin/main" in plain(view.detail(view.cases["qa/c-4"], 60))
 
 
 # ---------------------------------------------------------------- stale and missing
@@ -278,7 +270,7 @@ def test_stale_and_missing_recordings() -> None:
         "",
         "prompt    Answer briefly.",
     ]
-    assert plain(view.detail(rows[6], 60))[5:9] == [
+    assert plain(view.detail(rows[6], 60))[4:8] == [
         "expected  yes",
         "reply     yes",
         "grade     tone: the recording is stale",
@@ -347,8 +339,8 @@ def test_two_different_rules_name_their_graders() -> None:
 
 def test_empty_texts_are_visible() -> None:
     view = View(result(suite([case("c-1", reply="", expected=""), case("c-2", expected=None)])))
-    assert _of(view, "qa/c-1")[5:7] == ['expected  ""', 'reply     ""']
-    assert _of(view, "qa/c-2")[5:7] == ["reply     no", ""]
+    assert _of(view, "qa/c-1")[4:6] == ['expected  ""', 'reply     ""']
+    assert _of(view, "qa/c-2")[4:6] == ["reply     no", ""]
     assert view.line(view.cases["qa/c-1"], 34).plain == '  · qa/c-1             ""'
 
 
@@ -393,7 +385,7 @@ def test_the_grades_of_a_judge() -> None:
         "# 1 with a new grade, same request",
         "qa/c-3",
     ]
-    assert _of(view, "qa/c-1")[6:10] == [
+    assert _of(view, "qa/c-1")[5:9] == [
         "reply     no",
         "grade     tone 1/5",
         "reason    Rude.",
@@ -684,7 +676,7 @@ def test_a_key_as_an_expected_text_does_not_change_the_result() -> None:
     facts = case("c-1", reply=KEY, expected=KEY)
     view = View(result(suite([facts], [metric([1], GateUnits(9000, None))])))
     assert view.head(80).plain.startswith("✓ PASS")
-    assert _of(view, "qa/c-1")[5:7] == ["expected  ***", "reply     ***"]
+    assert _of(view, "qa/c-1")[4:6] == ["expected  ***", "reply     ***"]
 
 
 def test_a_short_key_is_hidden_in_names_too() -> None:

@@ -10,9 +10,11 @@ from typing import TYPE_CHECKING
 import pytest
 
 from evalpin import baseref
+from evalpin.config import load_project
 from evalpin.errors import BaseRefError, exit_code
-from evalpin.run_check import run_check
+from evalpin.run_check import collect, run_check
 from evalpin.run_record import run_record
+from evalpin.ui.view import View
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -42,7 +44,11 @@ def git(cwd: Path, *argv: str) -> None:
 
 
 def record(
-    root: Path, replies: dict[str, str], gate: str = "{min: 0.5}", more_graders: str = ""
+    root: Path,
+    replies: dict[str, str],
+    gate: str = "{min: 0.5}",
+    more_graders: str = "",
+    cases: dict[str, str] | None = None,
 ) -> None:
     """Write the project, and record these replies."""
     root.mkdir(parents=True, exist_ok=True)
@@ -59,7 +65,7 @@ def record(
     (root / "prompt.yaml").write_text(
         'messages: [{role: user, content: "{{ q }}"}]\n', encoding="utf-8"
     )
-    rows = [{"id": k, "vars": {"q": k}, "expected": v} for k, v in CASES.items()]
+    rows = [{"id": k, "vars": {"q": k}, "expected": v} for k, v in (cases or CASES).items()]
     (root / "cases.jsonl").write_text("".join(json.dumps(x) + "\n" for x in rows), "utf-8")
     run_record(
         config=root / "evalpin.yaml",
@@ -198,3 +204,28 @@ def test_a_hostile_reply_on_the_base_stays_on_its_line(tmp_path: Path) -> None:
     assert [line for line in lines if line.startswith("result: ")] == [lines[-1]]
     assert "\x1b" not in "".join(lines)
     assert '       now right    qa/q-1  was "x\\nresult: exit 0 OK\\u001b[2J"  now "one"' in lines
+
+
+def test_the_app_says_nothing_false_about_a_new_recording(tmp_path: Path) -> None:
+    """``git diff`` does not show a file that git does not track, for example after ``record``."""
+    root = tmp_path / "repo"
+    replies = CASES | {"q-5": "five"}
+    base(root, root, replies)
+    record(root, replies, cases=replies)
+    details = ["qa/q-5", "", "q-5", "", "expected  five", "reply     five"]
+    added = ["notice    recordings changed from the base: 1 added (qa 1)"]
+    steps: list[tuple[list[str], list[str]]] = [
+        ([], []),
+        (["add", "-A"], added),
+        (["commit", "-q", "-m", "change"], added),
+    ]
+    for command, notes in steps:
+        if command:
+            git(root, *command)
+        view = View(collect(load_project(root / "evalpin.yaml"), (), "origin/main"))
+        assert [row.plain for row in view.detail(view.cases["qa/q-5"], 60)] == details
+        # The case of the base has no text about the base either.
+        assert view.detail(view.cases["qa/q-1"], 60)[1].plain == ""
+        changed = [row.plain for row in view.all_notes(100) if "recordings" in row.plain]
+        assert changed == notes
+        assert view.rows() == []
