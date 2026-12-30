@@ -35,6 +35,7 @@ from evalpin.config import Case, OpenAICompatibleProviderConfig
 from evalpin.errors import EvalpinError, register_secret
 from evalpin.graders.rubric import LlmRubricGrader
 from evalpin.recordings import REQUEST_CHANGED
+from evalpin.run_record import register_keys
 from evalpin.scoring import GatedMetric, GateUnits, MetricScore
 from evalpin.stale import Change, crop, diff_lines, find_changes
 
@@ -212,6 +213,24 @@ def test_a_key_in_a_problem_before_the_screen(
         baseref._run_git(tmp_path, ["show"], fix="Fix.")
     for caught in (in_the_file, in_git, at_the_start):
         assert leaks(str(caught.value), KEY) == []
+
+
+@pytest.mark.parametrize(
+    "value", [f"{KEY}\n", f" {KEY}\r\n", f"{KEY[:15]}\n{KEY[15:]}", f"{KEY}\n\n{DIGITS[-40:]}"]
+)
+def test_a_key_with_a_line_break(value: str) -> None:
+    """``record`` refuses it, but it is in the environment, so ``ui`` hides each of its parts."""
+    provider = OpenAICompatibleProviderConfig(
+        type="openai-compatible", base_url="https://api.example.com/v1", api_key_env="A_KEY"
+    )
+    register_keys([provider], {"A_KEY": value})
+    for text in (value, value.strip(), json.dumps({"reply": value})):
+        old, new = material(f"Use {text} a"), material(f"Use {text} b.\n{text}")
+        for width in WIDTHS:
+            result = rows(stale(old, new), width)
+            assert "***" in result
+            for part in value.split():
+                assert leaks(result, part) == []
 
 
 def test_two_keys_in_place_of_each_other_leave_a_visible_change() -> None:

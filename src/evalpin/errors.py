@@ -73,11 +73,15 @@ def _forms(value: str) -> tuple[str, ...]:
 def register_secret(value: str) -> None:
     """Remember the value of a loaded secret. `redact` replaces it from now on.
 
-    An empty string is ignored: replacing "" would break every text. Every other value is
-    kept, also a short one. The same value twice is fine.
+    A value with only spaces, or with no character, is ignored: replacing it would break every
+    text. Every other value is kept, also a short one. The same value twice is fine.
+
+    Each part between two spaces or line breaks is a value too, because a text is divided into
+    lines before its output. ``record`` refuses a key that has such a character.
     """
-    if value and value not in _SECRETS:
-        _SECRETS[value] = _forms(value)
+    for text in (value, *value.split()):
+        if text.strip() and text not in _SECRETS:
+            _SECRETS[text] = _forms(text)
 
 
 def clear_secrets() -> None:

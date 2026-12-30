@@ -71,6 +71,30 @@ def test_register_empty_string_is_ignored() -> None:
     assert not contains_secret("some text")
 
 
+@pytest.mark.parametrize("value", [" ", "   ", "\n", "\r\n", " \t\n "])
+def test_register_a_value_with_only_spaces_is_ignored(value: str) -> None:
+    register_secret(value)
+    text = f"a   b \r\n c{value}d"
+    assert redact(text) == text
+    assert not contains_secret(text)
+
+
+@pytest.mark.parametrize(
+    ("value", "text", "hidden"),
+    [
+        ("first\n", "the first line", "the *** line"),
+        ("first\r\n", "the first line", "the *** line"),
+        ("first\nsecond", "first\nsecond", "***"),
+        ("first\nsecond", "+ first\n+ second", "+ ***\n+ ***"),
+        ("first\r\nsecond", "first second", "*** ***"),
+        ("my key", "my key, my name", "***, *** name"),
+    ],
+)
+def test_each_part_of_a_value_is_hidden(value: str, text: str, hidden: str) -> None:
+    register_secret(value)
+    assert redact(text) == hidden
+
+
 def test_register_short_value_is_kept() -> None:
     register_secret("ab")
     assert redact("cabd") == "c***d"
