@@ -187,7 +187,7 @@ def test_the_headline_keeps_only_whole_sentences() -> None:
 def test_a_pass_with_no_change_has_an_empty_list_and_all_cases() -> None:
     view = View(PASS)
     assert view.rows() == []
-    assert view.empty().plain == "There is nothing in the list that needs a look."
+    assert view.empty().plain == "Nothing needs a look."
     assert [view.line(row, 34).plain for row in view.rows(every=True)] == [
         "all 2 cases",
         "  ✓ qa/c-3             yes",
@@ -206,6 +206,19 @@ def test_an_empty_list_says_why() -> None:
     assert View(too_high).rows() == []
     assert View(too_high).empty().plain == "A score fails, but no single reply is the cause."
     assert View(PASS).empty(term="x").plain == "No case has this text."
+    assert View(PASS).empty().plain == "Nothing needs a look."
+
+
+def test_an_empty_list_names_the_key_that_shows_all_cases() -> None:
+    no_base = replace(PASS, base_ref=None, changed=None)
+    assert View(PASS).empty(key="a").plain == "Nothing needs a look. Press a to see all 2 cases."
+    assert View(no_base).empty(key="a").plain == (
+        "There is no base branch, so no reply is compared. Press a to see all 2 cases."
+    )
+    one = result(suite(FOUR[2:3], [metric([1])]))
+    assert View(one).empty(key="a").plain == "Nothing needs a look. Press a to see the case."
+    assert View(PASS).empty(term="x", key="a").plain == "No case has this text."
+    assert View(result()).empty(key="a").plain == "Nothing needs a look."
 
 
 def test_with_no_base_the_details_do_not_speak_of_one() -> None:
