@@ -19,7 +19,7 @@ import pytest
 
 pytest.importorskip("textual", reason="needs the extra `ui`")
 
-from textual.events import MouseScrollDown
+from textual.events import MouseScrollDown, Paste
 
 from evalpin import cli
 from evalpin.check_result import (
@@ -197,11 +197,11 @@ def test_the_last_row_names_the_next_step_if_there_is_one(project: Path) -> None
     replace(project, "min: 0.9", "min: 0.7")
     assert cli.main(["check", "--config", str(project / "evalpin.yaml"), "--write-scores"]) == 0
     assert "n notes" in after_keys(ResultApp(result_of(project)))[0]
-    for width in (60, 80):
+    for width in (60, 100):
         last = after_keys(ResultApp(made_up(120)), size=(width, 30))[0].split("\n")[-1]
         assert "n next step  ? help  q quit" in last
         assert last.endswith("1 of 120")
-        assert ("space scroll" in last) == (width == 80)
+        assert ("space scroll" in last) == (width == 100)
 
 
 def test_a_very_low_window_has_no_scroll_bar() -> None:
@@ -320,7 +320,7 @@ def test_the_help_and_the_notes_open_and_close() -> None:
 def test_the_help_names_each_key() -> None:
     """A key that is in the help or in the last row must do something, and the other way round."""
     names = {"question_mark": "?", "escape": "esc", "pagedown": "pgdn", "pageup": "pgup"}
-    names |= {"up": "↑", "down": "↓"}
+    names |= {"up": "↑", "down": "↓", "slash": "/"}
     keys = {key for item in ResultApp.BINDINGS if type(item) is tuple for key in item[0].split(",")}
     assert len(keys) > 10
     app = ResultApp(made_up(2))
@@ -414,6 +414,158 @@ def test_an_empty_list_says_why() -> None:
     assert shown == moved
     assert shown.count("a note") == 1
     assert "1 of" not in shown
+
+
+def lines_with_a_case(shown: str) -> list[str]:
+    return re.findall(r"[✓✕] (\S+/\S+) ", shown)
+
+
+def test_a_shows_all_cases_and_goes_back(project: Path) -> None:
+    replace(project, "min: 0.9", "min: 0.7")
+    assert cli.main(["check", "--config", str(project / "evalpin.yaml"), "--write-scores"]) == 0
+    app = ResultApp(result_of(project))
+    first, every, third, back, again, closed = after_keys(app, "a", "end up", "a", "a", "escape")
+    assert "so no reply is compared. Press a to see" in " ".join(first.split())
+    assert "all 4 cases" in every
+    assert lines_with_a_case(every)[-4:] == ["qa/q-1", "qa/q-2", "qa/q-3", "qa/q-4"]
+    assert selected(every) == "qa/q-1"
+    assert selected(third) == "qa/q-3"
+    assert back == closed == first
+    assert again == every
+
+
+def test_the_selection_stays_on_the_same_case() -> None:
+    app = ResultApp(made_up(50))
+    *_, every, back = after_keys(app, " ".join(["down"] * 30), "a", "a")
+    assert "esc back" in every
+    assert selected(every) == selected(back) == "s1/c-31"
+    assert "expected  text 31" in every
+
+
+def test_esc_goes_back_to_the_item_from_before_the_search() -> None:
+    shown = after_keys(
+        ResultApp(made_up(30)),
+        "end slash",
+        "x x x",
+        "escape",
+        "slash 1 2 escape",
+        "slash 1 2 enter up home escape",
+    )
+    assert selected(shown[1]) == "s1/c-30"
+    assert "0 of 30 cases" in shown[2]
+    assert selected(shown[3]) == selected(shown[4]) == "s1/c-30"
+    assert selected(shown[5]) == "s1/c-12"  # the person selected this one after the search
+
+
+def test_the_search_keeps_the_selected_change(project: Path) -> None:
+    prompt = project / "prompts" / "qa.yaml"
+    prompt.write_text(prompt.read_text("utf-8").replace("briefly", "in one word"), "utf-8")
+    result = result_of(project)
+    stale = [
+        replace_fields(item, changes=(replace_fields(item.changes[0], new=f"new {n}"),))
+        for n, item in enumerate(result.stale[:3])  # more would be one group
+    ]
+    app = ResultApp(replace_fields(result, stale=tuple(stale)))
+    first, second, search = after_keys(app, "down", "slash")
+    assert "2 of 3" in second
+    rows = [[x for x in shown.split("\n") if "›" in x] for shown in (first, second, search)]  # noqa: RUF001
+    assert rows[0] != rows[1]
+    assert rows[1] == rows[2]
+
+
+def test_the_search_filters_while_a_person_types() -> None:
+    app = ResultApp(made_up(120))
+    first, opened, one, two, moved, kept, detail, back = after_keys(
+        app, "slash", "7", "7", "backspace down", "enter", "j", "escape"
+    )
+    assert "Search in names, inputs, and replies" in opened
+    assert "21 of 120 cases" in one  # 7, 17, ... 67, 70 to 79, 87, 97, 107, 117
+    assert "1 of 120 cases" in two
+    assert selected(two) == "s1/c-77"
+    assert selected(moved) == "s1/c-78"  # after 77
+    assert "esc back" in kept
+    assert "16 of 21" in kept  # 7 to 67 are 7 cases, and 78 is the ninth of 70 to 79
+    assert selected(kept) == "s1/c-78"
+    assert selected(detail) == "s1/c-79"  # now `j` is a key again
+    assert selected(back) == "s1/c-79"
+    assert "79 of 120" in back
+    assert "Search" not in back
+    assert "Search" not in first
+
+
+def test_the_keys_of_the_app_are_letters_in_the_search() -> None:
+    app = ResultApp(made_up(3))
+    text, gone = after_keys(app, "slash q j a n b question_mark slash", "escape")[1:]
+    assert "qjanb?/" in text
+    assert "No case has this text." in text
+    assert "0 of 3 cases" in text
+    assert "3 wrong replies" in gone
+
+
+def test_a_second_search_starts_with_the_old_text() -> None:
+    app = ResultApp(made_up(30))
+    *_, kept, again, new, empty = after_keys(
+        app, "slash 1 2 enter", "slash", "ctrl+u 3 0", "backspace backspace space space enter"
+    )
+    assert "1 of 30 cases" in kept
+    assert "/ 12" in again
+    assert selected(new) == "s1/c-30"
+    assert "30 of 30" in empty  # only spaces: this is no search
+    assert "a all" in empty
+
+
+def test_all_cases_also_ends_a_search() -> None:
+    _, kept, every = after_keys(ResultApp(made_up(30)), "slash 1 2 enter", "a home")
+    assert "1 of 30 cases" in kept
+    assert "all 30 cases" in every
+
+
+def test_a_page_closes_for_the_search_and_for_all_cases() -> None:
+    for key, text in (("slash", "Search in"), ("a", "all 3 cases")):
+        _, page, shown = after_keys(ResultApp(made_up(3)), "question_mark", key)
+        assert "Marks" in page
+        assert text in shown
+        assert "Marks" not in shown
+
+
+@pytest.mark.parametrize(
+    "text", ["\x1b[31mred\x07", "[red]x[/]", "\u202eabc", "\n", "x\ny", "x\ry", "x\r\ny"]
+)
+def test_a_pasted_text_is_only_text(text: str) -> None:
+    app = ResultApp(made_up(3))
+
+    async def use(pilot: Any) -> str:
+        await pilot.press("slash")
+        app.post_message(Paste(text))
+        await pilot.pause()
+        return text_of(app)
+
+    shown = with_pilot(app, use)
+    assert "\x1b" not in shown
+    assert "\u202e" not in shown
+    assert ("[red]x[/]" in shown) == (text == "[red]x[/]")
+    assert app.bug is None
+    if text.startswith("x"):
+        assert shown.split("\n")[-1].strip() == "/ x"  # only the first line
+
+
+def test_the_search_does_not_find_a_part_of_a_key() -> None:
+    register_secret("reply 7")
+    found = after_keys(ResultApp(made_up(9)), "slash r e p l y space 7")[1]
+    assert "0 of 9 cases" in found
+
+
+def test_the_last_row_fits_and_names_the_keys_of_now() -> None:
+    for width in (60, 80, 100):
+        app = ResultApp(made_up(120))
+        shown = after_keys(app, "a", "a", "slash", "7 enter", "escape", size=(width, 30))
+        rows = [text.split("\n")[-1].strip() for text in shown]
+        for row in (rows[0], rows[2], rows[5]):
+            assert "/ search  a all  n next step  ? help  q quit" in row
+            assert row.endswith(" of 120")
+        for row in (rows[1], rows[4]):
+            assert "/ search  esc back  n next step  ? help  q quit" in row
+        assert ("space scroll" in rows[0]) == (width == 100)
 
 
 def test_ctrl_c_opens_no_message_and_the_mouse_marks_no_text(project: Path) -> None:
@@ -721,6 +873,38 @@ def test_the_keys_and_a_new_size_work_in_a_terminal(terminal: Callable[..., Term
         app.process.send_signal(signal.SIGWINCH)
         app.shows(text)
     app.press("q")
+    assert app.end() == 0
+
+
+@posix
+@pytest.mark.parametrize(
+    ("keys", "row"),
+    [
+        ("/Mars", "/ Mars"),  # `a` is no key here
+        ("/qan?/", "/ qan?/"),
+        (
+            "/\u00e9\u6f22e\u0301",
+            "/ \u00e9\u6f22e\u0301",
+        ),  # an accent, a wide letter, two characters
+        ("/\x1b[200~qan\rMarks\x1b[201~", "/ qan"),  # a terminal sends only `\r` between two lines
+        ("/x\x1b[200~ay\x1b[201~z", "/ xayz"),
+        ("/Venus\ra", "all 4 cases"),  # after enter, `a` is a key again
+        ("/x\x1b", "1 of 1"),
+        ("a\x1b[200~qn?/\x1b[201~", "all 4 cases"),  # a paste outside of the search does nothing
+    ],
+)
+def test_all_keys_in_one_write(terminal: Callable[..., Terminal], keys: str, row: str) -> None:
+    """A person types fast, or pastes. No letter is lost, and none becomes a key of the app."""
+    app = terminal("-m", "evalpin", "ui")
+    app.shows("reply     Venus")
+    time.sleep(0.3)
+    app.text = ""
+    app.press(keys)
+    app.shows(row)
+    time.sleep(0.3)
+    assert app.process.poll() is None
+    assert "Marks" not in app.read()
+    app.press("\x11")
     assert app.end() == 0
 
 

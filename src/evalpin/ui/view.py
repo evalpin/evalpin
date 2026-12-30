@@ -296,8 +296,8 @@ class View:
         what = ", ".join(dict.fromkeys(names)) or reason_of(group)[0].lower()
         return safe(f"{suites[0] if len(suites) == 1 else f'{len(suites)} suites'}: {what}")
 
-    def empty(self, *, term: str = "") -> Text:
-        """Return the sentence for a list with no case."""
+    def empty(self, *, term: str = "", key: str = "") -> Text:
+        """Return the sentence for a list with no case. ``key`` is the key that shows all cases."""
         if term:
             text = "No case has this text."
         elif self.result.differences:
@@ -307,7 +307,10 @@ class View:
         elif self.result.base_ref is None:
             text = "There is no base branch, so no reply is compared."
         else:
-            text = "There is nothing in the list that needs a look."
+            text = "Nothing needs a look."
+        if key and self.cases and not term:
+            many = len(self.cases) > 1
+            text += f" Press {key} to see {f'all {len(self.cases)} cases' if many else 'the case'}."
         return Text(text)
 
     # ---------------------------------------------------------------- the details
