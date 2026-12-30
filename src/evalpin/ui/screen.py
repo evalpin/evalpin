@@ -26,7 +26,7 @@ from evalpin.paint import BAD, BOLD, GOOD, NEUTRAL, NEXT, OLD, SOFT, style
 from evalpin.styled import cut_start, safe, wrap
 from evalpin.ui.live import Confirm, RunState
 from evalpin.ui.run_view import HIDDEN, rows_of_run, short_rows_of_run
-from evalpin.ui.start import is_terminal
+from evalpin.ui.start import terminal_is_gone
 from evalpin.ui.view import CaseRow, GroupRow, Row, Title, View
 
 if TYPE_CHECKING:
@@ -255,7 +255,7 @@ class ResultApp(App[None]):
     @property
     def _terminal_is_gone(self) -> bool:
         """Say if nobody can see the app. Textual does not see it, and there can be no SIGHUP."""
-        return not self.is_headless and not is_terminal(sys.__stdin__)
+        return not self.is_headless and terminal_is_gone(sys.__stdin__)
 
     def _look_at_terminal(self) -> None:
         if self._terminal_is_gone:

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 import sys
+import time
 from contextlib import suppress
 from decimal import Decimal
 from importlib.metadata import PackageNotFoundError, version
@@ -31,6 +32,8 @@ _KEPT_VARIABLE: Final = "TEXTUAL_ANIMATIONS"
 _SHORT_S: Final = 0.3  # most runs end so fast that a line about the wait has no use
 _STEP_S: Final = 0.5  # a wait with no end could stop Ctrl-C on Windows
 _LAST_S: Final = 1.0  # after Ctrl-C: a file that is written now becomes complete
+_LOOKS: Final = 3  # so often the input must be at its end
+_BETWEEN_LOOKS_S: Final = 0.005
 _WAITS_NO_CALL: Final = (
     "evalpin: the app is closed. This waits for the end of the run. No call is open"
 )
@@ -231,8 +234,35 @@ def _package_problem() -> str | None:
     return f"The app needs Textual {first} or newer, and below {NEXT_MAJOR}, but {found} is there"
 
 
+def terminal_is_gone(stream: TextIO | None) -> bool:
+    """Say if the terminal of the open app was closed. There can be no SIGHUP, as with ``nohup``.
+
+    Linux then says that the stream is no terminal. macOS does not, but the input is at its end:
+    ready to read, with nothing in it. One look is not sufficient, because Textual can read a key
+    at the same time.
+    """
+    if stream is None or not is_terminal(stream):
+        return True
+    if sys.platform == "win32":  # Windows ends the process together with its console
+        return False
+    import fcntl
+    import select
+    import termios
+
+    try:
+        for _ in range(_LOOKS):
+            if not select.select([stream], [], [], 0)[0]:
+                return False
+            if any(fcntl.ioctl(stream, termios.FIONREAD, bytes(4))):  # the number of bytes
+                return False
+            time.sleep(_BETWEEN_LOOKS_S)
+    except OSError:
+        return True
+    return True
+
+
 def is_terminal(stream: TextIO | None) -> bool:
-    """Say if a person can use this stream. After the terminal is closed, it is not one."""
+    """Say if this stream is a terminal."""
     try:
         return stream is not None and stream.isatty()
     except ValueError:  # a closed stream

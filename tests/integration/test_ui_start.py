@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import re
 import subprocess
 import sys
@@ -219,6 +220,43 @@ def test_with_no_open_call_the_line_does_not_speak_of_one() -> None:
         "evalpin: the app is closed. This waits for the end of the run. No call is open",
         money("0.50"),
     ]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows ends the process with its console")
+def test_an_input_at_its_end_is_a_terminal_that_is_gone(monkeypatch: pytest.MonkeyPatch) -> None:
+    """macOS says that a closed terminal is still one. A pipe can have the same three states."""
+    monkeypatch.setattr(start, "is_terminal", lambda _stream: True)
+    read, write = os.pipe()
+    with os.fdopen(read, encoding="utf-8") as stream:
+        assert not start.terminal_is_gone(stream)  # nobody presses a key
+        os.write(write, b"y")
+        assert not start.terminal_is_gone(stream)  # a key that nobody read yet
+        assert os.read(read, 1) == b"y"  # the look did not take the key
+        os.close(write)
+        assert start.terminal_is_gone(stream)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows ends the process with its console")
+def test_a_key_that_textual_reads_during_the_look_is_not_the_end(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import select
+
+    read, write = os.pipe()
+    os.write(write, b"y")
+    real = select.select
+
+    def quick(*args: Any) -> Any:
+        found = real(*args)
+        if found[0]:
+            os.read(read, 1)  # Textual was quicker
+        return found
+
+    monkeypatch.setattr(start, "is_terminal", lambda _stream: True)
+    monkeypatch.setattr(select, "select", quick)
+    with os.fdopen(read, encoding="utf-8") as stream:
+        assert not start.terminal_is_gone(stream)
+    os.close(write)
 
 
 def test_with_no_terminal_evalpin_still_waits_for_the_call() -> None:
