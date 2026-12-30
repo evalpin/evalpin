@@ -59,8 +59,9 @@ class CaseFacts:
     """One case with its request, also if it has no fresh recording.
 
     ``messages`` is the request of the files now. ``reply`` is the recorded text. For a stale
-    recording it can be the reply to an older request. It is ``None`` if there is no recording that
-    can be read.
+    recording it can be the reply to an older request, or a text that a person edited:
+    ``StaleRecording.reason`` says which. It is ``None`` if there is no recording that can be read.
+    ``state`` is about the reply only, so a fresh case can have a stale grade.
     """
 
     id: str

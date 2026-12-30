@@ -21,7 +21,7 @@ version: 1
 providers:
   demo:
     type: fake
-    rules: [{match: Paris, reply: "Yes, it is."}]
+    rules: [{match: Paris, reply: "Yes, it is."}, {match: Say nothing, reply: ""}]
     default_reply: No.
   judge: {type: fake, default_reply: '{"score": 3}'}
 suites:
@@ -62,8 +62,11 @@ def root(tmp_path: Path) -> Path:
         '  - {role: user, content: "Is {{ city }} a capital?"}\n',
         encoding="utf-8",
     )
-    (tmp_path / "free.yaml").write_text("messages: [{role: user, content: Hello}]\n", "utf-8")
-    (tmp_path / "free.jsonl").write_text('{"id": "one", "vars": {}}\n', encoding="utf-8")
+    (tmp_path / "free.yaml").write_text("messages: [{role: user, content: '{{ q }}'}]\n", "utf-8")
+    (tmp_path / "free.jsonl").write_text(
+        '{"id": "one", "vars": {"q": "Hello"}}\n{"id": "empty", "vars": {"q": "Say nothing"}}\n',
+        encoding="utf-8",
+    )
     write_cases(tmp_path, "Bonn")
     run_record(
         config=tmp_path / "evalpin.yaml",
@@ -96,6 +99,8 @@ def test_each_case_has_its_request_and_the_recorded_reply(root: Path) -> None:
     )
     assert free.cases == (
         CaseFacts("one", CaseState.FRESH, (Message("user", "Hello"),), None, "No."),
+        # An empty reply is a reply: ``None`` is only for no recording.
+        CaseFacts("empty", CaseState.FRESH, (Message("user", "Say nothing"),), None, ""),
     )
     assert [case.input for case in qa.cases] == [
         "Is Paris a capital?",
@@ -108,7 +113,7 @@ def test_each_case_has_its_request_and_the_recorded_reply(root: Path) -> None:
 def test_a_selected_suite_has_only_its_own_cases(root: Path) -> None:
     project = load_project(root / "evalpin.yaml", suites=("free",))
     (free,) = collect(project, ("free",), None).suites
-    assert [case.id for case in free.cases] == ["one"]
+    assert [case.id for case in free.cases] == ["one", "empty"]
 
 
 def test_the_cases_agree_with_the_other_facts(root: Path) -> None:
