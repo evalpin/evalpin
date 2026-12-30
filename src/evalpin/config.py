@@ -33,6 +33,7 @@ from pydantic_core import ErrorDetails, PydanticCustomError
 from evalpin import regex_process
 from evalpin.errors import CliUsageError, ConfigError, ConfigIssue
 from evalpin.paths import leaves_checkout
+from evalpin.strict_json import LONE_SURROGATE, require_int
 from evalpin.urls import base_url_problem, is_loopback_host, scheme_and_host
 
 CONFIG_VERSION: Final = 1
@@ -82,13 +83,6 @@ def _to_decimal(value: object) -> Decimal:
 
 
 Money = Annotated[Decimal, BeforeValidator(_to_decimal)]
-
-
-def _require_int(value: object) -> object:
-    """Reject a bool or a float before a ``Literal[1]`` check. ``True == 1.0 == 1`` in Python."""
-    if type(value) is not int:
-        raise PydanticCustomError("literal_error", "Input should be 1")
-    return value
 
 
 class ModelPrice(_Model):
@@ -249,7 +243,7 @@ class SuiteConfig(_Model):
 class Config(_Model):
     """The full content of ``evalpin.yaml``."""
 
-    version: Annotated[Literal[1], BeforeValidator(_require_int)]
+    version: Annotated[Literal[1], BeforeValidator(require_int)]
     providers: dict[Annotated[str, StringConstraints(pattern=PROVIDER_ID_PATTERN)], ProviderConfig]
     live: LiveConfig = LiveConfig()
     suites: list[SuiteConfig]
@@ -353,7 +347,6 @@ _YAML = "tag:yaml.org,2002:"
 _BOOL_WORDS: Final = frozenset({"yes", "no", "on", "off", "y", "n"})
 _PLAIN_INT: Final = re.compile(r"^[-+]?(0|[1-9][0-9]*)$")
 _NUMBER_AS_TEXT: Final = re.compile(r"^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$")
-_LONE_SURROGATE: Final = re.compile("[\ud800-\udfff]")
 _OCTAL_O: Final = re.compile(r"^[-+]?0[oO][0-7_]+$")
 _INF_NAN: Final = frozenset({".inf", ".nan"})
 
@@ -460,7 +453,7 @@ class _StrictLoader(yaml.SafeLoader):
             raise
         if isinstance(result, float) and not math.isfinite(result):
             raise _strict(node.start_mark, "the number is too large.")
-        if isinstance(result, str) and _LONE_SURROGATE.search(result):
+        if isinstance(result, str) and LONE_SURROGATE.search(result):
             raise _strict(
                 node.start_mark,
                 "the text has a lone surrogate (an escape such as \\ud800). "
@@ -929,7 +922,7 @@ def _parse_finite_float(text: str) -> float:
 def _has_lone_surrogate(value: object) -> bool:
     """Return True when a string of the parsed JSON (key or value) holds U+D800..U+DFFF."""
     if isinstance(value, str):
-        return _LONE_SURROGATE.search(value) is not None
+        return LONE_SURROGATE.search(value) is not None
     if isinstance(value, list):
         return any(_has_lone_surrogate(item) for item in value)
     if isinstance(value, dict):
