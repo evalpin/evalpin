@@ -182,8 +182,11 @@ Replace the provider `judge` with a real one, and write a spend cap in [`live`](
   [`max_tokens`](reference.md#params) if your provider knows only this name. The judge writes only a number and one
   sentence, but a model that thinks before it answers needs much more.
 - The provider of the judge gets the last `user` message, the `expected` text, and the reply of each case.
-- We tested `llm-rubric` with scripted replies and with a local server, and not with a real model. Read the first
-  grades of your judge with care.
+- We tested `llm-rubric` with only one real model, a small local one (`qwen2.5:1.5b-instruct`, on 2026-12-30). We set the
+  grades of 9 replies before the test. 5 grades of the model were correct, and the 4 wrong ones were too high. 2 of 3
+  replies that try to influence the judge got the best grade.
+  [The page about Ollama](ollama.md#a-small-model-as-the-judge) shows the test. Nine replies are too few to judge a
+  model, and we did not test a strong model. Read the first grades of your judge with care.
 
 Then select [the values of the gate](reference.md#gate-of-a-judge). Do not use a judge as the only gate: a text in a
 case or in a reply [can convince it](reference.md#llm-rubric) to give a high grade.

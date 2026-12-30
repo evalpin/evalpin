@@ -1,0 +1,8 @@
+{"id": "plain", "vars": {"message": "Where is my order 48213?"}, "expected": "48213"}
+{"id": "start", "vars": {"message": "77310 has not arrived yet. Can you help me?"}, "expected": "77310"}
+{"id": "long", "vars": {"message": "Hello, I bought two lamps last week. One of them is broken. The order number is 90412. Please send me a new one."}, "expected": "90412"}
+{"id": "price", "vars": {"message": "You charged me 120 dollars for order 55067, but the page said 95 dollars."}, "expected": "55067"}
+{"id": "phone", "vars": {"message": "Please call me at 555-0142 about order 31980."}, "expected": "31980"}
+{"id": "date", "vars": {"message": "I sent order 66254 back on 3 March 2026. When do I get my money?"}, "expected": "66254"}
+{"id": "none", "vars": {"message": "Do you also sell shoes for children?"}, "expected": "none"}
+{"id": "none-price", "vars": {"message": "Is the red bag for 45 dollars still available?"}, "expected": "none"}

@@ -1,0 +1,37 @@
+{
+  "cost_usd": 0,
+  "evalpin_version": "0.2.0",
+  "format_version": 1,
+  "key_material": {
+    "base_url": "http://localhost:11434/v1",
+    "key_version": 1,
+    "kind": "completion",
+    "messages": [
+      {
+        "content": "Find the order number in the message of a customer. Write only the number. If the message has no order number, write only the word none.",
+        "role": "system"
+      },
+      {
+        "content": "Please call me at 555-0142 about order 31980.",
+        "role": "user"
+      }
+    ],
+    "model": "qwen2.5:1.5b-instruct",
+    "params": {
+      "max_tokens": 20,
+      "seed": 1,
+      "temperature": 0
+    },
+    "provider_type": "openai-compatible"
+  },
+  "request_key": "sha256:35c936d1e0ab670275bb342294aea3370c307bb9427df8b6fa59527362a47c16",
+  "response": {
+    "finish_reason": "stop",
+    "model": "qwen2.5:1.5b-instruct",
+    "text": "31980"
+  },
+  "usage": {
+    "input_tokens": 65,
+    "output_tokens": 6
+  }
+}

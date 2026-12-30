@@ -352,7 +352,11 @@ forks, and a workflow that makes new recordings.
   only simple replies.
 - The grader [`llm-rubric`](https://github.com/evalpin/evalpin/blob/main/docs/reference.md#llm-rubric) asks a
   second model, the judge, to grade each reply with your rubric. Do not use it as the only gate:
-  - It was not tested with a real model, only with scripted replies and a local server.
+  - It was tested with only one real model, a small local one
+    ([`qwen2.5:1.5b-instruct`](https://github.com/evalpin/evalpin/blob/main/docs/ollama.md#a-small-model-as-the-judge),
+    2026-12-30). We set the grades of 9 replies before the test: 5 grades of the model were correct, and the 4 wrong
+    ones were too high. 2 of 3 replies that try to influence the judge got the best grade. Nine replies are too few to
+    judge a model, and a strong model was not tested.
   - A judge can be wrong. A text in a case or in a reply can convince it to give a high grade.
   - A grade is one digit in a file. `check` shows the grades that are different from the base branch,
     but it cannot know if a person edited them.
@@ -457,6 +461,8 @@ platform. Use it also when you write your evaluations in TypeScript or Go.
   `max_drop`, and `max`, the base score, and what to do if a gate fails
 - [Cost and the spend cap](https://github.com/evalpin/evalpin/blob/main/docs/spend-cap.md): see the
   calculated highest cost before a run, and what the cap cannot do
+- [Test a local model with Ollama](https://github.com/evalpin/evalpin/blob/main/docs/ollama.md): record the
+  replies of a model on your computer, with no cost for a call
 - [Write a rubric](https://github.com/evalpin/evalpin/blob/main/docs/write-a-rubric.md): grade replies
   with a second model
 - [Recipes](https://github.com/evalpin/evalpin/blob/main/docs/recipes.md): add a suite, use evalpin next
