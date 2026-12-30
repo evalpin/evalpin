@@ -36,6 +36,8 @@ LEFT_OUT: Final = {
     "report_files": "writes files: its faults need tests that change the file system",
     "run_init": "copies the example project",
     "styled": "makes text",
+    "ui.__init__": "has no code",
+    "ui.view": "makes text",
 }
 
 
