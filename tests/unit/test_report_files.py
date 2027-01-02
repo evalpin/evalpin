@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from evalpin import report
 from evalpin.config import load_project
 from evalpin.report_files import ReportFiles
 
@@ -43,7 +42,7 @@ def test_only_an_existing_file_becomes_empty(
             pytest.skip("no FIFO on this platform")
         os.mkfifo(out)
     seen: list[bytes] = []
-    monkeypatch.setattr(report, "write_file", lambda data, *_args, **_kw: seen.append(data))
+    monkeypatch.setattr(ReportFiles, "write_file", lambda _self, data, *_args: seen.append(data))
     config = tmp_path / "evalpin.yaml"
     ReportFiles(config, None, out, "").accept(load_project(config).loaded)
     assert seen == writes

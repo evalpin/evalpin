@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import dataclasses
 import socket
 import textwrap
 from fractions import Fraction
@@ -19,8 +18,12 @@ from evalpin.config import (
     load_project,
 )
 from evalpin.errors import ConfigError
-from evalpin.graders import GRADERS, CaseResult, build_grader
-from evalpin.graders.deterministic import ContainsGrader, ExactGrader, RegexGrader
+from evalpin.graders.deterministic import (
+    ContainsGrader,
+    ExactGrader,
+    build_grader,
+    fingerprint_data,
+)
 from evalpin.keys import grader_fingerprint
 
 if TYPE_CHECKING:
@@ -54,7 +57,7 @@ def grade(
     collapse_whitespace: bool = False,
 ) -> Fraction:
     options = ExactOptions(strip=strip, casefold=casefold, collapse_whitespace=collapse_whitespace)
-    return ExactGrader("exact-answer", options).score(case(expected), output).score
+    return ExactGrader("exact-answer", options).scores([(case(expected), output)])[0]
 
 
 def test_golden_9_1_default_options_give_0() -> None:
@@ -66,11 +69,9 @@ def test_golden_9_1_casefold_gives_1() -> None:
 
 
 def test_score_is_a_fraction_of_the_exact_value() -> None:
-    result = ExactGrader("g", ExactOptions()).score(case("a"), "a")
-    assert isinstance(result, CaseResult)
-    assert isinstance(result.score, Fraction)
-    assert result.score == Fraction(1)
-    assert result.warning is None
+    [score] = ExactGrader("g", ExactOptions()).scores([(case("a"), "a")])
+    assert isinstance(score, Fraction)
+    assert score == Fraction(1)
 
 
 def test_equal_text_gives_1_and_different_text_gives_0() -> None:
@@ -151,40 +152,24 @@ def test_empty_output_and_empty_expected_are_equal() -> None:
 
 def test_missing_expected_is_a_value_error() -> None:
     with pytest.raises(ValueError):  # noqa: PT011 - the spec gives no message text
-        ExactGrader("exact-answer", ExactOptions()).score(case(None), "x")
+        ExactGrader("exact-answer", ExactOptions()).scores([(case(None), "x")])
 
 
 def test_class_attributes() -> None:
     grader = ExactGrader("exact-answer", ExactOptions())
-    assert grader.kind == "deterministic"
     assert grader.type_name == "exact"
     assert grader.grader_id == "exact-answer"
 
 
 def test_fingerprint_data_default_has_all_three_options() -> None:
-    data = ExactGrader("exact-answer", ExactOptions()).fingerprint_data()
+    data = fingerprint_data(ExactOptions())
     assert data == {"casefold": False, "collapse_whitespace": False, "strip": True}
 
 
 def test_fingerprint_data_carries_the_values() -> None:
     options = ExactOptions(strip=False, casefold=True, collapse_whitespace=True)
-    data = ExactGrader("g", options).fingerprint_data()
+    data = fingerprint_data(options)
     assert data == {"casefold": True, "collapse_whitespace": True, "strip": False}
-
-
-def test_case_result_is_frozen() -> None:
-    result = CaseResult(score=Fraction(1))
-    assert result.warning is None
-    with pytest.raises(dataclasses.FrozenInstanceError):
-        result.score = Fraction(0)  # type: ignore[misc]
-
-
-def test_graders_registry_has_each_type() -> None:
-    assert dict(GRADERS) == {
-        "contains": ContainsGrader,
-        "exact": ExactGrader,
-        "regex": RegexGrader,
-    }
 
 
 # --- contains ---
@@ -192,7 +177,7 @@ def test_graders_registry_has_each_type() -> None:
 
 def contains(output: str, expected: str, *, casefold: bool = False) -> Fraction:
     options = ContainsOptions(casefold=casefold)
-    return ContainsGrader("has-answer", options).score(case(expected), output).score
+    return ContainsGrader("has-answer", options).scores([(case(expected), output)])[0]
 
 
 def test_golden_9_1_contains_gives_1() -> None:
@@ -231,7 +216,7 @@ def test_contains_casefold_applies_to_both_sides() -> None:
 
 def test_contains_missing_expected_is_a_value_error() -> None:
     with pytest.raises(ValueError, match="'q-001' has no expected value"):
-        ContainsGrader("g", ContainsOptions()).score(case(None), "x")
+        ContainsGrader("g", ContainsOptions()).scores([(case(None), "x")])
 
 
 # The digests come from `printf '%s' '<canonical JSON>' | sha256sum`, not from evalpin.
@@ -248,8 +233,9 @@ def test_contains_from_config_has_the_golden_fingerprint(casefold: bool, digest:
     )
     grader = build_grader(config)
     assert isinstance(grader, ContainsGrader)
-    assert grader.kind == "deterministic"
-    fingerprint = grader_fingerprint(grader.type_name, grader.grader_id, grader.fingerprint_data())
+    fingerprint = grader_fingerprint(
+        grader.type_name, grader.grader_id, fingerprint_data(grader.options)
+    )
     assert fingerprint == f"sha256:{digest}"
 
 
@@ -258,12 +244,12 @@ def test_build_grader_from_config() -> None:
     grader = build_grader(config)
     assert isinstance(grader, ExactGrader)
     assert grader.grader_id == "exact-answer"
-    assert grader.fingerprint_data() == {
+    assert fingerprint_data(grader.options) == {
         "casefold": True,
         "collapse_whitespace": False,
         "strip": True,
     }
-    assert grader.score(case("paris"), " Paris ").score == Fraction(1)
+    assert grader.scores([(case("paris"), " Paris ")]) == [Fraction(1)]
 
 
 @pytest.mark.parametrize("grader_type", ["exact", "contains"])

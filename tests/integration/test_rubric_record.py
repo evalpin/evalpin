@@ -141,7 +141,7 @@ def test_record_makes_all_replies_and_then_all_grades(project: Project, models: 
     assert code == 0, text
     assert models.calls == ["reply 1", "reply 2", "reply 3", "grade 1", "grade 2", "grade 3"]
     assert project.files() == [f"q-{n}{end}" for n in (1, 2, 3) for end in (".json", ".tone.json")]
-    assert "score  qa/tone  1.0000" in text
+    assert "  score    qa/tone  1.0000" in text
     assert "result: exit 0 OK (6 of 6 recordings written, 6 calls, $0.00363)" in text
     code, text = project.run("check")
     assert code == 0, text
@@ -183,7 +183,7 @@ def test_all_makes_each_grade_again_also_for_the_same_reply(
     code, text = project.run("record", "--all")
     assert code == 0, text
     assert len(models.calls) == 6
-    assert "score  qa/tone  0.0000" in text
+    assert "  score    qa/tone  0.0000" in text
 
 
 def test_a_new_reply_that_is_the_same_text_keeps_its_grade(
@@ -247,7 +247,7 @@ def test_paid_answers_with_no_text_do_not_block_the_other_grades(
     models.answers = lambda n: answer if n in bad else GOOD
     code, text = project.run("record")
     assert code == 5, text
-    assert f"warning: qa/q-{bad[0]}.tone: no valid grade: " in text
+    assert f"  warning  qa/q-{bad[0]}.tone: no valid grade: " in text
     assert problem in text
     assert len(models.calls) == 6 + max(bad)  # three in a row stop the run
     models.calls.clear()
@@ -276,9 +276,9 @@ def test_refused_requests_do_not_block_the_other_grades(
     code, text = project.run("record")
     assert code == 5, text
     assert models.calls[6:] == [f"grade {n}" for n in range(1, 7)]
-    assert f"SKIP   qa/q-{bad[0]}.tone  no recording  $0.00" in text
-    assert "STOP " not in text
-    warning = f"warning: qa/q-{bad[0]}.tone: no grade: HTTP 400 from judge: content_filter"
+    assert f"  ! qa/q-{bad[0]}.tone  skipped  $0.00" in text
+    assert "  ✕ qa/" not in text  # no call stopped the run
+    warning = f"  warning  qa/q-{bad[0]}.tone: no grade: HTTP 400 from judge: content_filter"
     assert warning in text
     assert "\x1b" not in text
     assert f"error: {len(bad)} grades have no valid score." in text
@@ -431,7 +431,7 @@ def test_an_answer_with_no_valid_score_does_not_stop_the_other_grades(
     assert code == 5, text
     assert models.calls[3:] == ["grade 1", "grade 2", "grade 3"]
     assert not (project.root / ".evalpin/scores.json").exists()
-    assert "warning: qa/q-1.tone: no valid grade: the answer is not one JSON object" in text
+    assert "  warning  qa/q-1.tone: no valid grade: the answer is not one JSON object" in text
     assert "changed during the run" not in text
     assert (
         "Set response_format in the params of the grader to {type: json_object} if the server knows it, "
@@ -690,7 +690,7 @@ def test_ctrl_c_in_a_call_shows_only_the_cost_of_this_call(
     code, text = project.run("record")
     assert code == 130, text
     spent = re.search(r"calls, \$([\d.]+)\)", text)
-    failed = re.search(r"STOP +qa/q-1\.tone .*\$([\d.]+)", text)
+    failed = re.search(r"✕ qa/q-1\.tone .*\$([\d.]+)", text)
     assert spent is not None, text
     assert failed is not None, text
     replies = 3 * Decimal("0.00011")  # 110 tokens at 1 USD for 1,000,000
@@ -714,7 +714,7 @@ def test_a_new_pass_at_needs_new_scores_and_no_call(project: Project, models: Mo
     """The grades are 5, 4, 3. The mean is 0.75, and with ``pass_at: 4`` it is 2/3."""
     models.answers = lambda n: json.dumps({"score": 6 - n})
     scores = project.root / ".evalpin/scores.json"
-    assert "score  qa/tone  0.7500" in project.run("record")[1]
+    assert "  score    qa/tone  0.7500" in project.run("record")[1]
     before = scores.read_bytes()
     models.calls.clear()
     project.write(CONFIG.replace("polite.}", "polite., pass_at: 4}"))
@@ -723,7 +723,7 @@ def test_a_new_pass_at_needs_new_scores_and_no_call(project: Project, models: Mo
     assert "qa/tone: the file has the scores of a different grader config" in text
     code, text = project.run("record")
     assert code == 0, text
-    assert "score  qa/tone  0.6667" in text
+    assert "  score    qa/tone  0.6667" in text
     assert project.run("check")[0] == 0
     project.write()
     assert project.run("record")[0] == 0

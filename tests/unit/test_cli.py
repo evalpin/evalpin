@@ -673,10 +673,14 @@ def test_lone_surrogate_in_an_error_keeps_the_exit_code(
     assert capsys.readouterr().err == "error: dir/a\\udcffb: bad path.\n"
 
 
-def test_usage_error_text_keeps_a_capital_letter_before_a_capital_letter() -> None:
-    assert cli._lower_first("No such option") == "no such option"
-    assert cli._lower_first("URL is bad") == "URL is bad"
-    assert cli._lower_first("x") == "x"
+@pytest.mark.parametrize(
+    ("text", "shown"),
+    [("No such option", "no such option"), ("URL is bad", "URL is bad"), ("x", "x")],
+)
+def test_usage_error_text_keeps_a_capital_letter_before_a_capital_letter(
+    text: str, shown: str
+) -> None:
+    assert cli._from_click_error(ClickException(text), []).what == shown
 
 
 # ---------------------------------------------------------------- safe streams

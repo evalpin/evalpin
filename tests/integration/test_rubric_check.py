@@ -17,8 +17,8 @@ from evalpin import paths, scorefile
 from evalpin.cli import main
 from evalpin.config import load_project
 from evalpin.messages import ProviderResponse
-from evalpin.recordings import make_recording, write_recording
-from evalpin.run_check import evaluate, prepare, prepare_grades
+from evalpin.recordings import Stale, make_recording, write_recording
+from evalpin.run_check import Evaluation, evaluate, prepare, prepare_grades
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -46,6 +46,10 @@ suites:
         options: {rubric: The answer is polite., scale: 5}
         gate: {min: 0.6}
 """
+
+
+def stale_names(evaluation: Evaluation) -> list[str]:
+    return [x.prepared.label for x in evaluation.recordings if isinstance(x.status, Stale)]
 
 
 def project(root: Path, config: str = CONFIG, cases: int = 2) -> Path:
@@ -163,8 +167,8 @@ def test_a_change_of_the_judge_makes_each_grade_stale_and_no_reply(
     project(tmp_path, CONFIG.replace(old, new))
     code, text = check(config, capsys)
     assert code == 3, text
-    assert "STALE  all 2 grades of qa/tone: request changed" in text
-    stale = {item.label for item, _ in evaluate(load_project(config)).stale}
+    assert "  stale    all 2 grades of qa/tone\n           The request changed." in text
+    stale = set(stale_names(evaluate(load_project(config))))
     assert stale == {"qa/q-1.tone", "qa/q-2.tone"}
 
 
@@ -185,7 +189,7 @@ def test_an_edited_reply_makes_its_grade_stale(tmp_path: Path) -> None:
     loaded = load_project(config)
     case = prepare(loaded)[0]
     write_recording(case.path, make_recording(case.material, response("Go away."), Decimal(0)))
-    assert [item.label for item, _ in evaluate(loaded).stale] == ["qa/q-1.tone"]
+    assert stale_names(evaluate(loaded)) == ["qa/q-1.tone"]
 
 
 def test_the_grade_of_a_removed_case_or_grader_is_an_orphan(
@@ -222,7 +226,7 @@ def test_a_fake_judge_of_a_live_suite_gives_a_notice(
     text = text.replace("        provider: live", "        provider: bot").replace("LIVE", "live")
     config = project(tmp_path, text)
     record(config, [score(5), score(5)])
-    notice = "notice: qa/tone: the judge is a `fake` provider, and not a model"
+    notice = "  notice   qa/tone: the judge is a `fake` provider, and not a model"
     code, output = check(config, capsys)
     assert code == 0, output
     assert notice in output
@@ -318,7 +322,7 @@ def test_a_judge_has_the_step_of_one_point(
     assert code == 1
     assert line in markdown
     assert "changes this score" not in json.dumps(data)
-    assert f"       {line}" in capsys.readouterr().out.splitlines()
+    assert f"    {line}" in capsys.readouterr().out.splitlines()
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
     assert reports(committed)[0] == 1
     assert line in capsys.readouterr().out
@@ -365,7 +369,7 @@ def test_both_reports_show_a_grade_that_is_not_valid_or_not_there(committed: Pat
     assert data["suites"][0]["metrics"][0]["result"] == "skipped"
 
 
-NEXT = "next: Correct the prompt, the model settings, the rubric, or a wrong `expected` text. "
+NEXT = "  next     Correct the prompt, the model settings, the rubric, or a wrong `expected` text. "
 
 
 def test_the_next_step_of_a_judge_that_fails_names_the_rubric(
@@ -385,7 +389,7 @@ def test_the_next_step_names_no_rubric_if_a_different_grader_fails(
     record(config, [score(5), score(5)])
     code, text = check(config, capsys)
     assert code == 1, text
-    assert "next: Correct the prompt, the model settings, or the pattern. " in text
+    assert "  next     Correct the prompt, the model settings, or the pattern. " in text
     assert "rubric" not in text
 
 
@@ -418,9 +422,9 @@ def test_the_next_step_of_a_grade_that_is_not_valid_is_not_only_record(
     record(config, [score(5), answer], finish_reason=finish_reason)
     code, text = check(config, capsys)
     assert code == 3
-    (step,) = [line for line in text.splitlines() if line.startswith("next: ")]
+    (step,) = [line for line in text.splitlines() if line.startswith("  next     ")]
     assert step == (
-        f"next: A grade has no valid score. {first} You can also remove the case, or change the rubric. "
+        f"  next     A grade has no valid score. {first} You can also remove the case, or change the rubric. "
         "Then run `evalpin record`, and commit the files in .evalpin/. "
         "You pay for this grade again, and for each grade of the grader after a changed rubric, "
         "model, or param."
@@ -429,4 +433,6 @@ def test_the_next_step_of_a_grade_that_is_not_valid_is_not_only_record(
     (tmp_path / ".evalpin/recordings/qa/q-2.tone.json").unlink()
     code, text = check(config, capsys)
     assert code == 3
-    assert "next: Run `evalpin record`, then commit the files in .evalpin/." in text.splitlines()
+    assert (
+        "  next     Run `evalpin record`, then commit the files in .evalpin/." in text.splitlines()
+    )

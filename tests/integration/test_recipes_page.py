@@ -99,7 +99,7 @@ def test_the_statements_about_a_new_suite(folder: Path) -> None:
     before = config.read_text(encoding="utf-8")
     config.write_text(before + "          max_drop: 0.1\n", encoding="utf-8", newline="\n")
     start(folder, "evalpin record", 0)
-    warning = "warning: unknown/says-so: no base score; `max_drop` is not checked"
+    warning = "  warning  unknown/says-so: no base score; `max_drop` is not checked"
     assert warning in start(folder, "evalpin check --base-ref main", 0)
 
     prompt = folder / "prompts" / "qa.yaml"
@@ -159,7 +159,7 @@ def test_move_a_test_from_vcrpy(folder: Path) -> None:
     add_the_moved_case(folder, BLOCKS["lines: case"], more)
     output = run(folder, "move")
     assert "(1 of 1 recording written, 1 call, " in output
-    assert re.search(r"PASS +unknown/says-so +1\.0000 ", output)
+    assert re.search(r"✓ unknown/says-so +1\.0000 ", output)
     for grader in ("is-it", "finds-it"):
         assert re.search(rf"unknown/{grader} +1\.0000 ", output)
 
@@ -182,13 +182,13 @@ def test_a_wrong_reply_to_a_moved_case_needs_a_minimum_of_1(folder: Path) -> Non
     before = cases.read_text(encoding="utf-8")
     cases.write_text(before + wrong, encoding="utf-8", newline="\n")
     start(folder, "evalpin record --all", 0)
-    assert re.search(r"PASS +qa/exact-answer +0\.8000 ", start(folder, "evalpin check", 0))
+    assert re.search(r"✓ qa/exact-answer +0\.8000 ", start(folder, "evalpin check", 0))
 
     cases.write_text(before, encoding="utf-8", newline="\n")
     add_the_moved_case(folder, wrong)
     start(folder, "evalpin record --prune", 0)
     output = start(folder, "evalpin check", 1)
-    assert re.search(r"PASS +qa/exact-answer +1\.0000 ", output)
-    assert re.search(r"FAIL +unknown/says-so +0\.0000 ", output)
-    assert 'capital  expected "Rome"  got "Paris"' in output
+    assert re.search(r"✓ qa/exact-answer +1\.0000 ", output)
+    assert re.search(r"✕ unknown/says-so +0\.0000 ", output)
+    assert '"Rome" → "Paris"' in output
     assert "`min: 1.0`" in TEXT[TEXT.index("## Move a test") : TEXT.index("delete the old test")]

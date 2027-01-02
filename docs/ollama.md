@@ -23,12 +23,11 @@ evalpin check                # exit 0
 
 <!-- output: check -->
 ```text
-evalpin check  1 suite, 8 cases, no base branch
+✓ PASS  Every score is high enough.
 
-                                  score   needs   min     max_drop
-PASS   order-number/exact-number  1.0000  0.5000  0.5000  -
+  ✓ order-number/exact-number  1.0000  ━━━━━━━━━━┃━━━━━━━━━  needs 0.5000
 
-notice: no base ref; `max_drop` is not checked
+  notice   no base ref; `max_drop` is not checked
 
 result: exit 0 OK
 ```

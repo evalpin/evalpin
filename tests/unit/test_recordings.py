@@ -636,7 +636,7 @@ def test_huge_float_in_key_material_stays_stale(tmp_path: Path) -> None:
         (Decimal("1.50"), "1.5"),
         (Decimal("1E+2"), "100"),
         (Decimal("0.0000086"), "0.0000086"),
-        (Decimal("10"), "10"),
+        (Decimal(10), "10"),
         (Decimal("1.0"), "1"),
     ],
 )

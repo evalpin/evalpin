@@ -170,12 +170,13 @@ def _holds_base64_of(key: str, text: str) -> bool:
     return False
 
 
-def _parse_json(body: bytes) -> Any:
+def _parse_json(body: bytes) -> object:
     """Parse a body in UTF-8, the only encoding of RFC 8259. ``json.loads`` accepts UTF-16 too.
 
     A UTF-16 text can be longer in UTF-8, so the limit of the body would not limit the recording.
     """
-    return json.loads(body.decode("utf-8-sig"))
+    data: object = json.loads(body.decode("utf-8-sig"))
+    return data
 
 
 class OpenAICompatibleProvider:
@@ -300,7 +301,7 @@ class OpenAICompatibleProvider:
         def work() -> None:
             try:
                 replies.append(self._exchange(client, content, timeout_s))
-            except BaseException as exc:  # the waiting thread raises it
+            except BaseException as exc:  # noqa: BLE001 - the waiting thread raises it
                 errors.append(exc)
 
         worker = threading.Thread(target=work, name="evalpin-http", daemon=True)

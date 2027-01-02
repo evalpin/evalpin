@@ -1,4 +1,4 @@
-"""No part of an API key is visible in the rows of the app, also if a text is cut or wrapped."""
+"""No part of an API key is visible in the output, also if a text is cut or wrapped."""
 
 from __future__ import annotations
 
@@ -15,8 +15,6 @@ import pytest
 from evalpin import baseref, scorefile
 from evalpin.baseref import ChangedRecording
 from evalpin.check_result import (
-    CaseFacts,
-    CaseState,
     CheckResult,
     GradeCause,
     GradeChange,
@@ -32,16 +30,19 @@ from evalpin.check_result import (
     WeakerGate,
     WeakerKind,
 )
-from evalpin.check_styled import terminal_lines
-from evalpin.config import Case, OpenAICompatibleProviderConfig
+from evalpin.check_styled import check_lines
+from evalpin.config import (
+    Case,
+    LlmRubricGraderConfig,
+    LlmRubricOptions,
+    OpenAICompatibleProviderConfig,
+)
 from evalpin.errors import EvalpinError, register_secret
 from evalpin.graders.rubric import LlmRubricGrader
-from evalpin.messages import Message
 from evalpin.recordings import REQUEST_CHANGED
 from evalpin.scoring import GatedMetric, GateUnits, MetricScore
 from evalpin.stale import Change, crop, diff_lines, find_changes
-from evalpin.ui.start import register_keys
-from evalpin.ui.view import View
+from evalpin.styled import NO_LIMIT, Look
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -50,7 +51,7 @@ if TYPE_CHECKING:
     from evalpin.messages import JsonValue
 
 PART: Final = 6  # so many characters of a key in a row are a leak
-WIDTHS: Final = (72, 85, 100)
+WIDTHS: Final = (72, 85, 100, NO_LIMIT)
 DIGITS: Final = "".join(sha256(bytes([n])).hexdigest() for n in range(3))
 KEYS: Final = {size: f"k{DIGITS[: size - 1]}" for size in (30, 60, 164)}
 KEY: Final = KEYS[30]
@@ -82,7 +83,7 @@ def shown(old: Mapping[str, JsonValue], new: Mapping[str, JsonValue]) -> str:
 
 
 def rows(result: CheckResult, width: int) -> str:
-    return re.sub(r"\x1b\[[0-9;]*m", "", "\n".join(terminal_lines(result, width)))
+    return "\n".join(check_lines(result, Look(width)))
 
 
 def stale(old: Mapping[str, JsonValue], new: Mapping[str, JsonValue]) -> CheckResult:
@@ -137,9 +138,14 @@ def test_a_key_in_a_changed_rubric(size: int, width: int) -> None:
     )
 
     def judge(rubric: str) -> dict[str, JsonValue]:
-        grader = LlmRubricGrader(
-            "tone", rubric=rubric, scale=5, provider=provider, model="judge-1", params={}
+        config = LlmRubricGraderConfig(
+            id="tone",
+            type="llm-rubric",
+            provider="acme",
+            model="judge-1",
+            options=LlmRubricOptions(rubric=rubric, scale=5),
         )
+        grader = LlmRubricGrader(config, provider)
         return grader.key_material(grader.messages(CASE, (), "Hello."))
 
     text = "The reply is polite and it does not have this word: "
@@ -219,33 +225,6 @@ def test_a_key_in_a_problem_before_the_screen(
         assert leaks(str(caught.value), KEY) == []
 
 
-@pytest.mark.parametrize(
-    "value", [f"{KEY}\n", f" {KEY}\r\n", f"{KEY[:15]}\n{KEY[15:]}", f"{KEY}\n\n{DIGITS[-40:]}"]
-)
-def test_a_key_with_a_line_break(value: str) -> None:
-    """``record`` refuses it, but it is in the environment, so ``ui`` hides each of its parts."""
-    provider = OpenAICompatibleProviderConfig(
-        type="openai-compatible", base_url="https://api.example.com/v1", api_key_env="A_KEY"
-    )
-    register_keys([provider], {"A_KEY": value})
-    for text in (value, value.strip(), json.dumps({"reply": value})):
-        old, new = material(f"Use {text} a"), material(f"Use {text} b.\n{text}")
-        for width in WIDTHS:
-            result = rows(stale(old, new), width)
-            assert "***" in result
-            for part in value.split():
-                assert leaks(result, part) == []
-
-
-def test_a_key_with_only_spaces_hides_nothing() -> None:
-    provider = OpenAICompatibleProviderConfig(
-        type="openai-compatible", base_url="https://api.example.com/v1", api_key_env="A_KEY"
-    )
-    for value in ("", " ", " \r\n"):
-        register_keys([provider], {"A_KEY": value})
-    assert shown(material("a b"), material("a  c")) == "messages[0].content\na b\na  c"
-
-
 def test_two_keys_in_place_of_each_other_leave_a_visible_change() -> None:
     first, second = KEYS[30], DIGITS[-40:]
     for key in (first, second):
@@ -319,69 +298,3 @@ def test_a_key_in_each_name_and_text_of_a_result(name: str) -> None:
         text = rows(result, width)
         assert "***" in text
         assert leaks(text, KEY) == []
-
-
-# ---------------------------------------------------------------- the rows of ui/view.py
-
-
-def with_cases(result: CheckResult) -> CheckResult:
-    """Return the result with the facts of each case that has a reply, as ``collect`` does."""
-
-    def facts(suite: SuiteResult) -> tuple[CaseFacts, ...]:
-        return tuple(
-            CaseFacts(
-                name,
-                CaseState.FRESH,
-                (Message("system", reply.text), Message("user", reply.input)),
-                reply.expected,
-                reply.text,
-            )
-            for name, reply in suite.replies.items()
-        )
-
-    return replace(result, suites=tuple(replace(x, cases=facts(x)) for x in result.suites))
-
-
-def view_parts(result: CheckResult, width: int) -> list[str]:
-    """Return the text of each part of the app. A key can be divided between two rows of a part."""
-    view = View(result)
-    parts = [[view.head(width)], view.scores(width), view.notes(width), view.all_notes(width)]
-    parts.append(view.next_step(width))
-    for row in (*view.rows(), *view.rows(every=True)):
-        parts += [[view.line(row, width)], view.detail(row, width)]
-    return ["\n".join(row.plain for row in part) for part in parts]
-
-
-@pytest.mark.parametrize("name", with_the_key_as_each_name())
-def test_the_view_hides_a_key_in_each_name_and_text(name: str) -> None:
-    result = with_cases(with_the_key_as_each_name()[name])
-    if name not in ("missing", "differences"):  # they have no case, so the view has no name
-        assert any(leaks(part, KEY) for part in view_parts(result, 210))
-    register_secret(KEY)
-    for width in (24, 34, 60, 100, 210):
-        assert [found for part in view_parts(result, width) if (found := leaks(part, KEY))] == []
-
-
-@pytest.mark.parametrize("key", [*KEYS.values(), *ODD_KEYS.values()])
-def test_the_view_hides_a_key_at_each_place_of_a_diff(key: str) -> None:
-    register_secret(key)
-    for gap in range(0, 201, 7):
-        first, second = (
-            [f"{'= ' * 60}{text}{' =' * 150}" for text in texts]
-            for texts in (
-                (f"{key}{'-' * gap}OLD", f"{key}{'-' * gap}NEW"),
-                (f"OLD{'-' * gap}{key}", f"NEW{'-' * gap}{key}"),
-            )
-        )
-        for old, new in (first, second):
-            for part in view_parts(stale(material(old), material(new)), 60):
-                assert leaks(part, key) == [], gap
-
-
-def test_the_view_shows_that_a_key_replaces_a_key() -> None:
-    first, second = KEYS[30], DIGITS[-40:]
-    for key in (first, second):
-        register_secret(key)
-    view = View(stale(material(f"Use {first}"), material(f"Use {second}")))
-    rows = [row.plain for row in view.detail(view.rows()[1], 60)]
-    assert rows[-3:] == ["messages[0].content", "- Use ***", "+ Use ***"]

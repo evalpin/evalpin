@@ -141,7 +141,7 @@ def test_the_example_of_stale_and_missing(capsys: pytest.CaptureFixture[str]) ->
     assert cli.main(["check"]) == 3
     output = capsys.readouterr().out
     assert BLOCKS["output: stale"] in output
-    assert "not scored: qa." in output
+    assert "qa/exact-answer" not in output  # no score
     assert cli.main(["record"]) == 0
     assert "5 calls" in capsys.readouterr().out
     assert cli.main(["record"]) == 0  # a second run makes no call
@@ -168,7 +168,7 @@ def test_a_recording_with_a_changed_request_is_stale(capsys: pytest.CaptureFixtu
     path.write_text(text.replace("Answer briefly.", "Answer."), encoding="utf-8")
     capsys.readouterr()
     assert cli.main(["check"]) == 3
-    assert "file edited by hand" in capsys.readouterr().out
+    assert "Somebody edited this by hand." in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(

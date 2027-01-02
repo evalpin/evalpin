@@ -31,7 +31,7 @@ installations, but an exact version such as `evalpin==1.2.3` still installs it.
 | `uvx evalpin==1.2.3` or `uv tool install evalpin==1.2.3` in a job | The number, to the new version. |
 | The GitHub Action | The commit SHA after `evalpin/evalpin@`, to the commit of the new version. A yank has no effect on the Action. |
 | The GitHub Action with the input `version` | The commit SHA and the number in `version`. |
-| evalpin on your computer, from `uv` | Run `uv tool install evalpin@latest`. With the terminal app: `uv tool install "evalpin[ui]@latest"`. |
+| evalpin on your computer, from `uv` | Run `uv tool install evalpin@latest`. |
 | evalpin on your computer, from `pipx` | Run `pipx install --force evalpin==1.2.4`. |
 
 This command shows the commit SHA of the version `1.2.4`:

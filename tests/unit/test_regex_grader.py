@@ -15,8 +15,8 @@ import pytest
 from evalpin import regex_process
 from evalpin.config import Case, RegexGraderConfig, RegexOptions, load_project
 from evalpin.errors import ConfigError, UsageError
-from evalpin.graders import build_grader
-from evalpin.scoring import score_metric
+from evalpin.graders.deterministic import DeterministicGrader, build_grader, fingerprint_data
+from evalpin.scoring import MetricScore, metric_score, score_replies
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -47,6 +47,16 @@ SLOW = [
 ]
 
 
+def score_metric(
+    suite: str, grader: DeterministicGrader, cases: list[Case], outputs: dict[str, str]
+) -> MetricScore:
+    """Score each case, in the order of ``cases``."""
+    scores = score_replies(suite, grader, [(case, outputs[case.id]) for case in cases])
+    return metric_score(
+        suite, grader, [(case.id, score) for case, score in zip(cases, scores, strict=True)]
+    )
+
+
 def grader(pattern: str, **options: Any) -> Any:
     chosen = RegexOptions(pattern=pattern, **options)
     return build_grader(RegexGraderConfig(id="g", type="regex", options=chosen))
@@ -57,7 +67,7 @@ def case(number: int = 1) -> Case:
 
 
 def score(pattern: str, reply: str, **options: Any) -> int:
-    value = grader(pattern, **options).score(case(), reply).score
+    value = grader(pattern, **options).scores([(case(), reply)])[0]
     assert value in (Fraction(0), Fraction(1))
     return int(value)
 
@@ -130,9 +140,9 @@ def test_a_metric_starts_one_process_for_all_replies(monkeypatch: pytest.MonkeyP
 
 
 def test_the_fingerprint_has_all_options_and_ignores_the_order_of_the_flags() -> None:
-    first = grader("a", flags=["multiline", "dotall", "dotall"]).fingerprint_data()
+    first = fingerprint_data(grader("a", flags=["multiline", "dotall", "dotall"]).options)
     assert first == {"flags": ["dotall", "multiline"], "mode": "search", "pattern": "a"}
-    assert first == grader("a", flags=["dotall", "multiline"]).fingerprint_data()
+    assert first == fingerprint_data(grader("a", flags=["dotall", "multiline"]).options)
 
 
 # --- the config ---

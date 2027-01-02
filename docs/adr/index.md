@@ -21,7 +21,7 @@ To use evalpin, you do not need these pages. Start with the [README](../../READM
 | [0011](ADR-0011-license-and-contributions.md) | Apache-2.0 and the Developer Certificate of Origin |
 | [0012](ADR-0012-release-and-supply-chain.md) | A tag starts the release, with trusted publishing and attestations |
 | [0013](ADR-0013-documentation-tool.md) | Markdown pages now, a Sphinx site later |
-| [0014](ADR-0014-terminal-app-as-an-extra.md) | A terminal app as the extra `ui`, with Textual |
+| [0014](ADR-0014-terminal-app-as-an-extra.md) | A terminal app as the extra `ui`, with Textual (withdrawn) |
 
 ## How to read a record
 

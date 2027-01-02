@@ -21,10 +21,10 @@ from evalpin.keys import (
     _prepare,
     build_key_material,
     canonical_bytes,
-    normalize_base_url,
     request_key,
 )
 from evalpin.messages import JsonValue, Message
+from evalpin.urls import normalize_base_url
 
 EXAMPLE_A = (
     '{"base_url":"https://api.openai.com/v1","key_version":1,"kind":"completion","messages":'
@@ -151,7 +151,7 @@ def test_normalize_base_url(url: str, expected: str) -> None:
     ],
 )
 def test_normalize_base_url_rejects(url: str) -> None:
-    with pytest.raises(KeyMaterialError):
+    with pytest.raises(ValueError, match=r"^the URL "):
         normalize_base_url(url)
 
 
@@ -462,11 +462,8 @@ def test_canonical_bytes_rejects_nested_nan() -> None:
 
 @pytest.mark.parametrize("url", ["http://[::1", "http://[bad]/"])
 def test_normalize_base_url_rejects_invalid_netloc(url: str) -> None:
-    with pytest.raises(KeyMaterialError) as info:
+    with pytest.raises(ValueError, match=r"^the URL .*\.$"):
         normalize_base_url(url)
-    assert info.value.exit_code == 2
-    assert "base_url" in str(info.value)
-    assert "\n" not in str(info.value)
 
 
 @pytest.mark.parametrize(
@@ -482,9 +479,8 @@ def test_normalize_base_url_rejects_invalid_netloc(url: str) -> None:
     ],
 )
 def test_normalize_base_url_rejects_whitespace_and_control(url: str) -> None:
-    with pytest.raises(KeyMaterialError) as info:
+    with pytest.raises(ValueError, match=r"^the URL "):
         normalize_base_url(url)
-    assert info.value.exit_code == 2
 
 
 def test_too_deep_nesting_is_key_material_error() -> None:

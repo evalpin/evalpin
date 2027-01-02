@@ -7,7 +7,7 @@ the file has only ASCII characters, so no text can end a line or send a command 
 
 import json
 from collections.abc import Mapping, Sequence
-from pathlib import Path
+from dataclasses import asdict
 from typing import Final
 
 import evalpin
@@ -27,6 +27,7 @@ RESULTS: Final = {
     "FAIL": "fail",
     "NOT CHECKED": "not_checked",
     "no gate": "no_gate",
+    "no score": "skipped",
 }
 # Each other reason is the text of an error of the read.
 REASONS: Final = {
@@ -70,24 +71,14 @@ def _to_bytes(code: errors.ExitCode, fields: Mapping[str, _Json]) -> bytes:
 
 
 def _metric(item: GatedMetric | UnscoredMetric) -> _Json:
-    if isinstance(item, UnscoredMetric):
-        grader_id, gate = item.grader_id, item.gate
-        score = base = delta = None
-        word, notes = "skipped", []
-    else:
-        grader_id, gate = item.metric.grader_id, item.metric.gate
-        score, base, delta = item.metric.score_e4, item.base_e4, item.delta_e4
-        word, notes = RESULTS[item.result], report.result_reasons(item)
     return {
-        "id": grader_id,
-        "score_e4": score,
-        "base_score_e4": base,
-        "delta_e4": delta,
-        "gate": None
-        if gate is None
-        else {"min_e4": gate.min_e4, "max_drop_e4": gate.max_drop_e4, "max_e4": gate.max_e4},
-        "result": word,
-        "notes": notes,
+        "id": item.grader_id,
+        "score_e4": item.score_e4,
+        "base_score_e4": item.base_e4,
+        "delta_e4": item.delta_e4,
+        "gate": None if item.gate is None else asdict(item.gate),
+        "result": RESULTS[item.result],
+        "notes": report.result_reasons(item),
     }
 
 
@@ -179,17 +170,3 @@ def render_error(exc: Exception) -> bytes:
     """Return the report of a run that stopped. It has no lists: an empty list is not a result."""
     code, lines = report.error_facts(exc)
     return _to_bytes(code, {"errors": lines})
-
-
-def deliver_error(
-    exc: Exception, path: Path, project: Path, output: int | None = None
-) -> list[str]:
-    """Write the report of a failed run. Return the warnings. A second error never gets out."""
-    try:
-        report.write_file(render_error(exc), path, project, output=output)
-    except errors.UsageError as error:
-        # The first error can be this one. Then the command prints it.
-        return [] if str(error) == str(exc) else [f"warning: {error.what}: {error.why}"]
-    except Exception as bug:
-        return [report.bug_warning(bug)]
-    return []

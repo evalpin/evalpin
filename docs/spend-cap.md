@@ -71,8 +71,10 @@ The second command has a cap that is too low, so it stops with exit 4. The outpu
 <!-- output: plan -->
 ```text
 evalpin record  4 calls
-highest possible cost $0.08079 with no retry, spend cap $0.10
-provider openai: host api.openai.com, key from providers.openai.api_key_env
+  highest possible cost $0.08079 with no retry, spend cap $0.10
+  provider openai: host api.openai.com, key from providers.openai.api_key_env
+
+✓ DONE  The run made no call. This was a dry run. It wrote no file.
 
 result: exit 0 OK (dry run, 4 calls, at most $0.08079 with no retry)
 ```

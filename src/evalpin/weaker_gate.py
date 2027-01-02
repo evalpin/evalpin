@@ -10,6 +10,7 @@ from orphan recordings.
 
 import json
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -41,31 +42,35 @@ def compare(project: Project, commit: baseref.BaseCommit, scores: ScoreFile) -> 
     """
     selected = {files.suite.name: files for files in project.suites}
     names = {suite.name for suite in project.loaded.config.suites}
-    found: list[WeakerGate] = []
-    removed: list[str] = []
+    found: list[WeakerGate | str] = []
     problem: str | None = None
     for name, entry in sorted(scores.suites.items()):
         gated = any(metric.gate is not None for metric in entry.metrics.values())
-        if name in selected:
-            now = {item.id: gate_units(item.gate) for item in selected[name].suite.graders}
-            for grader_id, metric in sorted(entry.metrics.items()):
-                if metric.gate is None:
-                    removed += [] if grader_id in now else [f"{name}/{grader_id}"]
-                elif grader_id not in now:
-                    found.append(WeakerGate(WeakerKind.GRADER, name, grader_id))
-                else:
-                    limits = now[grader_id] or GateUnits()
-                    found += _limits(name, grader_id, metric.gate, limits)
-            if gated:
-                try:
-                    found += _cases(project.loaded.root, commit, selected[name], entry)
-                except BaseRefError as exc:
-                    problem = exc.what
-        elif name not in names and gated:
-            found.append(WeakerGate(WeakerKind.SUITE, name))
-        elif name not in names:
-            removed.append(name)
-    return Comparison(tuple(found), tuple(removed), problem)
+        if name not in names:
+            found.append(WeakerGate(WeakerKind.SUITE, name) if gated else name)
+        if (files := selected.get(name)) is None:
+            continue
+        found += _graders(files, entry)
+        if gated:
+            try:
+                found += _cases(project.loaded.root, commit, files, entry)
+            except BaseRefError as exc:
+                problem = exc.what
+    weaker = tuple(item for item in found if isinstance(item, WeakerGate))
+    return Comparison(weaker, tuple(item for item in found if isinstance(item, str)), problem)
+
+
+def _graders(files: SuiteFiles, entry: SuiteEntry) -> Iterator[WeakerGate | str]:
+    """Yield each weaker limit, and the name of each removed grader that had no gate."""
+    suite = files.suite.name
+    now = {item.id: gate_units(item.gate) or GateUnits() for item in files.suite.graders}
+    for grader_id, metric in sorted(entry.metrics.items()):
+        if metric.gate is not None and grader_id in now:
+            yield from _limits(suite, grader_id, metric.gate, now[grader_id])
+        elif metric.gate is not None:
+            yield WeakerGate(WeakerKind.GRADER, suite, grader_id)
+        elif grader_id not in now:
+            yield f"{suite}/{grader_id}"
 
 
 def _limits(suite: str, grader_id: str, old: GateEntry, new: GateUnits) -> list[WeakerGate]:

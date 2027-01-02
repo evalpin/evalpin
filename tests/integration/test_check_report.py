@@ -15,6 +15,7 @@ import pytest
 from markdown_it import MarkdownIt
 
 from evalpin import cli, report
+from evalpin.report_files import ReportFiles
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -240,10 +241,15 @@ def below_min(repo: Path) -> None:
     assert evalpin(repo, "record").returncode == 0
 
 
-@pytest.mark.parametrize("name", ["render", "deliver"])
+@pytest.mark.parametrize(
+    ("owner", "name"),
+    [(report, "render"), (ReportFiles, "write_markdown")],
+    ids=["render", "write"],
+)
 def test_bug_in_the_report_keeps_the_exit_code_of_the_gate(
     repo: Path,
     tmp_path: Path,
+    owner: object,
     name: str,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -252,7 +258,7 @@ def test_bug_in_the_report_keeps_the_exit_code_of_the_gate(
         raise TypeError("boom")
 
     below_min(repo)
-    monkeypatch.setattr(report, name, broken)
+    monkeypatch.setattr(owner, name, broken)
     argv = ["check", "--config", str(repo / "evalpin.yaml"), "--report-md", str(tmp_path / "r.md")]
     assert cli.main(argv) == 1
     lines = capsys.readouterr().out.splitlines()
@@ -269,6 +275,7 @@ def test_bug_in_the_error_report_keeps_the_exit_code(
         raise TypeError("boom")
 
     monkeypatch.setattr(report, "render_error", broken)
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(repo / "summary.md"))
     config = str(repo / "evalpin.yaml")
     assert cli.main(["check", "--config", config, "--suite", "nope"]) == 2
     captured = capsys.readouterr()

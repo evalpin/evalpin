@@ -115,16 +115,22 @@ evalpin check                # exit 1
 ```
 
 `record` gets the three replies, and then it asks the judge for three grades. `check` fails here on purpose, because
-the gate wants 0.8. It shows a maximum of 5 grades, with the lowest ones first. In a terminal, the same lines have
-colors and a different layout:
+the gate wants 0.8. It shows the grades with the lowest ones first:
 
 <!-- output: check -->
 ```text
-FAIL   support/next-step  0.5000  0.8000  0.8000  -
-       below min: 0.5000 < 0.8000
-       2 of 3 grades are below the best score:
-         late     1/3  "It does not answer the question."  got "Thank you for your message."
-         invoice  2/3  "It answers, but it names no next step."  got "The invoice is in your account."
+✕ FAIL  support has the score 0.5000. It needs 0.8000 or more.
+
+  ✕ support/next-step  0.5000  ━━━━━━━━━━──────┃───  needs 0.8000
+    min 0.8000, no base branch
+
+  2 low grades
+    support/late.next-step  1/3
+      reason  "It does not answer the question."
+      reply   "Thank you for your message."
+    support/invoice.next-step  2/3
+      reason  "It answers, but it names no next step."
+      reply   "The invoice is in your account."
 ```
 
 The complete answer of the judge for the case `late` is in `.evalpin/recordings/support/late.next-step.json`, in
@@ -235,12 +241,16 @@ evalpin check                # exit 1
 
 <!-- output: judge -->
 ```text
-FAIL   bad/next-step   0.3333  -       -       -         0.0000
-       above max: 0.3333 > 0.0000
-       1 of 3 grades is at pass_at or above:
-         late  3/3 (pass_at 3)  "It answers, and it names the next step."  got "We are happy to help."
+✕ FAIL  bad has the score 0.3333. It must be 0.0000 or less.
 
-PASS   good/next-step  1.0000  1.0000  1.0000  -         -
+  ✕ bad/next-step   0.3333  ━━━━━━━─────────────  max 0.0000
+    max 0.0000, no base branch
+  ✓ good/next-step  1.0000  ━━━━━━━━━━━━━━━━━━━┃  needs 1.0000
+
+  1 high grade
+    bad/late.next-step  3/3 (pass_at 3)
+      reason  "It answers, and it names the next step."
+      reply   "We are happy to help."
 ```
 
 - **The suite `bad` fails:** the judge gave a bad reply a grade of `pass_at` or more, so this grade is too high.
@@ -283,9 +293,11 @@ evalpin record               # exit 0
 
 <!-- output: stale -->
 ```text
-STALE  all 3 grades of support/next-step: request changed (- in the recording, + now)
-       messages[0].content changed
-       + A greeting is not an answer.
+  stale    all 3 grades of support/next-step
+           The request changed. - is in the recording, + is now.
+
+           messages[0].content
+           + A greeting is not an answer.
 ```
 
 `record` keeps the replies, because only the judge changed. It makes only the three grades again.

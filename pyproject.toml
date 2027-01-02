@@ -38,12 +38,6 @@ dependencies = [
   "typer>=0.29.3,<0.30",  # cli.py imports a private module of typer
 ]
 
-[project.optional-dependencies]
-# Only src/evalpin/ui/screen.py imports it. ui/start.py has the same range.
-ui = [
-  "textual>=8.2.8,<9",
-]
-
 [project.scripts]
 evalpin = "evalpin.__main__:main"
 
@@ -116,11 +110,30 @@ src = ["src", "tests"]
 select = [
   "E", "W", "F", "I", "UP", "B", "SIM", "C4", "PT", "S", "N", "A", "ARG",
   "PTH", "T20", "DTZ", "TRY", "RET", "PERF", "TC", "TID", "RUF",
+  # These find what generated code often has: long functions, deep blocks, a catch for each error,
+  # commented code, `Any`, flags with no name in a call, and access to private parts.
+  "C90", "ANN", "BLE", "ERA", "FBT", "FURB", "ISC", "PGH", "PIE", "PL", "PLR1702", "SLF",
 ]
+preview = true
+explicit-preview-rules = true # only PLR1702
 ignore = [
   "E501",   # the formatter owns the line length
   "TRY003", # long messages in exceptions are fine
+  "FURB167", # `re.S` is clear
+  "PLC0415", # an import in a function keeps `evalpin --help` fast, and `check` away from the network
+  "PLR2004", # a number such as 200 for an HTTP status is clear
 ]
+
+# A function above these limits must become two functions. Do not raise a limit.
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.pylint]
+max-args = 10 # all with names
+max-branches = 10
+max-nested-blocks = 4
+max-returns = 10
+max-statements = 40
 
 # Network and process modules are banned in the package, because check must not use the network.
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
@@ -134,8 +147,24 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = [
+  "ANN401", # a fake can take each argument
+  "C90", "PLR", # a test can tell a long story
+  "ERA001", # a drawing of an expected text
+  "FBT",    # a parameter of a test has a name
+  "ISC004", # a list of long lines
+  "SLF001", # a test can look at a private part
   "S101",   # pytest uses assert
   "TID251", # the ban is for the package: tests need socket (socket-block fixture) and subprocess (end-to-end runs)
+]
+"scripts/**" = [
+  "ANN401", # the vectors have all types of JSON
+]
+"src/evalpin/cli.py" = [
+  "FBT", # Typer makes the flags from these parameters
+]
+"src/evalpin/render.py" = [
+  "ANN401", # the interface of Jinja
+  "SLF001", # its classes hide a value from a template, and only this file reads it
 ]
 "src/evalpin/providers/openai_compat.py" = [
   "TID251", # the one place that may import httpx
@@ -152,18 +181,12 @@ ignore = [
 python_version = "3.12"
 strict = true
 warn_unreachable = true
-enable_error_code = ["ignore-without-code", "redundant-expr", "truthy-bool"]
+enable_error_code = [
+  "deprecated", "exhaustive-match", "ignore-without-code", "possibly-undefined", "redundant-expr",
+  "redundant-self", "truthy-bool", "truthy-iterable",
+]
 files = ["src", "tests"]
 plugins = ["pydantic.mypy"]
-
-# The extra `ui` is not in the normal jobs. The job `ui` in ci.yml has it, and there mypy reads its types.
-[[tool.mypy.overrides]]
-module = ["textual.*"]
-ignore_missing_imports = true
-
-[[tool.mypy.overrides]]
-module = ["evalpin.ui.screen"]
-disallow_subclassing_any = false
 
 # ---------------------------------------------------------------- pytest
 [tool.pytest.ini_options]
@@ -177,8 +200,7 @@ filterwarnings = ["error"]
 [tool.coverage.run]
 branch = true
 source = ["evalpin"]
-# The job of the coverage limit does not have Textual, so it cannot import the screen.
-omit = ["*/evalpin/__main__.py", "*/evalpin/ui/screen.py"]
+omit = ["*/evalpin/__main__.py"]
 
 [tool.coverage.report]
 # With no precision, 89.5 becomes 90 before the comparison, and the gate passes.
@@ -205,7 +227,7 @@ only_mutate = [
   "src/evalpin/ledger.py", "src/evalpin/messages.py", "src/evalpin/recordings.py",
   "src/evalpin/render.py", "src/evalpin/run_check.py", "src/evalpin/run_record.py",
   "src/evalpin/scorefile.py", "src/evalpin/scoring.py", "src/evalpin/stale.py",
-  "src/evalpin/strict_json.py", "src/evalpin/urls.py", "src/evalpin/weaker_gate.py",
+  "src/evalpin/strict_json.py", "src/evalpin/strict_yaml.py", "src/evalpin/urls.py", "src/evalpin/weaker_gate.py",
 ]
 also_copy = ["examples", "docs", "README.md"]
 # "string.wrap" already changes each text.

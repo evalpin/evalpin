@@ -41,7 +41,7 @@ from evalpin.providers import (
     UnexpectedRedirect,
 )
 from evalpin.providers.openai_compat import OpenAICompatibleProvider
-from evalpin.record_text import RecordOutput
+from evalpin.record_styled import RecordOutput
 from evalpin.recordings import read_recording
 from evalpin.run_record import _failed_attempt_cost, run_record
 
@@ -178,7 +178,7 @@ def test_live_max_cost_usd_alone_is_enough_to_run(
     lines: list[str] = []
     result = go(config, lines)
     assert result == "result: exit 0 OK (1 of 1 recording written, 1 call, $0.00015)"
-    assert lines[1] == "highest possible cost $0.0003948 with no retry, spend cap $0.01"
+    assert lines[1] == "  highest possible cost $0.0003948 with no retry, spend cap $0.01"
     assert len(fake_openai_server.requests) == 1
 
 
@@ -189,7 +189,7 @@ def test_max_cost_flag_wins_over_the_config(
     lines: list[str] = []
     with pytest.raises(BudgetExceeded):
         go(config, lines, max_cost=D("0.0001"))
-    assert "highest possible cost $0.0003948 with no retry, spend cap $0.0001" in lines
+    assert "  highest possible cost $0.0003948 with no retry, spend cap $0.0001" in lines
     assert fake_openai_server.requests == []
 
 
@@ -204,7 +204,7 @@ def test_estimate_above_the_cap_stops_before_any_request(
     assert exc_info.value.exit_code == 4
     assert exc_info.value.what == "the worst-case estimate is above the spend cap"
     assert exc_info.value.fix == "Raise --max-cost or record fewer suites."
-    assert "highest possible cost $0.01974 with no retry, spend cap $0.019" in lines
+    assert "  highest possible cost $0.01974 with no retry, spend cap $0.019" in lines
     assert lines[-1] == (
         "result: exit 4 BUDGET_EXCEEDED (0 of 50 recordings written, 0 calls, $0.00)"
     )
@@ -219,11 +219,11 @@ def test_estimate_within_the_cap_runs_all_calls(
     fake_openai_server.enqueue(*[_reply(usage=False)] * 50)
     lines: list[str] = []
     result = go(config, lines, max_cost=D("0.02"))
-    assert "highest possible cost $0.01974 with no retry, spend cap $0.02" in lines
+    assert "  highest possible cost $0.01974 with no retry, spend cap $0.02" in lines
     assert ", 50 calls, " in result
     assert result.endswith(", $0.01974)")
     assert len(fake_openai_server.requests) == 50
-    assert "total  50 of 50 recordings  no usage  $0.01974" in lines
+    assert "  ✓ s1  50 of 50 recordings  no usage  $0.01974" in lines
 
 
 def test_estimate_equal_to_the_cap_is_within(
@@ -254,7 +254,7 @@ def test_a_timeout_costs_the_worst_case_of_the_attempt(
         go(config, lines)
     assert exc_info.value.exit_code == 5
     assert isinstance(exc_info.value.cause, RequestTimeout)
-    assert "STOP   s1/c001  no recording  $0.0003948" in lines
+    assert "  ✕ s1/c001  no recording  $0.0003948" in lines
     assert lines[-1] == (
         "result: exit 5 PROVIDER_ERROR (0 of 1 recording written, 1 call, $0.0003948)"
     )
@@ -304,8 +304,8 @@ def test_replies_without_usage_cost_the_worst_case(
     assert len(fake_openai_server.requests) == 126
     written = [p for p in recordings(tmp_path) if p.name != "scores.json"]
     assert len(written) == 126
-    assert lines[2].startswith("provider llm: host 127.0.0.1")
-    assert "DONE   s1/c001  no usage  $0.0003948" in lines
+    assert lines[2].startswith("  provider llm: host 127.0.0.1")
+    assert "  ✓ s1/c001  no usage  $0.0003948" in lines
     for path in written:
         assert read_recording(path).cost_usd == WORST
 
@@ -341,7 +341,7 @@ def test_the_loop_stops_when_a_real_cost_is_above_the_estimate(
     assert len(fake_openai_server.requests) == 2
     assert len(recordings(tmp_path)) == 2
     assert lines[-3:] == [
-        "total  2 of 3 recordings  10000 in, 600 out  $0.0013",
+        "  ◷ s1  2 of 3 recordings  10000 in, 600 out  $0.0013",
         "",
         "result: exit 4 BUDGET_EXCEEDED (2 of 3 recordings written, 2 calls, $0.0013)",
     ]
@@ -370,7 +370,7 @@ def test_a_cap_of_29_digits_runs(tmp_path: Path, fake_openai_server: FakeOpenAIS
     fake_openai_server.enqueue(_reply())
     lines: list[str] = []
     assert ", 1 call, " in go(config, lines)
-    assert lines[1] == f"highest possible cost $0.0003948 with no retry, spend cap ${'9' * 29}.00"
+    assert lines[1] == f"  highest possible cost $0.0003948 with no retry, spend cap ${'9' * 29}.00"
 
 
 @pytest.mark.parametrize(
@@ -477,8 +477,8 @@ def test_usage_sets_the_cost_and_maps_prompt_tokens_to_input(
     assert recording.cost_usd == D("0.00015")
     assert recording.usage is not None
     assert (recording.usage.input_tokens, recording.usage.output_tokens) == (1000, 100)
-    assert "DONE   s1/c001  1000 in, 100 out  $0.00015" in lines
-    assert "total  1 of 1 recording  1000 in, 100 out  $0.00015" in lines
+    assert "  ✓ s1/c001  1000 in, 100 out  $0.00015" in lines
+    assert "  ✓ s1  1 of 1 recording  1000 in, 100 out  $0.00015" in lines
 
 
 # 6
@@ -495,9 +495,10 @@ def test_http_500_keeps_the_first_recording_and_the_next_run_records_the_rest(
     assert isinstance(exc_info.value.cause, ServerError)
     assert [p.name for p in recordings(tmp_path)] == ["c001.json"]
     # 0.00015 for the first call + 0.0003948 worst case for the 500
+    assert "  ✕ s1/c002  no recording  $0.0003948" in lines
     assert lines[-4:] == [
-        "STOP   s1/c002  no recording  $0.0003948",
-        "total  1 of 2 recordings  1000 in, 100 out  $0.0005448",
+        "  ✕ s1  1 of 2 recordings  1000 in, 100 out  $0.0005448",
+        "    s1/c002 has no recording. The total has $0.0003948 for this case.",
         "",
         "result: exit 5 PROVIDER_ERROR (1 of 2 recordings written, 2 calls, $0.0005448)",
     ]
@@ -828,11 +829,11 @@ def test_the_provider_line_comes_before_the_first_progress_line(
     lines: list[str] = []
     go(config, lines, max_cost=D("0.01"))
     assert lines[0] == "evalpin record  2 calls"
-    assert lines[1].startswith("highest possible cost ")
-    assert lines[2] == "provider llm: host 127.0.0.1, key from providers.llm.api_key_env"
+    assert lines[1].startswith("  highest possible cost ")
+    assert lines[2] == "  provider llm: host 127.0.0.1, key from providers.llm.api_key_env"
     assert lines[3] == ""
-    assert lines[4].startswith("DONE   s1/c001  ")
-    assert sum(line.startswith("provider ") for line in lines) == 1
+    assert lines[4].startswith("  ✓ s1/c001  ")
+    assert sum(line.startswith("  provider ") for line in lines) == 1
     assert KEY not in "\n".join(lines)
 
 

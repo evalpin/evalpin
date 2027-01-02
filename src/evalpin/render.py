@@ -15,9 +15,10 @@ from jinja2 import StrictUndefined
 from jinja2.runtime import Context
 from jinja2.sandbox import ImmutableSandboxedEnvironment
 
-from evalpin.config import MIB, SuiteFiles, _quote
+from evalpin.config import SuiteFiles
 from evalpin.errors import ConfigError, ConfigIssue
 from evalpin.messages import Message
+from evalpin.text import MIB, first_names, quote
 
 MAX_MESSAGES_BYTES: Final = MIB  # all messages of one case
 _MAX_NAMES: Final = 3  # names of cases in one error
@@ -31,22 +32,22 @@ def _check_printable(value: object) -> object:
     The repr of a Python object (a generator, a bound method) holds a memory address. The
     address would change the rendered text, and so the request key, on every run.
     """
-    if isinstance(value, float) and not math.isfinite(value):
-        message = (
-            f"the template prints a number that is not finite ({value}); write a finite number"
-        )
-        raise ValueError(message)
-    if value is None or isinstance(value, bool | int | float | str | jinja2.Undefined):
-        return value
-    if isinstance(value, list | tuple):
-        for item in value:
-            _check_printable(item)
-        return value
-    if isinstance(value, dict):
-        for key, item in value.items():
-            _check_printable(key)
-            _check_printable(item)
-        return value
+    match value:
+        case float() if not math.isfinite(value):
+            problem = f"the template prints a number that is not finite ({value})"
+            message = f"{problem}; write a finite number"
+            raise ValueError(message)
+        case None | bool() | int() | float() | str() | jinja2.Undefined():
+            return value
+        case list() | tuple():
+            for item in value:
+                _check_printable(item)
+            return value
+        case dict():
+            _check_printable([*value.keys(), *value.values()])
+            return value
+        case _:
+            pass
     raise TypeError(_not_printable(value))
 
 
@@ -194,61 +195,55 @@ def normalize(text: str) -> str:
 def _case_problem(ids: list[str], problem: str, hint: str) -> str:
     """Return the text of one problem of these cases. ``hint`` has ``{}`` for the cases."""
     if len(ids) == 1:
-        return f"case {_quote(ids[0])}: {problem}. {hint.format('the case')}"
-    names = ", ".join(map(_quote, ids[:_MAX_NAMES]))
-    more = len(ids) - _MAX_NAMES
-    if more > 0:
-        names += f" and {more} more"
+        return f"case {quote(ids[0])}: {problem}. {hint.format('the case')}"
+    names = first_names([quote(name) for name in ids], _MAX_NAMES)
     return f"{len(ids)} cases ({names}): {problem}. {hint.format('each case')}"
+
+
+def _render_problem(exc: Exception) -> tuple[str, str]:
+    """Return the problem of a failed render, and the hint for ``_case_problem``."""
+    if not isinstance(exc, jinja2.UndefinedError):
+        return f"the template failed: {_reason(exc)}", "Correct the template."
+    detail = _one_line(exc.message or "")
+    if detail.endswith(" is undefined"):
+        return detail, 'Add the variable to the "vars" of {}, or remove it from the template.'
+    return detail, "Check the vars of {} and the template."
 
 
 def render_suite(
     env: ImmutableSandboxedEnvironment, files: SuiteFiles
 ) -> tuple[tuple[Message, ...], ...]:
     """Render every message of the prompt for every case. Raise ``ConfigError`` on any problem."""
-    file = files.prompt_display
+    prompt = files.prompt.messages
     templates: list[jinja2.Template] = []
-    syntax_issues: list[ConfigIssue] = []
-    for i, prompt_message in enumerate(files.prompt.messages):
-        path = f"messages[{i}].content"
+    issues: list[ConfigIssue] = []
+    for i, message in enumerate(prompt):
         try:
-            templates.append(env.from_string(prompt_message.content))
-        except jinja2.TemplateSyntaxError as exc:
-            problem = (
-                f"template syntax error: {_one_line(exc.message or '')} "
-                f"(line {exc.lineno} of the content). Correct the template."
+            templates.append(env.from_string(message.content))
+        except Exception as exc:  # noqa: BLE001 - wrap every render call
+            if isinstance(exc, jinja2.TemplateSyntaxError):
+                where = f"(line {exc.lineno} of the content)"
+                problem = f"template syntax error: {_one_line(exc.message or '')} {where}"
+            else:
+                problem = f"the template cannot be compiled: {_reason(exc)}"
+            path = f"messages[{i}].content"
+            issues.append(
+                ConfigIssue(files.prompt_display, path, f"{problem}. Correct the template.")
             )
-            syntax_issues.append(ConfigIssue(file=file, path=path, problem=problem))
-        except Exception as exc:  # wrap every render call
-            problem = f"the template cannot be compiled: {_reason(exc)}. Correct the template."
-            syntax_issues.append(ConfigIssue(file=file, path=path, problem=problem))
-    if syntax_issues:
-        raise ConfigError(syntax_issues)
-
+    if issues:
+        raise ConfigError(issues)
     # A wrong name in the template is an error in each case, so one cause gives one issue.
     failed: dict[tuple[str, str, str], list[str]] = {}
     rendered: list[tuple[Message, ...]] = []
     for case in files.cases:
         messages: list[Message] = []
-        for i, (prompt_message, template) in enumerate(
-            zip(files.prompt.messages, templates, strict=True)
-        ):
-            path = f"messages[{i}].content"
+        for i, template in enumerate(templates):
             try:
                 text = normalize(template.render(dict(case.vars)))
-            except jinja2.UndefinedError as exc:
-                detail = _one_line(exc.message or "")
-                if detail.endswith(" is undefined"):
-                    hint = 'Add the variable to the "vars" of {}, or remove it from the template.'
-                else:
-                    hint = "Check the vars of {} and the template."
-                failed.setdefault((path, detail, hint), []).append(case.id)
-                continue
-            except Exception as exc:  # wrap every render call
-                problem = f"the template failed: {_reason(exc)}"
-                failed.setdefault((path, problem, "Correct the template."), []).append(case.id)
-                continue
-            messages.append(Message(role=prompt_message.role, content=text))
+                messages.append(Message(prompt[i].role, text))
+            except Exception as exc:  # noqa: BLE001 - wrap every render call
+                problem, hint = _render_problem(exc)
+                failed.setdefault((f"messages[{i}].content", problem, hint), []).append(case.id)
         size = sum(len(message.content.encode("utf-8", "surrogatepass")) for message in messages)
         if size > MAX_MESSAGES_BYTES:
             problem = f"the messages are larger than {MAX_MESSAGES_BYTES // MIB} MiB"
@@ -258,7 +253,7 @@ def render_suite(
     if failed:
         raise ConfigError(
             [
-                ConfigIssue(file=file, path=path, problem=_case_problem(ids, problem, hint))
+                ConfigIssue(files.prompt_display, path, _case_problem(ids, problem, hint))
                 for (path, problem, hint), ids in failed.items()
             ]
         )

@@ -14,7 +14,7 @@ from pydantic import ValidationError
 
 import evalpin
 from evalpin.config import Case, ExactGraderConfig, Gate
-from evalpin.graders import build_grader
+from evalpin.graders.deterministic import DeterministicGrader, build_grader
 from evalpin.paths import SCORE_FILE, score_file_path
 from evalpin.scorefile import (
     FORMAT_VERSION,
@@ -25,7 +25,6 @@ from evalpin.scorefile import (
     ScoreFileError,
     ScoreFileVersionError,
     SuiteEntry,
-    compared_fields,
     differences,
     from_metrics,
     read_score_file,
@@ -33,7 +32,7 @@ from evalpin.scorefile import (
     updated,
     write_if_changed,
 )
-from evalpin.scoring import GateUnits, MetricScore, gate_units, score_metric
+from evalpin.scoring import GateUnits, MetricScore, gate_units, metric_score, score_replies
 
 # Digest of the default exact grader with id "exact-answer" (printf | sha256sum, see test_keys.py).
 FP_A = "sha256:21468f42b541ae9167c3db020e66b704e5da96f646e60e2fba9c7deb902bd710"
@@ -61,6 +60,16 @@ GOLDEN_BYTES = (
     b"  }\n"
     b"}\n"
 )
+
+
+def score_metric(
+    suite: str, grader: DeterministicGrader, cases: list[Case], outputs: dict[str, str]
+) -> MetricScore:
+    """Score each case, in the order of ``cases``."""
+    scores = score_replies(suite, grader, [(case, outputs[case.id]) for case in cases])
+    return metric_score(
+        suite, grader, [(case.id, score) for case, score in zip(cases, scores, strict=True)]
+    )
 
 
 class NetworkBlockedError(RuntimeError):
@@ -506,7 +515,7 @@ def test_updated_adds_a_new_suite() -> None:
 def test_compared_fields_ignore_the_version() -> None:
     one = file_of({"qa": suite(g=metric())}, version="0.1.0")
     two = file_of({"qa": suite(g=metric())}, version="9.9.9")
-    assert compared_fields(one) == compared_fields(two)
+    assert one.suites == two.suites
 
 
 @pytest.mark.parametrize(
@@ -523,13 +532,13 @@ def test_compared_fields_ignore_the_version() -> None:
 )
 def test_compared_fields_see_every_other_field(other: ScoreFile) -> None:
     base = file_of({"qa": suite(g=metric())})
-    assert compared_fields(base) != compared_fields(other)
+    assert base.suites != other.suites
 
 
 def test_compared_fields_tell_a_missing_gate_from_gate_zero() -> None:
     none_gate = file_of({"qa": suite(g=metric(gate=None))})
     zero_gate = file_of({"qa": suite(g=metric(gate=GateEntry(min_e4=0)))})
-    assert compared_fields(none_gate) != compared_fields(zero_gate)
+    assert none_gate.suites != zero_gate.suites
 
 
 def test_differences_equal_is_empty() -> None:

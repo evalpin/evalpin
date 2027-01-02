@@ -17,9 +17,8 @@ from pathlib import Path
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
-from pydantic import ValidationError
 
-from evalpin import keys, urls
+from evalpin import urls
 from evalpin.config import (
     ExactGraderConfig,
     Gate,
@@ -27,7 +26,7 @@ from evalpin.config import (
     load_project,
     load_prompt,
 )
-from evalpin.errors import ConfigError, KeyMaterialError
+from evalpin.errors import ConfigError
 from evalpin.scoring import GateUnits, gate_units
 
 CONTROL = re.compile("[\x00-\x1f\x7f\x85\u2028\u2029]")
@@ -674,7 +673,7 @@ def test_b_cases_line_unknown_key_with_newline(tmp_path: Path) -> None:
     path = tmp_path / "c.jsonl"
     path.write_text('{"id": "q-001", "vars": {}, "k\\nx": 1}\n', encoding="utf-8")
     with pytest.raises(ConfigError) as exc_info:
-        load_cases(path, "cases/c.jsonl", require_expected=False)
+        load_cases(path, "cases/c.jsonl")
     assert checked_lines(exc_info.value) == [
         "error: cases/c.jsonl: line 1: k\\nx: Extra inputs are not permitted"
     ]
@@ -826,15 +825,12 @@ NORMALIZED = [
 @pytest.mark.parametrize(("url", "expected"), NORMALIZED)
 def test_c2_normalize_base_url_in_urls_and_in_keys(url: str, expected: str) -> None:
     assert urls.normalize_base_url(url) == expected
-    assert keys.normalize_base_url(url) == expected
 
 
 @pytest.mark.parametrize(("url", "_problem"), URL_PROBLEMS)
 def test_c2_normalize_base_url_rejects_bad_urls(url: str, _problem: str) -> None:
     with pytest.raises(ValueError, match=r"."):
         urls.normalize_base_url(url)
-    with pytest.raises(KeyMaterialError):
-        keys.normalize_base_url(url)
 
 
 def test_c2_urls_module_imports_nothing_from_evalpin() -> None:
@@ -931,7 +927,7 @@ FIELDS = [("prompt", PROMPT_LINE), ("cases", CASES_LINE)]
 
 
 def with_path(field_line: str, value: str) -> str:
-    field = field_line.split(":")[0].strip()
+    field = field_line.split(":", maxsplit=1)[0].strip()
     assert field_line in BASE
     return BASE.replace(field_line, f"    {field}: {json.dumps(value)}\n")
 
@@ -1034,14 +1030,15 @@ def test_c4_symlink_that_stays_inside_is_allowed(tmp_path: Path) -> None:
 def test_c4_a_path_that_cannot_be_resolved_is_not_inside(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: type[Exception]
 ) -> None:
-    loaded = load_project(write_project(tmp_path, BASE)).loaded
-    assert loaded.inside("prompts/p.yaml")
+    path = write_project(tmp_path, BASE)
+    load_project(path)
 
     def broken(_path: Path, **_options: object) -> Path:
         raise error
 
     monkeypatch.setattr(Path, "resolve", broken)
-    assert not loaded.inside("prompts/p.yaml")
+    with pytest.raises(ConfigError, match="leaves the config directory"):
+        load_project(path)
 
 
 def test_c4_resolve_still_returns_root_joined_with_relative(tmp_path: Path) -> None:
@@ -1153,13 +1150,6 @@ def test_c6_more_than_four_decimal_places(tmp_path: Path, field: str, value: str
     assert project_lines(config_path) == [
         f"error: {config_path.as_posix()}: suites[0].graders[0].gate.{field}: use at most 4 decimal places."
     ]
-
-
-@pytest.mark.parametrize("value", [0.12345, 1e-05, 0.00015, 0.30000000000000004])
-def test_c6_the_gate_model_refuses_the_value_without_the_loader(value: float) -> None:
-    for gate in ({"min": value}, {"max_drop": value}):
-        with pytest.raises(ValidationError, match="use at most 4 decimal places"):
-            Gate.model_validate(gate)
 
 
 @given(st.integers(min_value=0, max_value=10000))

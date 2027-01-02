@@ -69,6 +69,12 @@ KEPT = {"one/a.json", "one/b.json", "two/a.json"}
 ORPHANS = {"one/c.json", "two/b.json", "old/a.json", "old/b.json"}
 
 
+def listed(out: str, tag: str) -> list[str]:
+    """Return the names in the block with this tag."""
+    block = out.partition(f"\n  {tag:7}  ")[2].partition("\n\n")[0]
+    return [line.strip() for line in block.splitlines()]
+
+
 def test_it_deletes_exactly_the_orphans_and_prints_their_paths(
     project: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -76,17 +82,17 @@ def test_it_deletes_exactly_the_orphans_and_prints_their_paths(
     assert files(project) == KEPT
     assert (project / DATA / "old").is_dir()  # a folder stays
     out = capsys.readouterr().out
-    assert [line for line in out.splitlines() if "DELETE" in line] == [
-        f"DELETE {DATA}/one/c.json",
-        f"DELETE {DATA}/two/b.json",
-        f"DELETE {DATA}/old/a.json",
-        f"DELETE {DATA}/old/b.json",
+    assert listed(out, "deleted") == [
+        f"{DATA}/one/c.json",
+        f"{DATA}/two/b.json",
+        f"{DATA}/old/a.json",
+        f"{DATA}/old/b.json",
     ]
-    assert "next: Run `evalpin check`, then commit" in out
+    assert "  next     Run `evalpin check`, then commit" in out
     assert cli.main(["check"]) == 0
     assert "orphan" not in capsys.readouterr().out
     assert cli.main(["record", "--prune"]) == 0  # with an empty folder
-    assert "DELETE" not in capsys.readouterr().out
+    assert "  deleted  " not in capsys.readouterr().out
     assert files(project) == KEPT
 
 
@@ -101,10 +107,8 @@ def test_a_dry_run_prints_the_paths_and_deletes_nothing(
     assert cli.main(["record", "--prune", "--dry-run"]) == 0
     assert files(project) == KEPT | ORPHANS
     out = capsys.readouterr().out
-    assert {line for line in out.splitlines() if "ORPHAN" in line} == {
-        f"ORPHAN {DATA}/{name}" for name in ORPHANS
-    }
-    assert "DELETE" not in out
+    assert set(listed(out, "orphan")) == {f"{DATA}/{name}" for name in ORPHANS}
+    assert "deleted" not in out
 
 
 def test_with_a_suite_only_its_folder_counts(project: Path) -> None:
@@ -151,15 +155,15 @@ def test_a_file_that_is_not_a_recording_stays_with_a_warning(
     assert files(project) == KEPT | {f"one/{name}" for name in stay} | {"Big/a.json"}
     assert (project / ".evalpin/.scores.json.0123456789abcdef.tmp").exists()
     lines = capsys.readouterr().out.splitlines()
-    first, second = (line for line in lines if line.startswith("warning: "))
+    first, second = (line for line in lines if line.startswith("  warning  "))
     assert first.startswith(
-        "warning: not deleted, because they are not the recording of a case (8): "
+        "  warning  not deleted, because they are not the recording of a case (8): "
     )
     for name in ("notes", "empty", "half", "future", "X", "a b"):
         assert f"{DATA}/one/{name}.json" in first
     assert f"{DATA}/Big/a.json" in first
     assert second == (
-        "warning: temporary files. If no other run is active, delete them (2): "
+        "  warning  temporary files. If no other run is active, delete them (2): "
         f"{DATA}/one/.a.json.0123456789abcdef.tmp, .evalpin/.scores.json.0123456789abcdef.tmp"
     )
     assert sum(line.startswith("result: ") for line in lines) == 1
@@ -260,9 +264,9 @@ def test_a_file_that_changes_during_the_run_stays(
     monkeypatch.setattr(evalpin.providers, "build_provider", lambda *_a, **_k: meddler)
     assert cli.main(["record", "--prune"]) == 0
     out = capsys.readouterr().out
-    assert f"DELETE {DATA}/one/c.json" not in out
+    assert f"{DATA}/one/c.json" not in listed(out, "deleted")
     why = "because the files or the cases changed during the run"
-    text = f"warning: not deleted, {why} (1): {DATA}/one/c.json"
+    text = f"  warning  not deleted, {why} (1): {DATA}/one/c.json"
     assert (text in out) == (change != "gone")
     assert os.path.lexists(project / DATA / "one/c.json") == (change != "gone")
     assert not (project / DATA / "old/a.json").exists()
@@ -281,8 +285,8 @@ def test_an_error_in_the_cases_after_the_calls_deletes_nothing(
     assert cli.main(["record", "--prune", *args]) == 2
     captured = capsys.readouterr()
     assert captured.err.startswith("error: one.jsonl")
-    assert "DELETE" not in captured.out
-    assert "next:" not in captured.out
+    assert "  deleted  " not in captured.out
+    assert "  next " not in captured.out
     assert files(project) == KEPT | ORPHANS | {"one/d.json"}
 
 
@@ -349,5 +353,6 @@ def test_a_file_that_cannot_be_deleted_is_exit_2_with_one_line(
     captured = capsys.readouterr()
     assert captured.err.startswith(f"error: cannot delete the recording {DATA}/old/a.json. ")
     assert captured.err.count("\n") == 1
-    assert f"DELETE {DATA}/one/c.json\n" in captured.out  # it names what is gone
-    assert "next:" not in captured.out  # the error says what to do
+    # It names what is gone.
+    assert listed(captured.out, "deleted") == [f"{DATA}/one/c.json", f"{DATA}/two/b.json"]
+    assert "  next " not in captured.out  # the error says what to do

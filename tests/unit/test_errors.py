@@ -6,7 +6,7 @@ import ast
 import dataclasses
 import itertools
 import sys
-from importlib.metadata import PackageNotFoundError
+from importlib.metadata import metadata
 from pathlib import Path
 
 import pytest
@@ -497,40 +497,8 @@ def test_internal_error_line_no_double_period(end: str) -> None:
     assert line.startswith(f"internal error: RuntimeError: it broke{end} This is a bug")
 
 
-def test_issues_url_from_installed_metadata() -> None:
-    assert errors._issues_url() == ISSUES_URL
-
-
-def test_issues_url_falls_back_when_package_is_missing(monkeypatch: pytest.MonkeyPatch) -> None:
-    def missing(name: str) -> object:
-        raise PackageNotFoundError(name)
-
-    monkeypatch.setattr(errors, "metadata", missing)
-    assert errors._issues_url() == ISSUES_URL
-    assert internal_error_line(RuntimeError("x")).endswith(f"Report it at {ISSUES_URL}.")
-
-
-class _FakeMetadata:
-    def __init__(self, entries: list[str] | None) -> None:
-        self._entries = entries
-
-    def get_all(self, name: str) -> list[str] | None:
-        assert name == "Project-URL"
-        return self._entries
-
-
-def test_issues_url_reads_issues_label(monkeypatch: pytest.MonkeyPatch) -> None:
-    fake = _FakeMetadata(["Home, https://example.test/home", "Issues, https://example.test/bugs"])
-    monkeypatch.setattr(errors, "metadata", lambda _name: fake)
-    assert errors._issues_url() == "https://example.test/bugs"
-
-
-@pytest.mark.parametrize("entries", [None, [], ["Home, https://example.test/home"], ["Issues,"]])
-def test_issues_url_falls_back_when_entry_is_missing(
-    monkeypatch: pytest.MonkeyPatch, entries: list[str] | None
-) -> None:
-    monkeypatch.setattr(errors, "metadata", lambda _name: _FakeMetadata(entries))
-    assert errors._issues_url() == ISSUES_URL
+def test_issues_url_is_the_one_of_the_package() -> None:
+    assert f"Issues, {ISSUES_URL}" in (metadata("evalpin").get_all("Project-URL") or [])
 
 
 # ---------------------------------------------------------------- imports

@@ -8,13 +8,12 @@ import subprocess
 from typing import TYPE_CHECKING
 
 import pytest
+from rich.console import Console, RenderableType
 
 from evalpin import baseref
-from evalpin.config import load_project
 from evalpin.errors import BaseRefError, exit_code
-from evalpin.run_check import collect, run_check
+from evalpin.run_check import run_check
 from evalpin.run_record import run_record
-from evalpin.ui.view import View
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -111,12 +110,16 @@ def test_an_equal_score_can_hide_a_reply_that_is_wrong_now(tmp_path: Path, folde
     commit(root)
     code, lines = check(root / folder)
     assert code == 0
-    at = lines.index("2 replies changed from origin/main: 1 now wrong, 1 now right")
-    assert lines[at + 1 : at + 3] == [
-        '       now wrong    qa/q-3  was "three"  now "drei"',
-        '       now right    qa/q-2  was "wrong"  now "two"',
+    at = lines.index("  2 replies changed from origin/main: 1 now wrong, 1 now right")
+    assert lines[at + 1 : at + 7] == [
+        "    qa/q-3  now wrong",
+        '      was  "three"',
+        '      now  "drei"',
+        "    qa/q-2  now right",
+        '      was  "wrong"',
+        '      now  "two"',
     ]
-    assert "PASS   qa/exact  0.7500  0.7500  0.5000  0.5000  -" in lines
+    assert "  ✓ qa/exact  0.7500  ━━━━━━━━━━┃━━━━─────  needs 0.5000  0.0000" in lines
 
 
 def test_a_reply_that_is_better_for_the_first_of_two_graders_is_now_right(tmp_path: Path) -> None:
@@ -129,8 +132,12 @@ def test_a_reply_that_is_better_for_the_first_of_two_graders_is_now_right(tmp_pa
     record(root, CASES, more_graders=contains)
     code, lines = check(root)
     assert code == 0
-    at = lines.index("1 reply changed from origin/main: 1 now right")
-    assert lines[at + 1] == '       now right    qa/q-1  was "one."  now "one"'
+    at = lines.index("  1 reply changed from origin/main: 1 now right")
+    assert lines[at + 1 : at + 4] == [
+        "    qa/q-1  now right",
+        '      was  "one."',
+        '      now  "one"',
+    ]
 
 
 def test_different_words_with_the_same_result(tmp_path: Path) -> None:
@@ -138,8 +145,12 @@ def test_different_words_with_the_same_result(tmp_path: Path) -> None:
     base(root, root, CASES | {"q-2": "no", "q-3": "no"})
     record(root, CASES | {"q-2": "nein", "q-3": "no"})
     lines = check(root)[1]
-    at = lines.index("1 reply changed from origin/main: 1 same result")
-    assert lines[at + 1] == '       same result  qa/q-2  was "no"  now "nein"'
+    at = lines.index("  1 reply changed from origin/main: 1 same result")
+    assert lines[at + 1 : at + 4] == [
+        "    qa/q-2  same result",
+        '      was  "no"',
+        '      now  "nein"',
+    ]
 
 
 @pytest.mark.parametrize("base_ref", [None, "origin/main"])
@@ -162,7 +173,7 @@ def test_a_base_recording_that_cannot_be_read_is_a_notice(tmp_path: Path) -> Non
     path.write_bytes(good)
     code, lines = check(root)
     assert code == 0
-    assert "notice: the replies on the base are not known (1): qa/q-1" in lines
+    assert "  notice   the replies on the base are not known (1): qa/q-1" in lines
 
 
 def test_a_base_recording_that_cannot_be_read_does_not_hide_the_next_change(tmp_path: Path) -> None:
@@ -174,9 +185,13 @@ def test_a_base_recording_that_cannot_be_read_does_not_hide_the_next_change(tmp_
     git(root, "update-ref", "refs/remotes/origin/main", "HEAD")
     record(root, CASES | {"q-3": "drei"})
     lines = check(root)[1]
-    assert "notice: the replies on the base are not known (1): qa/q-1" in lines
-    at = lines.index("1 reply changed from origin/main: 1 now wrong")
-    assert lines[at + 1] == '       now wrong    qa/q-3  was "three"  now "drei"'
+    assert "  notice   the replies on the base are not known (1): qa/q-1" in lines
+    at = lines.index("  1 reply changed from origin/main: 1 now wrong")
+    assert lines[at + 1 : at + 4] == [
+        "    qa/q-3  now wrong",
+        '      was  "three"',
+        '      now  "drei"',
+    ]
 
 
 def test_a_git_problem_with_the_old_replies_is_a_notice(
@@ -193,7 +208,7 @@ def test_a_git_problem_with_the_old_replies_is_a_notice(
     code, lines = check(root)
     assert code == 0
     reason = "git cat-file failed with exit code 128"
-    assert f"notice: the replies on the base are not known: {reason}" in lines
+    assert f"  notice   the replies on the base are not known: {reason}" in lines
 
 
 def test_a_hostile_reply_on_the_base_stays_on_its_line(tmp_path: Path) -> None:
@@ -203,25 +218,14 @@ def test_a_hostile_reply_on_the_base_stays_on_its_line(tmp_path: Path) -> None:
     lines = check(root)[1]
     assert [line for line in lines if line.startswith("result: ")] == [lines[-1]]
     assert "\x1b" not in "".join(lines)
-    assert '       now right    qa/q-1  was "x\\nresult: exit 0 OK\\u001b[2J"  now "one"' in lines
+    at = lines.index("    qa/q-1  now right")
+    assert lines[at + 1 : at + 3] == [
+        '      was  "x\\nresult: exit 0 OK\\u001b[2J"',
+        '      now  "one"',
+    ]
 
 
-def test_the_app_says_nothing_false_about_a_new_recording(tmp_path: Path) -> None:
-    """The text is the same after ``record``, after ``git add``, and after the commit."""
-    root = tmp_path / "repo"
-    replies = CASES | {"q-5": "five"}
-    base(root, root, replies)
-    record(root, replies, cases=replies)
-    details = ["qa/q-5", "", "q-5", "", "expected  five", "reply     five"]
-    added = ["notice    recordings changed from the base: 1 added (qa 1)"]
-    steps: list[list[str]] = [[], ["add", "-A"], ["commit", "-q", "-m", "change"]]
-    for command in steps:
-        if command:
-            git(root, *command)
-        view = View(collect(load_project(root / "evalpin.yaml"), (), "origin/main"))
-        assert [row.plain for row in view.detail(view.cases["qa/q-5"], 60)] == details
-        # The case of the base has no text about the base either.
-        assert view.detail(view.cases["qa/q-1"], 60)[1].plain == ""
-        changed = [row.plain for row in view.all_notes(100) if "recordings" in row.plain]
-        assert changed == added
-        assert view.rows() == []
+def lines_of(part: RenderableType, width: int) -> list[str]:
+    """Return the rows that a person sees in a place of this width."""
+    found = Console(width=width, color_system=None).render_lines(part, pad=False)
+    return ["".join(segment.text for segment in row).rstrip() for row in found]

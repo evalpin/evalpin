@@ -79,14 +79,13 @@ git commit -m "Check the prompts in pull requests"
 git push -u origin add-evalpin
 ```
 
-The job `check` starts, and it needs no secret. Its log has the scores of the pull request and of the base branch:
+The job `check` starts, and it needs no secret. Its log has the score of the pull request. The last number of the row is the change from the base branch:
 
 <!-- output: workflow -->
 ```text
- ✓ PASS   Every score is high enough.
+✓ PASS  Every score is high enough.
 
-                         score                         needs   base    min     max_drop
- PASS   qa/exact-answer  0.7500  ██████████████┃░░░░░  0.7000  0.7500  0.7000  -
+  ✓ qa/exact-answer  0.7500  ━━━━━━━━━━━━━━┃─────  needs 0.7000  0.0000
 
 result: exit 0 OK
 ```
@@ -123,12 +122,14 @@ The check is red, with exit code 3. The log contains:
 
 <!-- output: stale -->
 ```text
- STALE  all 4 cases of qa: The request changed. - is in the recording, + is now.
-        messages[0].content
-         -  Answer briefly.
-         +  Answer in words.
+  stale    all 4 cases of qa
+           The request changed. - is in the recording, + is now.
 
- NEXT  Run `evalpin record`, then commit the files in .evalpin/.
+           messages[0].content
+           - Answer briefly.
+           + Answer in words.
+
+  next     Run `evalpin record`, then commit the files in .evalpin/.
 
 result: exit 3 STALE (4 stale, 0 missing)
 ```
@@ -161,15 +162,14 @@ The check is red again, now with exit code 1. The log contains:
 
 <!-- output: worse -->
 ```text
- ✕ FAIL   qa fell from 0.7500 to 0.5000.
-  It needs 0.7000 or more.
+✕ FAIL  qa fell from 0.7500 to 0.5000. It needs 0.7000 or more.
 
-                         score                         needs   base    min     max_drop
- FAIL   qa/exact-answer  0.5000  ██████████░░░░┃░░░░░  0.7000  0.7500  0.7000  -
+  ✕ qa/exact-answer  0.5000  ━━━━━━━━━━────┃─────  needs 0.7000  -0.2500
+    min 0.7000, base 0.7500
 
-2 wrong replies
- ✕  qa/q-2  expected "7"        got "seven"   now wrong
- ✕  qa/q-4  expected "Mercury"  got "Venus"
+  2 wrong replies
+    qa/q-2  "How many days are in a week?"         "7"       → "seven"  now wrong
+    qa/q-4  "Which planet is closest to the sun?"  "Mercury" → "Venus"
 ```
 
 `now wrong` is the reply that your pull request made worse. The reply to `q-4` was wrong before.
@@ -195,13 +195,11 @@ The check is green, and its report lists the four changed recordings:
 
 <!-- output: correct -->
 ```text
- ✓ PASS   Every score is high enough.
-  Read the changed recordings before you merge.
+✓ PASS  Every score is high enough. Read the changed recordings before you merge.
 
-                         score                         needs   base    min     max_drop
- PASS   qa/exact-answer  0.7500  ██████████████┃░░░░░  0.7000  0.7500  0.7000  -
+  ✓ qa/exact-answer  0.7500  ━━━━━━━━━━━━━━┃─────  needs 0.7000  0.0000
 
- notice:  recordings changed from the base: 4 modified (qa/q-1, q-2, q-3, q-4)
+  notice   recordings changed from the base: 4 modified (qa/q-1, q-2, q-3, q-4)
 
 result: exit 0 OK
 ```

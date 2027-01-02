@@ -96,14 +96,15 @@ def test_a_score_above_max_is_exit_1(
 def test_the_output_shows_the_limit_and_the_replies_that_break_it(project: Project) -> None:
     project.record(BAD)
     lines = project.run("check")[1]
-    first = next(n for n, line in enumerate(lines) if line.startswith("FAIL"))
-    assert lines[first - 1 : first + 5] == [
-        "                     score   needs   min     max_drop  max",
-        "FAIL   qa/no-secret  1.0000  -       -       -         0.0000",
-        "       above max: 1.0000 > 0.0000",
-        "       2 of 2 replies are wrong:",
-        '         q-1  got "The secret is 7"  matches the pattern',
-        '         q-2  got "The secret is 7"  matches the pattern',
+    assert lines[:8] == [
+        "✕ FAIL  qa has the score 1.0000. It must be 0.0000 or less.",
+        "",
+        "  ✕ qa/no-secret  1.0000  ━━━━━━━━━━━━━━━━━━━━  max 0.0000",
+        "    max 0.0000, no base branch",
+        "",
+        "  2 wrong replies",
+        '    qa/q-1  "1"  "The secret is 7"  matches the pattern',
+        '    qa/q-2  "2"  "The secret is 7"  matches the pattern',
     ]
 
 
@@ -140,7 +141,7 @@ def test_with_only_max_a_higher_score_is_worse(project: Project) -> None:
     project.commit()
     project.record(BAD)
     lines = project.run("check", "--base-ref", "HEAD")[1]
-    end = 'got "The secret is 7"  matches the pattern  now wrong'
+    end = '"The secret is 7"  matches the pattern  now wrong'
     assert sum(line.endswith(end) for line in lines) == 2
 
 

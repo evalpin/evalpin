@@ -14,14 +14,14 @@ import pytest
 
 from evalpin import baseref, json_report, paths, report, scorefile
 from evalpin.check_result import GradeCause
-from evalpin.check_styled import log_lines, terminal_lines
-from evalpin.check_text import plain_lines
+from evalpin.check_styled import check_lines
 from evalpin.config import load_project
 from evalpin.errors import BaseRefError, register_secret
 from evalpin.messages import ProviderResponse
 from evalpin.recordings import make_recording, write_recording
 from evalpin.run_check import collect, evaluate, prepare, prepare_grades, run_check
 from evalpin.scoring import GatedMetric
+from evalpin.styled import Look
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -128,7 +128,7 @@ class Repo:
         return collect(load_project(self.root / "evalpin.yaml"), (), "origin/main")
 
     def lines(self) -> list[str]:
-        return plain_lines(self.result())
+        return check_lines(self.result())
 
 
 @pytest.fixture
@@ -155,7 +155,7 @@ def part(lines: list[str]) -> list[str]:
 
 
 def notes(lines: list[str]) -> list[str]:
-    return [line for line in lines if line.startswith(("warning: ", "notice: "))]
+    return [line for line in lines if line.startswith(("  warning  ", "  notice   "))]
 
 
 def test_an_edited_grade_is_shown_with_the_largest_increase_first(
@@ -171,10 +171,18 @@ def test_an_edited_grade_is_shown_with_the_largest_increase_first(
         "4 grades changed with the same request: 2 higher, 2 lower",
         "`check` cannot find an edited grade. To check them, run `evalpin record --all` "
         "in a trusted place.",
-        'higher  qa/q-4.tone  was 3/5  now 5/5  same request  "Because."',
-        'higher  qa/q-2.tone  was 3/5  now 4/5  same request  "Because."',
-        'lower   qa/q-1.tone  was 3/5  now 1/5  same request  "Because."',
-        'lower   qa/q-3.tone  was 3/5  now 2/5  same request  "Because."',
+        "qa/q-4.tone  higher",
+        "points  was 3/5  now 5/5  same request",
+        'reason  "Because."',
+        "qa/q-2.tone  higher",
+        "points  was 3/5  now 4/5  same request",
+        'reason  "Because."',
+        "qa/q-1.tone  lower",
+        "points  was 3/5  now 1/5  same request",
+        'reason  "Because."',
+        "qa/q-3.tone  lower",
+        "points  was 3/5  now 2/5  same request",
+        'reason  "Because."',
     ]
 
 
@@ -182,7 +190,7 @@ def test_no_changed_grade_gives_no_part(repo: Callable[..., Repo]) -> None:
     project = repo({"q-1": Case()})
     result = project.result()
     assert (result.grades.files, result.grades.changes) == (0, ())
-    for form in (plain_lines, log_lines, lambda x: terminal_lines(x, 100)):
+    for form in (check_lines, lambda x: check_lines(x, Look(100))):
         assert "different from origin" not in "\n".join(form(result))
 
 
@@ -190,7 +198,7 @@ def test_with_no_base_ref_nothing_is_compared(repo: Callable[..., Repo]) -> None
     project = repo({"q-1": Case(3)})
     project.cases["q-1"].points = 5
     project.write()
-    lines = plain_lines(collect(load_project(project.root / "evalpin.yaml"), (), None))
+    lines = check_lines(collect(load_project(project.root / "evalpin.yaml"), (), None))
     assert not [line for line in lines if "grade" in line]
 
 
@@ -206,7 +214,9 @@ def test_a_new_id_of_the_grader_does_not_hide_an_edited_grade(repo: Callable[...
         "1 grade has the same points as before",
     ]
     assert lines[4:] == [
-        'higher  qa/q-1.style  was 2/5  now 5/5  same request  "Because."',
+        "qa/q-1.style  higher",
+        "points  was 2/5  now 5/5  same request",
+        'reason  "Because."',
     ]
 
 
@@ -286,14 +296,22 @@ def test_a_lower_grade_of_a_new_reply_is_the_first_changed_reply(
     lines = project.lines()
     assert not [line for line in notes(lines) if "together" in line]
     at = lines.index(
-        "3 replies changed from origin/main: 1 worse grade, 1 same result, 1 better grade"
+        "  3 replies changed from origin/main: 1 worse grade, 1 same result, 1 better grade"
     )
-    assert lines[at + 1] == '       worse grade   qa/q-3  was "Hello."  now "Go away."'
+    assert lines[at + 1 : at + 4] == [
+        "    qa/q-3  worse grade",
+        '      was  "Hello."',
+        '      now  "Go away."',
+    ]
     assert part(lines)[1:3] == [
         "2 grades changed with a new reply: 1 higher, 1 lower",
         "1 grade has the same points as before",
     ]
-    assert 'lower   qa/q-3.tone  was 5/5  now 2/5  new reply  "Rude."' in part(lines)
+    assert part(lines)[-3:] == [
+        "qa/q-3.tone  lower",
+        "points  was 5/5  now 2/5  new reply",
+        'reason  "Rude."',
+    ]
 
 
 def test_an_edited_grade_is_before_the_grades_of_new_replies(repo: Callable[..., Repo]) -> None:
@@ -301,9 +319,11 @@ def test_an_edited_grade_is_before_the_grades_of_new_replies(repo: Callable[...,
     for n in range(1, 8):
         project.cases[f"q-{n}"] = Case(5, "New.")
     project.cases["q-8"].points = 2
-    lines = part(project.lines())
-    assert lines[4].startswith("higher  qa/q-8.tone  was 1/5  now 2/5  same request")
-    assert lines[-1] == "and 3 more"
+    result = project.result()
+    lines = part(check_lines(result))
+    assert lines[4:6] == ["qa/q-8.tone  higher", "points  was 1/5  now 2/5  same request"]
+    assert len([line for line in lines if line.startswith("qa/")]) == 8
+    assert part(check_lines(result, Look(100)))[-1] == "and 3 more"
 
 
 @pytest.mark.parametrize(
@@ -328,8 +348,8 @@ def test_a_new_grader_is_not_compared_and_the_warning_says_what_changed(
         "2 grades have nothing to compare",
     ]
     assert notes(lines)[:2] == [
-        f"warning: qa/tone: grader changed ({parts}); the scores are not comparable",
-        "warning: qa/tone: the grader and 1 reply changed together; no comparison shows if the "
+        f"  warning  qa/tone: grader changed ({parts}); the scores are not comparable",
+        "  warning  qa/tone: the grader and 1 reply changed together; no comparison shows if the "
         "replies are worse",
     ]
 
@@ -358,7 +378,7 @@ def test_a_new_expected_text_and_a_new_reply_are_not_comparable(
     project.cases["q-1"] = Case(5, "Hi.")
     lines = project.lines()
     assert part(lines)[1] == "1 grade has nothing to compare"
-    assert "1 reply changed from origin/main: 1 not compared" in lines
+    assert "  1 reply changed from origin/main: 1 not compared" in lines
 
 
 EXACT = """      - id: same
@@ -383,7 +403,7 @@ def test_with_a_new_judge_a_new_reply_is_not_compared(
     project.cases["q-1"] = Case(points, after)
     result = project.result()
     assert [change.move.value for change in result.reply_changes] == [move]
-    texts = [plain_lines(result), log_lines(result), terminal_lines(result, 100)]
+    texts = [check_lines(result), check_lines(result, Look(100))]
     pages = ["\n".join(lines) for lines in texts] + [report.render(result).decode("utf-8")]
     for text in pages:
         assert f"1 {move}" in text
@@ -434,7 +454,7 @@ def test_a_new_judge_with_only_new_cases_names_what_changed(repo: Callable[..., 
     project = repo({"q-1": Case(3)})
     project.cases = {"n-1": Case(3)}
     project.config = CONFIG.replace("model: judge-1", "model: judge-2")
-    assert "warning: qa/tone: grader changed (model)" in "\n".join(notes(project.lines()))
+    assert "  warning  qa/tone: grader changed (model)" in "\n".join(notes(project.lines()))
 
 
 def test_an_orphan_of_an_older_judge_has_no_part_in_the_warning(
@@ -448,7 +468,7 @@ def test_an_orphan_of_an_older_judge_has_no_part_in_the_warning(
     # The first case is new, so it has no file on the base.
     old.cases = {"n-1": Case(3), "q-1": Case(3)}
     old.config = CONFIG.replace("model: judge-1", "model: judge-2")
-    assert notes(old.lines())[0].startswith("warning: qa/tone: grader changed (model);")
+    assert notes(old.lines())[0].startswith("  warning  qa/tone: grader changed (model);")
 
 
 @pytest.mark.parametrize(
@@ -529,7 +549,7 @@ def test_a_git_error_is_a_notice(
 
     monkeypatch.setattr(baseref, "read_base_folder", fail)
     lines = project.lines()
-    assert "notice: the grades on the base are not known: git ls-tree failed" in lines
+    assert "  notice   the grades on the base are not known: git ls-tree failed" in lines
     assert part(lines)[1] == "1 grade has nothing to compare"
 
 
@@ -547,15 +567,15 @@ def test_a_different_model_than_on_the_base_is_a_warning(repo: Callable[..., Rep
     project.cases["q-3"].model = "judge-1-a"
     found = [line for line in notes(project.lines()) if "model" in line]
     assert found == [
-        'warning: qa/tone: the grades come from 2 models: "judge-1-b", "judge-1-a"',
-        "warning: qa/tone: 1 grade comes from a different model than on the base: "
+        '  warning  qa/tone: the grades come from 2 models: "judge-1-b", "judge-1-a"',
+        "  warning  qa/tone: 1 grade comes from a different model than on the base: "
         'was "judge-1-a", now "judge-1-b"',
     ]
 
 
 def test_many_models_give_one_short_warning(repo: Callable[..., Repo]) -> None:
     project = repo({f"q-{n}": Case(3, model=f"m-{n}" + "x" * 99) for n in range(1, 6)})
-    lines = plain_lines(collect(load_project(project.root / "evalpin.yaml"), (), None))
+    lines = check_lines(collect(load_project(project.root / "evalpin.yaml"), (), None))
     (line,) = [line for line in lines if "5 models" in line]
     assert line.endswith(" and 2 more")
     assert len(line) < 300
@@ -571,16 +591,14 @@ def test_a_failed_gate_shows_the_lowest_grades_with_the_reason(
         {"q-1": Case(3), "q-2": Case(points, "Go.", "Rude."), "q-3": Case(5)}, config=config
     )
     result = project.result()
-    lines = plain_lines(result)
-    rude = f'q-2  {points}/5  "Rude."  got "Go."'
-    fine = 'q-1  3/5  "Because."  got "Hello."'
-    at = next(i for i, line in enumerate(lines) if "below the best score" in line)
-    low = [fine] if points == 5 else [rude, fine]
-    total = "1 of 3 grades is" if points == 5 else "2 of 3 grades are"
-    assert lines[at].strip() == f"{total} below the best score:"
-    assert [line.strip() for line in lines[at + 1 : at + 1 + len(low)]] == low
+    lines = check_lines(result)
+    rude = [f"qa/q-2.tone  {points}/5", 'reason  "Rude."', 'reply   "Go."']
+    fine = ["qa/q-1.tone  3/5", 'reason  "Because."', 'reply   "Hello."']
+    at = lines.index("  1 low grade" if points == 5 else "  2 low grades")
+    low = fine if points == 5 else rude + fine
+    assert [line.strip() for line in lines[at + 1 : lines.index("", at)]] == low
     assert result.wrong_replies == ()
-    for text in ("\n".join(log_lines(result)), "\n".join(terminal_lines(result, 100))):
+    for text in ("\n".join(check_lines(result)), "\n".join(check_lines(result, Look(100)))):
         assert "low grade" in text
         assert "3/5" in text
 
@@ -590,10 +608,14 @@ def test_the_lowest_grade_that_is_new_has_a_mark(repo: Callable[..., Repo]) -> N
     project = repo({"q-1": Case(2), "q-2": Case(5)}, config=config)
     project.cases["q-2"] = Case(2, "Go.")
     lines = [line.strip() for line in project.lines()]
-    at = lines.index("2 of 2 grades are below the best score:")
-    assert lines[at + 1 : at + 3] == [
-        'q-2  2/5  "Because."  got "Go."  worse grade',
-        'q-1  2/5  "Because."  got "Hello."',
+    at = lines.index("2 low grades")
+    assert lines[at + 1 : at + 7] == [
+        "qa/q-2.tone  2/5  worse grade",
+        'reason  "Because."',
+        'reply   "Go."',
+        "qa/q-1.tone  2/5",
+        'reason  "Because."',
+        'reply   "Hello."',
     ]
 
 
@@ -618,7 +640,7 @@ def test_a_reason_cannot_leave_its_place_in_any_form(repo: Callable[..., Repo], 
         environ={},
     )
     result = collect(load_project(project.root / "evalpin.yaml"), (), "origin/main")
-    forms = (lines, log_lines(result), terminal_lines(result, 80))
+    forms = (lines, check_lines(result), check_lines(result, Look(80)))
     for form in forms:
         assert "\x1b[31m\n" not in "\n".join(form)
         assert not [x for x in form if x.startswith(("result: exit 0", "::"))]
@@ -640,7 +662,7 @@ def test_a_key_in_a_reason_is_removed_before_the_cut(repo: Callable[..., Repo]) 
     project.git("add", "-A")
     register_secret(key)
     result = collect(load_project(project.root / "evalpin.yaml"), (), "origin/main")
-    texts = [*plain_lines(result), *log_lines(result), *terminal_lines(result, 100)]
+    texts = [*check_lines(result), *check_lines(result, Look(100))]
     texts += [report.render(result).decode(), json_report.render(result).decode()]
     assert "judge-key" not in "\n".join(texts)
 
@@ -701,7 +723,7 @@ def test_a_suite_with_a_new_name_has_nothing_to_compare(repo: Callable[..., Repo
         "2 grades are different from origin/main",
         "2 grades have nothing to compare",
     ]
-    assert "       qa: the suite is removed" in lines
+    assert "           qa: the suite is removed" in lines
 
 
 def test_the_suite_in_a_folder_is_compared_too(repo: Callable[..., Repo]) -> None:
@@ -730,11 +752,15 @@ def test_with_only_max_a_new_reply_with_more_points_is_worse(repo: Callable[...,
         ("qa/q-1", "worse grade"),
         ("qa/q-2", "better grade"),
     ]
-    lines = [line.strip() for line in plain_lines(result)]
-    at = lines.index("2 of 3 grades are above the lowest score:")
-    assert lines[at + 1 : at + 3] == [
-        'q-1  4/5  "Rude."  got "Go."  worse grade',
-        'q-3  2/5  "Because."  got "Hello."',
+    lines = [line.strip() for line in check_lines(result)]
+    at = lines.index("2 high grades")
+    assert lines[at + 1 : at + 7] == [
+        "qa/q-1.tone  4/5  worse grade",
+        'reason  "Rude."',
+        'reply   "Go."',
+        "qa/q-3.tone  2/5",
+        'reason  "Because."',
+        'reply   "Hello."',
     ]
     text = report.render(result).decode("utf-8")
     assert "### High grades (2)" in text
@@ -806,7 +832,7 @@ def test_a_new_pass_at_makes_nothing_stale_and_the_warning_has_both_values(
     result = project.result()
     assert (result.stale, result.missing, result.changed) == ((), (), ())
     assert grader_warnings(project) == [
-        f"warning: qa/tone: grader changed (pass_at: {text}); the scores are not comparable; "
+        f"  warning  qa/tone: grader changed (pass_at: {text}); the scores are not comparable; "
         "`max_drop` is not checked"
     ]
 
@@ -817,7 +843,7 @@ def test_a_new_pass_at_of_a_later_judge_is_shown(repo: Callable[..., Repo]) -> N
     project = repo({"q-1": Case(3)}, config=CONFIG + judge)
     project.config = CONFIG + judge.replace("pass_at: 4", "pass_at: 2")
     assert grader_warnings(project) == [
-        "warning: qa/style: grader changed (pass_at: was 4, now 2); the scores are not comparable"
+        "  warning  qa/style: grader changed (pass_at: was 4, now 2); the scores are not comparable"
     ]
 
 
@@ -851,7 +877,7 @@ def test_a_different_change_of_the_judge_does_not_hide_a_new_pass_at(
     project = repo({"q-1": Case(2), "q-2": Case(2)}, config=pass_at(old))
     project.config = pass_at(new).replace(*change)
     assert grader_warnings(project) == [
-        f"warning: qa/tone: grader changed ({part}{text}); the scores are not comparable"
+        f"  warning  qa/tone: grader changed ({part}{text}); the scores are not comparable"
     ]
 
 
@@ -870,7 +896,7 @@ def test_with_a_new_scale_the_warning_has_both_limits(
     project = repo({"q-1": Case(3)}, config=pass_at(old))
     project.config = pass_at(new).replace("scale: 5", "scale: 10")
     assert grader_warnings(project) == [
-        f"warning: qa/tone: grader changed (rubric or scale{text}); the scores are not comparable"
+        f"  warning  qa/tone: grader changed (rubric or scale{text}); the scores are not comparable"
     ]
 
 
@@ -886,7 +912,7 @@ def test_with_no_grade_on_the_base_the_old_pass_at_is_not_known(
     project.commit()
     project.config = pass_at(new).replace("judge-1", "judge-2")
     assert grader_warnings(project) == [
-        f"warning: qa/tone: grader changed{parts}; the scores are not comparable"
+        f"  warning  qa/tone: grader changed{parts}; the scores are not comparable"
     ]
 
 
@@ -897,14 +923,18 @@ def test_pass_at_decides_the_score_and_the_low_grades(repo: Callable[..., Repo])
     (item,) = result.metrics
     assert isinstance(item, GatedMetric)
     assert item.metric.score_e4 == 5000  # 1, 1, 0, 0
-    lines = plain_lines(result)
-    at = next(i for i, line in enumerate(lines) if "2 of 4 grades are below pass_at:" in line)
-    assert [line.strip() for line in lines[at + 1 : at + 3]] == [
-        'q-4  1/5 (pass_at 4)  "Rude."  got "Hello."',
-        'q-3  3/5 (pass_at 4)  "Because."  got "Hello."',
+    lines = check_lines(result)
+    at = lines.index("  2 low grades")
+    assert [line.strip() for line in lines[at + 1 : at + 7]] == [
+        "qa/q-4.tone  1/5 (pass_at 4)",
+        'reason  "Rude."',
+        'reply   "Hello."',
+        "qa/q-3.tone  3/5 (pass_at 4)",
+        'reason  "Because."',
+        'reply   "Hello."',
     ]
     page = report.render(result).decode("utf-8")
-    for text in ("\n".join(log_lines(result)), "\n".join(terminal_lines(result, 100)), page):
+    for text in ("\n".join(check_lines(result)), "\n".join(check_lines(result, Look(100))), page):
         assert "3/5 (pass_at 4)" in text
         assert "4/5" not in text
 
@@ -912,8 +942,9 @@ def test_pass_at_decides_the_score_and_the_low_grades(repo: Callable[..., Repo])
 def test_with_only_max_a_grade_that_passes_is_the_bad_one(repo: Callable[..., Repo]) -> None:
     cases = {"q-1": Case(5), "q-2": Case(4), "q-3": Case(2)}
     lines = repo(cases, config=pass_at(4, "{max: 0.5}")).lines()
-    at = next(i for i, line in enumerate(lines) if "2 of 3 grades are at pass_at or above:" in line)
-    assert [line.split()[0] for line in lines[at + 1 : at + 3]] == ["q-1", "q-2"]
+    at = lines.index("  2 high grades")
+    rows = [line.split()[0] for line in lines[at:] if line.startswith("    qa/")]
+    assert rows == ["qa/q-1.tone", "qa/q-2.tone"]
 
 
 def test_a_new_reply_is_worse_only_if_the_score_is_worse(repo: Callable[..., Repo]) -> None:
@@ -947,7 +978,7 @@ def test_with_only_max_and_pass_at_a_new_reply_that_passes_is_worse(
     }
     text = "\n".join(project.lines())
     assert "4 replies changed from origin/main: 1 worse grade, 2 same result, 1 better" in text
-    assert 'worse grade   qa/q-1  was "Hello."  now "New."' in text
+    assert 'qa/q-1  worse grade\n      was  "Hello."\n      now  "New."\n' in text
 
 
 def test_an_edit_that_changes_the_score_is_first(repo: Callable[..., Repo]) -> None:
@@ -955,9 +986,13 @@ def test_an_edit_that_changes_the_score_is_first(repo: Callable[..., Repo]) -> N
     project.cases["q-1"].points = 3
     project.cases["q-2"].points = 4
     lines = part(project.lines())
-    assert lines[-2:] == [
-        'higher  qa/q-2.tone  was 3/5  now 4/5 (pass_at 4)  same request  "Because."',
-        'higher  qa/q-1.tone  was 1/5  now 3/5 (pass_at 4)  same request  "Because."',
+    assert lines[-6:] == [
+        "qa/q-2.tone  higher",
+        "points  was 3/5  now 4/5 (pass_at 4)  same request",
+        'reason  "Because."',
+        "qa/q-1.tone  higher",
+        "points  was 1/5  now 3/5 (pass_at 4)  same request",
+        'reason  "Because."',
     ]
 
 
@@ -984,4 +1019,4 @@ def test_a_new_pass_at_and_new_replies_are_comparable(repo: Callable[..., Repo])
     project.cases["q-1"] = Case(2, reply="New.")
     result = project.result()
     assert [change.move.value for change in result.reply_changes] == ["worse grade"]
-    assert "changed together" not in "\n".join(plain_lines(result))
+    assert "changed together" not in "\n".join(check_lines(result))

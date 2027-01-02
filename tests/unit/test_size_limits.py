@@ -10,13 +10,14 @@ from typing import TYPE_CHECKING, ClassVar
 import pytest
 
 from evalpin import config, paths, recordings, render
-from evalpin.config import MIB, load_cases, load_project, load_prompt
+from evalpin.config import load_cases, load_project, load_prompt
 from evalpin.errors import ConfigError, UsageError
 from evalpin.messages import JsonValue, ProviderResponse, Usage
 from evalpin.providers import openai_compat
 from evalpin.recordings import Stale, classify, make_recording, recording_bytes
 from evalpin.run_check import prepare
 from evalpin.run_record import run_record
+from evalpin.text import MIB
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -56,11 +57,11 @@ def test_a_prompt_file_at_the_limit_works_and_one_byte_more_is_exit_2(tmp_path: 
 def test_a_cases_file_at_the_limit_works_and_one_byte_more_is_exit_2(tmp_path: Path) -> None:
     path = tmp_path / "c.jsonl"
     path.write_text(CASE + " " * (16 * 1024 * 1024 - len(CASE)), encoding="utf-8", newline="\n")
-    assert len(load_cases(path, "c.jsonl", require_expected=False)) == 1
+    assert len(load_cases(path, "c.jsonl")) == 1
     with path.open("a") as file:
         file.write(" ")
     with pytest.raises(ConfigError) as info:
-        load_cases(path, "c.jsonl", require_expected=False)
+        load_cases(path, "c.jsonl")
     assert error_line(info) == (
         "error: c.jsonl: the file is larger than 16 MiB. Use a smaller file."
     )
@@ -126,7 +127,7 @@ def test_a_file_that_is_too_large_is_not_read_completely(
     for load in (
         lambda: load_project(path),
         lambda: load_prompt(path, "x"),
-        lambda: load_cases(path, "x", require_expected=False),
+        lambda: load_cases(path, "x"),
     ):
         with pytest.raises(ConfigError, match="is larger than"):
             load()

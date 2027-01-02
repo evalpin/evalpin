@@ -1,4 +1,4 @@
-"""Tests for the data and the plain text of ``check``. The expected lines are written by hand."""
+"""Tests for the data, the words, and the complete text of ``check``. The expected lines are written by hand."""
 
 from __future__ import annotations
 
@@ -24,24 +24,22 @@ from evalpin.check_result import (
     StaleRecording,
     SuiteResult,
 )
+from evalpin.check_styled import check_lines
 from evalpin.check_text import (
-    MAX_NAMES,
     case_names,
     changed_text,
-    check_lines,
-    path_list,
     quoted,
     result_text,
     stale_groups,
 )
 from evalpin.scoring import GatedMetric, GateUnits, MetricScore, NotCompared, UnscoredMetric
 from evalpin.stale import Change
+from evalpin.text import MAX_NAMES, path_list
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
 FIX = "Run `evalpin record`."
-SIDES = " (- in the recording, + now)"
 REPLIES = {f"c-{n}": Reply("Is it?", "yes", "no") for n in range(1, 5)}
 
 
@@ -94,24 +92,23 @@ def stale(label: str, new: str = "new", path: str = "model") -> StaleRecording:
     return StaleRecording(label, "request changed", (Change(path, "old", new),))
 
 
-# --- the table ---
+# --- the scores ---
 
 
-def test_a_failed_metric_has_its_limits_the_failed_rules_and_the_wrong_replies() -> None:
+def test_a_failed_metric_has_its_limits_and_the_wrong_replies() -> None:
     gate = GateUnits(min_e4=8000, max_drop_e4=500)
     found = result(gated(7500, gate=gate, base_e4=10000, wrong=("c-2",)))
     assert check_lines(found) == [
-        "evalpin check  1 suite, 4 cases, base main",
+        "✕ FAIL  qa fell from 1.0000 to 0.7500. It needs 0.9500 or more.",
         "",
-        "                 score   base    needs   min     max_drop",
-        "FAIL   qa/exact  0.7500  1.0000  0.9500  0.8000  0.0500",
-        "       below min: 0.7500 < 0.8000",
-        "       over max_drop: dropped 0.2500 from main, the limit is 0.0500",
-        "       one case changes this score by up to 0.2500, which is more than max_drop 0.0500",
-        "       1 of 4 replies is wrong:",
-        '         c-2  expected "yes"  got "no"',
+        f"  ✕ qa/exact  0.7500  {'━' * 15}{'─' * 4}┃  needs 0.9500  -0.2500",
+        "    min 0.8000, max_drop 0.0500, base 1.0000",
+        "    one case changes this score by up to 0.2500, which is more than max_drop 0.0500",
         "",
-        "next: Correct the prompt, the model settings, or a wrong `expected` text. "
+        "  1 wrong reply",
+        '    qa/c-2  "Is it?"  "yes" → "no"',
+        "",
+        "  next     Correct the prompt, the model settings, or a wrong `expected` text. "
         "Then run `evalpin record`, and commit the files in .evalpin/.",
         "",
         "result: exit 1 GATE_FAILED (1 below min, 1 over max_drop)",
@@ -126,28 +123,19 @@ def test_a_metric_with_no_gate_and_one_that_is_not_checked_are_not_stale() -> No
             gated(5000, gate=drop, not_compared=NotCompared.NO_BASE_SCORE, grader_id="word"),
         )
     )
-    assert lines[3:6] == [
-        "no gate      qa/exact  1.0000  0.9000  -       -       -",
-        "NOT CHECKED  qa/word   0.5000  -       -       -       0.0500",
-        "             max_drop 0.0500 is not checked: no base score",
+    assert lines[2:5] == [
+        f"  · qa/exact  1.0000  {'━' * 20}  no limit      +0.1000",
+        f"  ! qa/word   0.5000  {'━' * 10}{'─' * 10}  not checked",
+        "    max_drop 0.0500 (not checked), no base score",
     ]
-
-
-def test_a_long_name_has_its_own_line() -> None:
-    name = "g" * 40
-    lines = check_lines(result(gated(10000, base_e4=9000, grader_id=name), base_ref=None))
-    assert lines[2:4] == [f"no gate  qa/{name}", "         1.0000  -       -       -"]
 
 
 def test_a_score_above_max_with_other_limits_blames_no_single_reply() -> None:
     gate = GateUnits(min_e4=1000, max_e4=5000)
     lines = check_lines(result(gated(7500, gate=gate, wrong=("c-2",)), base_ref=None))
-    assert lines[2:6] == [
-        "                 score   needs   min     max_drop  max",
-        "FAIL   qa/exact  0.7500  0.1000  0.1000  -         0.5000",
-        "       above max: 0.7500 > 0.5000",
-        "",
-    ]
+    assert lines[0] == "✕ FAIL  qa has the score 0.7500. It must be 0.5000 or less."
+    assert lines[3:6] == ["    min 0.1000, max 0.5000", "", lines[5]]
+    assert lines[5].startswith("  next ")
 
 
 def test_max_is_checked_with_no_base_score() -> None:
@@ -217,11 +205,13 @@ def test_a_key_is_removed_before_a_reply_is_cut() -> None:
 
 def test_one_change_of_many_recordings_is_one_block() -> None:
     found = result(stale=tuple(stale(f"qa/c-{n}") for n in range(1, 5)), fix=FIX)
-    assert check_lines(found)[2:7] == [
-        f"STALE  all 4 cases of qa: request changed{SIDES}",
-        "       model changed",
-        "       - old",
-        "       + new",
+    assert check_lines(found)[2:9] == [
+        "  stale    all 4 cases of qa",
+        "           The request changed. - is in the recording, + is now.",
+        "",
+        "           model",
+        "           - old",
+        "           + new",
         "",
     ]
 
@@ -273,21 +263,21 @@ def test_the_cause_of_exit_3_is_before_a_pass() -> None:
         )
     )
     assert lines == [
-        "evalpin check  1 suite, 4 cases, base main",
+        "◷ STALE  1 case has no recording. Record again.",
         "",
-        "MISSING  qa/c: no recording",
+        "  new      qa/c",
+        "           There is no recording.",
         "",
-        "STALE  score file does not match the recordings",
-        "       old: in the file, not in the config",
+        "  stale    score file does not match the recordings",
+        "           old: in the file, not in the config",
         "",
-        "                 score   base    needs   min     max_drop",
-        "PASS   qa/exact  0.9000  0.9000  0.9000  0.9000  -",
+        f"  ✓ qa/exact  0.9000  {'━' * 18}┃─  needs 0.9000  0.0000",
         "",
-        "warning: first",
-        "notice: second",
-        "notice: recordings changed from the base: 1 modified (qa/a)",
+        "  warning  first",
+        "  notice   second",
+        "  notice   recordings changed from the base: 1 modified (qa/a)",
         "",
-        f"next: {FIX}",
+        f"  next     {FIX}",
         "",
         "result: exit 3 STALE (0 stale, 1 missing, score file mismatch)",
     ]
@@ -297,13 +287,8 @@ def test_a_failed_gate_is_before_the_cause_of_exit_3() -> None:
     lines = check_lines(
         result(gated(1, gate=GateUnits(min_e4=9000), base_e4=1), missing=("qa/c",), fix=FIX)
     )
-    first = [line.split(" ")[0] for line in lines if line.startswith(("FAIL", "MISSING"))]
-    assert first == ["FAIL", "MISSING"]
-
-
-def test_a_suite_with_no_score_is_named() -> None:
-    lines = check_lines(result(UnscoredMetric("qa", "exact", None), missing=("qa/c",)))
-    assert "not scored: qa. The gate needs a current recording for each case." in lines
+    first = [line.split()[0] for line in lines if line.startswith(("  ✕", "  new"))]
+    assert first == ["✕", "new"]
 
 
 def test_the_changed_recordings_have_a_number_for_each_kind() -> None:
@@ -371,13 +356,17 @@ def test_a_reply_that_is_wrong_now_is_visible_after_a_pass() -> None:
         ReplyChange("qa/c-3", Move.BETTER, "no", "yes"),
     )
     lines = check_lines(replace(passed, reply_changes=changes))
-    at = lines.index("3 replies changed from main: 1 now wrong, 1 same result, 1 now right")
-    assert lines[at - 1 : at + 5] == [
-        "",
-        "3 replies changed from main: 1 now wrong, 1 same result, 1 now right",
-        '       now wrong    qa/c-2   was "yes"  now "no"',
-        '       same result  qa/c-10  was "a"  now ""',
-        '       now right    qa/c-3   was "no"  now "yes"',
+    at = lines.index("  3 replies changed from main: 1 now wrong, 1 same result, 1 now right")
+    assert lines[at + 1 : at + 11] == [
+        "    qa/c-2  now wrong",
+        '      was  "yes"',
+        '      now  "no"',
+        "    qa/c-10  same result",
+        '      was  "a"',
+        '      now  ""',
+        "    qa/c-3  now right",
+        '      was  "no"',
+        '      now  "yes"',
         "",
     ]
     assert lines[-1] == "result: exit 0 OK"
@@ -389,21 +378,21 @@ def test_a_failed_metric_lists_the_replies_that_are_wrong_now_first() -> None:
     )
     changes = (ReplyChange("qa/c-4", Move.WORSE, "yes", "no", ("exact",)),)
     lines = check_lines(replace(failed, reply_changes=changes))
-    at = next(i for i, line in enumerate(lines) if "replies are wrong" in line)
-    assert lines[at + 1 : at + 5] == [
-        '         c-4  expected "yes"  got "no"  now wrong',
-        '         c-1  expected "yes"  got "no"',
+    at = lines.index("  2 wrong replies")
+    assert lines[at + 1 : at + 6] == [
+        '    qa/c-4  "Is it?"  "yes" → "no"  now wrong',
+        '    qa/c-1  "Is it?"  "yes" → "no"',
         "",
-        "1 reply changed from main: 1 now wrong",  # the reply is in the list above
+        "  1 reply changed from main: 1 now wrong",  # the reply is in the list above
+        "",
     ]
-    assert lines[at + 5] == ""
 
 
-def test_a_reply_that_another_grader_lost_has_no_tag_in_this_metric() -> None:
+def test_a_reply_that_another_grader_lost_has_no_tag_in_this_list() -> None:
     failed = result(gated(7500, gate=GateUnits(9000, None), base_e4=7500, wrong=("c-1",)))
     changes = (ReplyChange("qa/c-1", Move.WORSE, "a", "b", ("other-grader",)),)
-    text = "\n".join(check_lines(replace(failed, reply_changes=changes)))
-    assert 'expected "yes"  got "no"  now wrong' not in text
+    lines = check_lines(replace(failed, reply_changes=changes))
+    assert '    qa/c-1  "Is it?"  "yes" → "no"' in lines
 
 
 @pytest.mark.parametrize("lost", ["exact", "second"])
@@ -415,14 +404,6 @@ def test_a_reply_is_now_wrong_if_one_of_two_graders_lost_it(lost: str) -> None:
     changes = (ReplyChange("qa/c-1", Move.WORSE, "a", "b", (lost,)),)
     (reply,) = replace(result(*metrics), reply_changes=changes).wrong_replies
     assert (reply.label, reply.now_wrong) == ("qa/c-1", True)
-
-
-def test_a_long_list_of_changed_replies_has_a_count() -> None:
-    changes = tuple(ReplyChange(f"qa/n-{n}", Move.OTHER, "a", "b") for n in range(8))
-    lines = check_lines(replace(result(gated(10000)), reply_changes=changes))
-    assert "8 replies changed from main: 8 same result" in lines
-    assert sum("qa/n-" in line for line in lines) == 5
-    assert "       and 3 more" in lines
 
 
 def test_the_report_gets_each_different_change() -> None:
@@ -447,20 +428,17 @@ def test_the_changed_grades_have_all_totals_and_a_short_list() -> None:
         GradeChange("qa/c-11.tone", new, 5, JudgeGrade(1, 5, "Rude.")),
     )
     lines = check_lines(replace(result(), grades=GradeReview(changes, files=8, not_compared=1)))
-    at = lines.index("8 grades are different from main")
-    assert lines[at + 1 : lines.index("", at)] == [
-        "       4 grades changed with the same request: 4 higher",
-        "       2 grades changed with a new reply: 2 lower",
-        "       1 grade has nothing to compare",
-        "       1 grade has the same points as before",
-        "       `check` cannot find an edited grade. To check them, run `evalpin record --all` "
+    at = lines.index("  8 grades are different from main")
+    assert lines[at + 1 : at + 9] == [
+        "    4 grades changed with the same request: 4 higher",
+        "    2 grades changed with a new reply: 2 lower",
+        "    1 grade has nothing to compare",
+        "    1 grade has the same points as before",
+        "    `check` cannot find an edited grade. To check them, run `evalpin record --all` "
         "in a trusted place.",
-        '       higher  qa/c-1.tone   was 1/5  now 3/5  same request  "Good."',
-        '       higher  qa/c-2.tone   was 1/5  now 3/5  same request  "Good."',
-        '       higher  qa/c-3.tone   was 1/5  now 3/5  same request  "Good."',
-        '       higher  qa/c-4.tone   was 1/5  now 3/5  same request  "Good."',
-        "       lower   qa/c-10.tone  was 5/5  now 4/5  new reply",
-        "       and 1 more",
+        "    qa/c-1.tone  higher",
+        "      points  was 1/5  now 3/5  same request",
+        '      reason  "Good."',
     ]
 
 
@@ -473,17 +451,17 @@ def test_a_judge_that_fails_has_its_lowest_grades() -> None:
         suites=(SuiteResult("qa", 4, (failed,), REPLIES, 1, {"tone": grades}),),
         reply_changes=(ReplyChange("qa/c-4", Move.WORSE_GRADE, "yes", "no", ("tone",)),),
     )
-    lines = [line.strip() for line in check_lines(found)]
-    at = lines.index("3 of 4 grades are below the best score:")
-    assert lines[at + 1 : at + 4] == [
-        'c-4  1/5  got "no"  worse grade',
-        'c-2  1/5  got "no"',
-        'c-1  4/5  "Why."  got "no"',
+    lines = check_lines(found)
+    at = lines.index("  3 low grades")
+    assert lines[at + 1 : at + 8] == [
+        "    qa/c-4.tone  1/5  worse grade",
+        '      reply  "no"',
+        "    qa/c-2.tone  1/5",
+        '      reply  "no"',
+        "    qa/c-1.tone  4/5",
+        '      reason  "Why."',
+        '      reply   "no"',
     ]
-    many = {f"c-{n}": JudgeGrade(1, 5, None) for n in range(1, 9)}
-    replies = dict.fromkeys(many, REPLIES["c-1"])
-    longer = replace(found, suites=(SuiteResult("qa", 8, (failed,), replies, 1, {"tone": many}),))
-    assert "and 3 more" in [line.strip() for line in check_lines(longer)]
     best = {"c-1": JudgeGrade(5, 5, None)}
     none = replace(found, suites=(SuiteResult("qa", 4, (failed,), REPLIES, 1, {"tone": best}),))
-    assert not [line for line in check_lines(none) if "below the best" in line]
+    assert not [line for line in check_lines(none) if " low grade" in line]

@@ -94,6 +94,9 @@ uv run --python 3.13 --isolated --only-group docs sphinx-build -W --keep-going -
 ```
 
 The last command builds the docs site into `docs/_build/html`. It needs Python 3.13. A broken link is an error.
+Ruff refuses a function that is too long, has too many branches, or has too many nested blocks. The limits are in
+`pyproject.toml`. If a function is above a limit, divide it. Do not raise the limit.
+
 `uv run ruff format .` corrects the format. To run one test file, give its path, for example
 `uv run pytest tests/unit/test_scoring.py`.
 

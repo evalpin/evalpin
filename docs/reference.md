@@ -29,7 +29,6 @@ flags with `--help`.
 | `evalpin check` | It compares the recordings with your files, calculates the scores, and applies the gate. It uses no network and no API key. |
 | `evalpin record` | It calls the provider for each stale or missing recording. Then it writes the recordings and the score file. |
 | `evalpin init` | It writes a small example project to a folder. It uses no network and no API key. |
-| `evalpin ui` | It shows the result of `check` in a terminal app. It needs an extra. |
 
 <!-- flags: evalpin -->
 | Flag | Default | Meaning |
@@ -57,24 +56,21 @@ can have file paths and text of your cases, so read it before you publish it.
 | `--write-scores` | Off | Write the [score file](#score-file) from the recordings. Do not use it in a CI job. |
 | `--help` | None | Print the help and stop. |
 
-The plain text has these parts, in this order. The terminal and the log of GitHub Actions do not have parts 1 and 6:
+The output has these parts, in this order. A part that has nothing to show is not there:
 
-1. The number of suites and cases, and the base branch.
-2. What makes the gate weaker than on the base branch. See [Gate weakened](#gate-weakened).
-3. The stale recordings with their changes, the missing recordings, and each difference between the score
-   file and the recordings. If a gate failed, part 4 comes before this part.
-4. A table with a row for each metric. The metrics that fail are the first rows. Each of them has a line for
-   each rule that fails, and the first 5 wrong replies. For a [judge](#llm-rubric), these are the 5 worst grades.
-   If a score is above `max`, and the gate also has `min` or `max_drop`, there is no list, because no single reply
-   is wrong.
-   If `max_drop` fails and is smaller than the change of one case, or of one point of a judge, one more line says
-   so. "The 1/n rule" in [Choose a gate](gates.md) shows how to correct it. A `max_drop` of 0 has no such line.
-5. The replies and the grades that changed from the base branch. See [Changed replies](#changed-replies) and
+1. The result, with the reason in plain words.
+2. `weaker`: what makes the gate weaker than on the base branch. See [Gate weakened](#gate-weakened).
+3. `stale`, `edited`, and `new`: the stale recordings with their changes, the recordings that somebody edited by
+   hand, and the missing recordings. `stale` also shows each difference between the score file and the recordings.
+   If a gate failed, part 4 comes before this part.
+4. A row for each metric. The metrics that fail are the first rows. A suite with a stale or missing recording has no row.
+5. The wrong replies of the metrics that fail. For a [judge](#llm-rubric), these are the worst grades. If a score is
+   above `max`, and the gate also has `min` or `max_drop`, there is no list, because no single reply is wrong.
+6. The replies and the grades that changed from the base branch. See [Changed replies](#changed-replies) and
    [Changed grades](#changed-grades).
-6. The suites with no scores, because one of their recordings is stale or missing.
 7. The [notices and warnings](#notices-and-warnings), and the changed recordings.
-8. The next step after `next:`, if the check fails or if `--write-scores` writes a new score file.
-9. The result, for example `result: exit 0 OK`. The codes are in [Exit codes](#exit-codes).
+8. `next`: the next step, if the check fails or if `--write-scores` writes a new score file.
+9. The last line, for example `result: exit 0 OK`. The codes are in [Exit codes](#exit-codes).
 
 A script can use the exit code, the line that starts with `result:`, and the
 [JSON report](#json-report). The other lines are for people, and
@@ -82,29 +78,33 @@ they can change in each version. `check` writes the reports and the score file a
 cannot write one of them, the exit code is 2, also if the line has a different code. So if the two disagree,
 use the exit code.
 
-The place of the output sets its form. Each form has the same result and the same last line:
+The layout is the same in each place. The place sets only the color and the length of the lists:
 
-| Place | Form |
-|-------|------|
-| A terminal with 24-bit color and 72 columns or more | A short form: the result in the first line, one row for each score, and the colors of your terminal theme. |
-| The log of GitHub Actions | Text with colored labels. A pipe in a job also gets this form. |
-| All other places, for example a file, a pipe, or a small terminal | Plain text with no color codes. |
+| Place | Color | Length |
+|-------|-------|--------|
+| A terminal with 72 columns or more | Yes | No line is longer than the terminal, and the maximum is 100 columns. A list of replies or grades shows the first 5 items. |
+| A smaller terminal | Yes | A line can have any length. A list shows the first 20 items. |
+| The log of GitHub Actions, or a pipe in a job | Yes | A line can have any length. A list shows the first 20 items. |
+| A file, or a pipe | No | A line can have any length. A list shows the first 20 items. |
 
-The line `result:` never has color codes. To get the plain text in each place, set the environment variable
-`NO_COLOR` to `1`. evalpin finds 24-bit color with the variables `COLORTERM` and `WT_SESSION`.
+The line `result:` never has color codes. For output with no color in each place, set the environment variable
+`NO_COLOR` to `1`. If the encoding of the output does not have a symbol such as `✓`, evalpin prints an ASCII character.
 
-The short form shows the first 5 wrong replies. The log of GitHub Actions shows the first 20. In the short
-form, a score that passes shows only the score that it needs, or `max` if this is the only limit. A second row
-shows each limit if the score fails, if evalpin cannot fully check it, or if the gate has `max` and a different limit.
+A row of a metric has these parts:
 
-The columns of the table are:
+| Part | Meaning |
+|------|---------|
+| The symbol | `✓` is a pass, and `✕` is a failure. `!` is a score that `check` cannot compare, and `·` is a score with no gate. |
+| The number, and the bar | The score of this run. The symbol `┃` on the bar shows the limit. |
+| `needs` | The lowest score that passes: the higher of `min` and (the base score - `max_drop`). |
+| `max` | The highest score that passes. It is there if `max` is the only limit. |
+| The last number | The change from the base branch. It is there only if `check` can compare the two scores. |
 
-| Column | Meaning |
-|--------|---------|
-| `score` | The score of this run. |
-| `base` | The score of the base branch. The column is there only with a base branch. |
-| `needs` | The lowest score that passes: the higher of `min` and (`base` - `max_drop`). |
-| `min`, `max_drop`, `max` | The limits in the config. If `check` cannot use `max_drop`, a line below the row says why. The column `max` is there only if a gate has this limit. |
+A second row shows each limit and the base score. It is there if the score fails, or if evalpin cannot fully check it.
+It is also there if the gate has `max` and a different limit. If a line can have any length, it is there for each gate with `max_drop`.
+
+If `max_drop` fails and is smaller than the change of one case, or of one point of a judge, one more row says
+so. "The 1/n rule" in [Choose a gate](gates.md) shows how to correct it. A `max_drop` of 0 has no such row.
 
 Recordings that are stale for the same reason and with the same change are one block. The text of a case
 can be a part of the change, and then the change is different in each case. More than 3 such blocks of one
@@ -112,7 +112,7 @@ suite with the same changed fields become one block with one example.
 
 A wrong reply is a reply with the score 0. If `max` is the only limit in the gate, it is a reply with a score
 above 0. For a [`regex`](#graders) grader, the line says `does not match the pattern` or `matches the pattern`, and
-not the `expected` text. If a list shows a reply one time for all graders, and the reply has both problems, each
+not the `expected` text. The list shows a reply one time for all graders. If the reply has both problems, each
 text names its graders: `does not match the pattern (short), matches the pattern (no-apology)`. The output shows a
 maximum of 60 characters of each text, and of 120 for the reason of a judge.
 
@@ -293,6 +293,9 @@ object for each grade with different points:
 These lines do not change the exit code. They are in the output and in the report. The last two lines of
 the table are about the report, so they are only in the output, after the result.
 
+The table has the form of the report, for example `notice: removed: <name>`. Before the result, the output has spaces and no
+colon after the first word, for example `notice   removed: <name>`.
+
 <!-- notices -->
 | Line | Cause |
 |------|-------|
@@ -330,7 +333,7 @@ A list in a line has a maximum of 20 items. After them, the line has `and <numbe
 ### Gate weakened
 
 `check` reads the gate from the config of the pull request. So a pull request can make the gate weaker, and
-the check still passes. The section "Gate weakened" is at the top of the output and of the reports. It has a
+the check still passes. The section "Gate weakened" comes directly after the result, in the output and in the Markdown report. It has a
 line for each of these changes from the base branch:
 
 - `min` is lower, or `max_drop` or `max` is higher.
@@ -466,20 +469,20 @@ The output has these parts:
   provider that gets a key in a usual run has a line with its host.
 - If a grade needs a reply that is not known yet, the number of calls is an upper limit, and the cost is an estimate.
   The estimate uses 4 bytes for each token of the reply. When all replies are there, a line that starts with
-  `grades:` shows the real numbers. The form for a terminal with color does not have this line.
-- A line for each attempt. `DONE` shows the tokens and the cost. `RETRY` shows a failed attempt, and the wait
-  before the next one. `STOP` shows a call that gave no recording. `SKIP` shows the same for a grade, if the
+  `grades:` shows the real numbers.
+- A line for each attempt. `✓` shows the tokens and the cost. `◷` shows a failed attempt, and the wait
+  before the next one. `✕` shows a call that gave no recording. `!` shows the same for a grade, if the
   run continues. The cost of a failed attempt is what the provider can bill for it.
-- The total, each score, and the next step. With `--prune`, there is a line for each orphan recording: `DELETE`, or
-  `ORPHAN` in a dry run.
+- The result in plain words, and a row with the total of each suite.
+- Each score, and the next step. With `--prune`, there is a list of the orphan recordings: `deleted`, or `orphan` in a dry run.
 - The last line, for example `result: exit 4 BUDGET_EXCEEDED (3 of 10 recordings written, 3 calls, $0.0004)`.
   The recordings that a stopped run wrote stay. An error goes to stderr. If an error occurs before the
   first part, there is no last line. After `--dry-run` the line is, for example,
   `result: exit 0 OK (dry run, 10 calls, at most $0.0039 with no retry)`. If there is nothing to record, it is, for
   example, `result: exit 0 OK (10 recordings are fresh, 0 calls, $0.00)`.
 
-In a terminal with color, one line shows the current call and the cost, and each suite has one row. The
-table with the forms of the output is in [evalpin check](#evalpin-check), and it also applies to `record`.
+In a terminal with color, one line shows the current call and the cost, and not a line for each attempt. The
+table with the places of the output is in [evalpin check](#evalpin-check), and it also applies to `record`.
 
 ### evalpin init
 
@@ -498,55 +501,6 @@ example has 4 cases, their recordings, and a score file. Its provider is `fake`,
 - If `init` cannot write one of the files, it deletes the files and folders that it made. So you get all files or none.
 - `init` does not follow a symbolic link in the project, such as a link with the name `prompts`. If `DIR` is in a git
   checkout, the [rule of `record`](#evalpin-record) for links in the path is also the rule of `init`.
-
-### evalpin ui
-
-`evalpin ui` shows the result of [`evalpin check`](#evalpin-check) for the files on disk in a terminal app. Version 0.2.0
-does not have this command. The app needs [Textual](https://textual.textualize.io/), which a normal installation does not
-have. Install the extra `ui`. These commands also update an older evalpin:
-
-- With pip: `pip install --upgrade "evalpin[ui]"`
-- With uv: `uv tool install "evalpin[ui]@latest"`
-
-<!-- flags: ui -->
-| Flag | Default | Meaning |
-|------|---------|---------|
-| `--config PATH` | `evalpin.yaml` | The config file. |
-| `--suite NAME` | All suites | Show only this suite. Repeat the flag for more suites. |
-| `--base-ref REF` | `origin/$GITHUB_BASE_REF`, if this variable is set | The git ref of the base branch. |
-| `--help` | None | Print the help and stop. |
-
-From top to bottom, the app shows the result, the scores, the notes, the list, and the last row with the keys. The list
-has what a person must look at: changes that make a recording stale, cases with no recording, wrong replies, bad
-grades, and replies that are different from the base branch. The details of the selected case are at the right side of
-the list, or below it in a window with less than 90 columns.
-
-| Key | What it does |
-|-----|--------------|
-| `↑`, `↓`, `k`, `j` | Go to the previous or the next item. In the help and the notes, scroll. |
-| `home`, `end` | Go to the first or the last item. |
-| `space`, `pgdn` | Scroll down in the details. |
-| `b`, `pgup` | Scroll up in the details. |
-| `/` | Search in the names, the inputs, the expected texts, and the replies of all cases. `enter` keeps the list. |
-| `a` | Show all cases, or only what a person must look at. |
-| `n` | Show all scores, all notes, and the next step. |
-| `?` | Show the keys and the marks. |
-| `esc` | Close the page, the search, or the list of all cases. |
-| `q`, `ctrl+q` | Close the app. |
-
-The mouse can select a case and scroll. The page [Use the terminal app](terminal-app.md) has an example.
-
-- The window must have 60 columns and 16 rows or more. In a window with less than 30 rows, the app shows fewer scores
-  and notes. The key `n` shows all of them.
-- When you close the app, the exit code is 0, also if the result is `FAIL`. The gate of a pull request is
-  `evalpin check`.
-- The app reads the files one time, at the start. It changes no file and makes no call.
-- The app does not start without the extra, if the variable `CI` is set, or if the standard input, output, or error is
-  not a terminal (exit 2). A terminal with `TERM=dumb` cannot show the app, so this is exit 2 too.
-- In the app, `Ctrl-C` does not stop evalpin. Press `q`.
-- The app shows `***` in place of each API key of the config that is in the environment. `check` loads no key, so it
-  cannot do this. A short key, such as `x` for a local server, also hides the same letters in a reply. If a key has
-  a space or a line break, each part of it is hidden, so a short part can hide a normal word.
 
 ## Files of a project
 
@@ -1369,7 +1323,6 @@ Causes of exit 2:
   [limit](#files-of-a-project).
 - The pattern of a [`regex`](#graders) grader is not valid, or goes above a limit on a reply of this run.
 - `init` cannot make the files. See [`evalpin init`](#evalpin-init).
-- `ui` cannot start. See [`evalpin ui`](#evalpin-ui).
 
 After exit 4, exit 5, or Ctrl-C, the complete recordings stay, and the score file does not change. Run
 `evalpin record` again to continue. It makes calls only for the other cases.

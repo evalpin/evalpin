@@ -46,8 +46,8 @@ evalpin check                    # exit 0
 
 <!-- output: suite -->
 ```text
-PASS   qa/exact-answer  0.7500  0.7000  0.7000  -
-PASS   unknown/says-so  1.0000  1.0000  1.0000  -
+  ✓ qa/exact-answer  0.7500  ━━━━━━━━━━━━━━┃─────  needs 0.7000
+  ✓ unknown/says-so  1.0000  ━━━━━━━━━━━━━━━━━━━┃  needs 1.0000
 ```
 
 - `--suite` is only a filter. Without it, `record` also makes no call for a case with a current recording.
@@ -217,10 +217,12 @@ evalpin check                    # exit 3
 
 <!-- output: changed -->
 ```text
-STALE  shop/return: request changed (- in the recording, + now)
-       messages[1].content changed
-       - Text: You can return shoes for 30 days after you get them.
-       + Text: You can return shoes for 14 days after you get them.
+  stale    shop/return
+           The request changed. - is in the recording, + is now.
+
+           messages[1].content
+           - Text: You can return shoes for 30 days after you get them.
+           + Text: You can return shoes for 14 days after you get them.
 ```
 
 Here the correct answer changed too, so change `expected` in `make_cases.py`. Then run the script and `evalpin record`.

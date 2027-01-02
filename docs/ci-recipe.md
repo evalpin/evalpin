@@ -123,7 +123,7 @@ command of the message in a step before `check`.
 ### Merge queue
 
 GitHub sets `GITHUB_BASE_REF` only for the events of a pull request. In a merge queue, the variable is
-empty. Then `check` does not apply `max_drop`, and it prints `notice: no base ref`. So give the base commit
+empty. Then `check` does not apply `max_drop`, and it prints the notice `no base ref`. So give the base commit
 yourself. Make two changes in the workflow:
 
 1. Replace the line `on: pull_request` with this text:

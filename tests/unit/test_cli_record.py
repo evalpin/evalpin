@@ -71,14 +71,15 @@ def test_record_writes_the_recordings_and_prints_to_stdout(
     assert captured.err == ""
     lines = captured.out.splitlines()
     assert [line.split()[1] for line in lines[2:6]] == ["s1/c1", "s1/c2", "s2/c1", "s2/c2"]
-    assert lines[6].startswith("total  4 of 4 recordings  ")
-    assert lines[8:10] == ["score  s1/g  1.0000", "score  s2/g  1.0000"]
+    assert lines[9].startswith("  ✓ s1  2 of 2 recordings  ")
+    assert lines[10].startswith("  ✓ s2  2 of 2 recordings  ")
+    assert lines[12:14] == ["  scores   s1/g  1.0000", "           s2/g  1.0000"]
     assert lines[-1] == "result: exit 0 OK (4 of 4 recordings written, 4 calls, $0.00)"
 
     assert cli.main(["record"]) == 0
     assert capsys.readouterr().out == (
-        "evalpin record  0 calls, 4 recordings are fresh\n\n"
-        "score  s1/g  1.0000\nscore  s2/g  1.0000\n\n"
+        "✓ DONE  Each recording is fresh. No call was necessary.\n\n"
+        "  scores   s1/g  1.0000\n           s2/g  1.0000\n\n"
         "result: exit 0 OK (4 recordings are fresh, 0 calls, $0.00)\n"
     )
 
@@ -172,11 +173,11 @@ def test_an_error_of_close_does_not_replace_the_real_error(
     captured = capsys.readouterr()
     assert captured.err.startswith(stderr)
     assert "private text" not in captured.out + captured.err
-    failed, warning, total, _, result = captured.out.splitlines()[-5:]
-    assert failed == "STOP   s1/c1  no recording  $0.00"
-    assert warning.startswith("warning: provider ")
+    assert "  ✕ s1/c1  no recording  $0.00\n" in captured.out
+    assert " s1  0 of 2 recordings  " in captured.out
+    warning, _, result = captured.out.splitlines()[-3:]
+    assert warning.startswith("  warning  provider ")
     assert warning.endswith(" did not close (RuntimeError)")
-    assert total.startswith("total  0 of 4 recordings  ")
     assert result.startswith(f"result: exit {code} ")
 
 

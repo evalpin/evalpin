@@ -21,10 +21,10 @@ from evalpin.keys import (
     KEY_VERSION,
     build_key_material,
     canonical_bytes,
-    normalize_base_url,
     request_key,
 )
 from evalpin.messages import Message
+from evalpin.urls import normalize_base_url
 
 VECTOR_PATH = Path(__file__).parents[1] / "vectors" / "request_key_v1.json"
 DATA: dict[str, Any] = json.loads(VECTOR_PATH.read_bytes())

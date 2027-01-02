@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any, Final, NoReturn
 import pytest
 from pydantic import BaseModel
 
-from evalpin import baseref, cli, config, json_report, recordings, render, scorefile
+from evalpin import baseref, cli, config, json_report, recordings, render, scorefile, scoring
 from evalpin.check_result import (
     CheckResult,
     GradeCause,
@@ -31,14 +31,21 @@ from evalpin.check_result import (
 from evalpin.errors import (
     INTERRUPTED_EXIT_CODE,
     BaseRefError,
-    ConfigError,
     ExitCode,
     UsageError,
 )
-from evalpin.graders import GRADERS, LlmRubricGrader, build_grader
+from evalpin.graders.deterministic import (
+    ContainsGrader,
+    ExactGrader,
+    RegexGrader,
+    build_grader,
+    fingerprint_data,
+)
+from evalpin.graders.rubric import LlmRubricGrader
 from evalpin.keys import build_key_material, canonical_bytes, grader_fingerprint, request_key
 from evalpin.render import make_environment, render_suite
 from evalpin.run_check import run_check
+from evalpin.strict_yaml import YamlError, load_yaml
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -69,7 +76,9 @@ def models(module: Any) -> dict[str, type[BaseModel]]:
     }
 
 
-GRADER_TYPES: Final = {*GRADERS, LlmRubricGrader.type_name}
+GRADER_TYPES: Final = {
+    grader.type_name for grader in (ContainsGrader, ExactGrader, RegexGrader, LlmRubricGrader)
+}
 MODELS: Final = models(config) | models(recordings) | models(scorefile)
 
 
@@ -207,7 +216,9 @@ def test_the_fingerprint_example(tmp_path: Path) -> None:
     grader = build_grader(entry)
     data = json.loads(EXAMPLES["fingerprint"])
     metric = json.loads(EXAMPLES["scores"])["suites"]["math"]["metrics"]["exact-answer"]
-    fingerprint = grader_fingerprint(grader.type_name, grader.grader_id, grader.fingerprint_data())
+    fingerprint = grader_fingerprint(
+        grader.type_name, grader.grader_id, fingerprint_data(grader.options)
+    )
     assert request_key(data) == fingerprint == metric["grader_fingerprint"]
 
 
@@ -255,8 +266,8 @@ def test_every_exit_code_has_a_cause() -> None:
     ["yes", "Off", "n", "2026-12-17", "010", "0x10", "1_000", "1e-3", ".inf", "!!str x", "&a x"],
 )
 def test_the_yaml_rules(value: str) -> None:
-    with pytest.raises(ConfigError):
-        config.load_yaml(f"key: {value}\n", "evalpin.yaml")
+    with pytest.raises(YamlError):
+        load_yaml(f"key: {value}\n")
 
 
 def test_each_link_has_a_target() -> None:
@@ -318,7 +329,7 @@ def test_the_page_has_every_command() -> None:
     ]
 
 
-@pytest.mark.parametrize("command", ["evalpin", "check", "record", "init", "ui"])
+@pytest.mark.parametrize("command", ["evalpin", "check", "record", "init"])
 def test_the_page_has_every_flag_of_the_help(command: str) -> None:
     rows = marked_table(f"flags: {command}")
     real = help_rows("Options", *([] if command == "evalpin" else [command]))
@@ -490,8 +501,12 @@ def test_each_notice_is_on_the_page_and_each_row_is_real(
             found[name] = json.dumps(data).encode()
         return found
 
-    def too_slow(*_args: object) -> NoReturn:
-        raise UsageError("the pattern needs more than 2 s of CPU time")
+    score_replies = scoring.score_replies
+
+    def too_slow(suite: str, grader: Any, replies: list[Any]) -> Any:
+        if any(reply.endswith(" and more") for _, reply in replies):  # of the base
+            raise UsageError("the pattern needs more than 2 s of CPU time")
+        return score_replies(suite, grader, replies)
 
     with monkeypatch.context() as patch:
         patch.setattr("evalpin.baseref.read_base_files", other_replies)
@@ -518,7 +533,12 @@ def test_each_notice_is_on_the_page_and_each_row_is_real(
     path.write_text(text.replace(judge, judge.replace("openai", "demo")), encoding="utf-8")
     check(base=None)  # a live suite with a scripted judge
 
-    printed = {line for line in lines if line.startswith(("notice: ", "warning: "))}
+    printed = {line for line in lines if line.startswith("warning: ")}
+    printed |= {
+        ": ".join(line.split(maxsplit=1))
+        for line in lines
+        if line.startswith(("  notice   ", "  warning  "))
+    }
     patterns = [
         re.sub(r"<[a-z]+>", ".+", re.escape(row[0].strip("`").strip()))
         + r"(; `max_drop` is not checked)?"

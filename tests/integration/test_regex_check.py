@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import signal
 import subprocess
 import sys
@@ -14,9 +13,8 @@ from pathlib import Path
 import pytest
 
 from evalpin import cli, regex_process
-from evalpin.check_styled import log_lines, terminal_lines
-from evalpin.check_text import plain_lines
 from evalpin.run_check import run_check
+from evalpin.styled import PLAIN, Look
 
 needs_limits = pytest.mark.skipif(
     not regex_process.HAS_LIMITS, reason="this system has no limit for CPU time"
@@ -130,9 +128,9 @@ def test_a_slow_reply_on_the_base_is_a_notice_and_the_gate_decides(
     result = evalpin(project, "check", "--base-ref", "main")
     assert (result.returncode, result.stderr) == (code, "")
     assert "3 replies changed from main: 3 not compared" in result.stdout
-    lines = [line for line in result.stdout.splitlines() if line.startswith("notice: qa/g:")]
+    lines = [line for line in result.stdout.splitlines() if line.startswith("  notice   qa/g:")]
     assert lines == [
-        "notice: qa/g: the replies on the base are not compared: the pattern needs more than 2 s of "
+        "  notice   qa/g: the replies on the base are not compared: the pattern needs more than 2 s of "
         'CPU time at case "q-0"'
     ]
 
@@ -144,7 +142,7 @@ def test_the_comparison_runs_the_pattern_only_on_the_old_replies(
     capsys: pytest.CaptureFixture[str],
     missing: bool,
 ) -> None:
-    """A suite with a missing recording has no scores. Then its new replies need a run too."""
+    """A suite with a missing recording has no scores. Then its new replies go in the same run."""
     commit_base(project)
     record_again(project, "no number", "[0-9]+")
     if missing:
@@ -163,7 +161,8 @@ def test_the_comparison_runs_the_pattern_only_on_the_old_replies(
     count = 2 if missing else 3
     assert code == (3 if missing else 1)
     assert f"{count} replies changed from main: {count} now wrong" in out
-    assert sorted(texts) == [["no number"] * count, ["order 12"] * count]
+    old, new = ["order 12"] * count, ["no number"] * count
+    assert texts == ([old + new] if missing else [new, old])
 
 
 @needs_limits
@@ -239,12 +238,7 @@ def forms(project: Path, graders: str) -> dict[str, str]:
     assert evalpin(project, "record").returncode == 0
     page = project / "page.md"
     found: dict[str, str] = {}
-    for name, form in {
-        "plain": plain_lines,
-        "wide": lambda result: terminal_lines(result, 100),
-        "small": lambda result: terminal_lines(result, 72),
-        "log": log_lines,
-    }.items():
+    for name, look in {"plain": PLAIN, "wide": Look(100), "small": Look(72)}.items():
         lines: list[str] = []
         run_check(
             config=project / "evalpin.yaml",
@@ -253,9 +247,9 @@ def forms(project: Path, graders: str) -> dict[str, str]:
             report_md=page,
             emit=lines.append,
             environ={},
-            form=form,
+            look=look,
         )
-        found[name] = re.sub(r"\x1b\[[0-9;]*m", "", "\n".join(lines))
+        found[name] = "\n".join(lines)
     return found | {"report": page.read_text(encoding="utf-8")}
 
 
@@ -275,9 +269,8 @@ def test_a_wrong_reply_of_a_regex_names_the_pattern_and_not_the_expected_text(
 ) -> None:
     grader = f"      - {{id: g, type: regex, options: {{pattern: '{pattern}'}}, gate: {gate}}}\n"
     found = forms(project, grader)
-    assert (
-        f'         q-1  got "Paris"  {text}\n         q-2  got "Paris"  {text}\n' in found["plain"]
-    )
+    rows = f'    qa/q-1  "hi"  "Paris"  {text}\n    qa/q-2  "hi"  "Paris"  {text}\n'
+    assert rows in found["plain"]
     assert f'- `qa/q-1`: got `"Paris"`, {text}\n' in found["report"]
     for form in found.values():
         assert form.count(text) == 2
@@ -285,7 +278,7 @@ def test_a_wrong_reply_of_a_regex_names_the_pattern_and_not_the_expected_text(
         assert "expected" not in form
         assert "Rome" not in form
     hint = f"Correct the prompt, the model settings, or the pattern. {THEN}"
-    assert f"next: {hint}" in found["plain"]
+    assert f"  next     {hint}" in found["plain"]
     assert f"**Next:** {hint}" in found["report"]
 
 
@@ -295,16 +288,16 @@ def test_with_a_failed_exact_grader_too_the_expected_text_is_there(project: Path
         "      - {id: g, type: regex, options: {pattern: '^[a-z]+$'}, gate: {min: 1}}\n"
     )
     found = forms(project, graders)
-    assert '         q-2  expected "Rome"  got "Paris"\n' in found["plain"]
-    assert '         q-2  got "Paris"  does not match the pattern\n' in found["plain"]
+    row = '    qa/q-2  "hi"  "Rome" → "Paris"  does not match the pattern\n'
+    assert row in found["plain"]
     assert '- `qa/q-1`: got `"Paris"`, does not match the pattern\n' in found["report"]
     line = '- `qa/q-2`: expected `"Rome"`, got `"Paris"`, does not match the pattern\n'
     assert line in found["report"]
-    for name in ("wide", "small", "log"):
+    for name in ("plain", "wide", "small"):
         assert found[name].count("does not match the pattern") == 2
         assert found[name].count('"Rome"') == 1
     hint = "Correct the prompt, the model settings, the pattern, or a wrong `expected` text."
-    assert f"next: {hint} {THEN}" in found["plain"]
+    assert f"  next     {hint} {THEN}" in found["plain"]
 
 
 def test_the_order_of_the_graders_does_not_change_the_facts(project: Path) -> None:
@@ -324,18 +317,15 @@ def test_a_reply_that_fails_for_two_reasons_names_the_grader_of_each_reason(proj
     found = forms(project, regex("a", "^[a-z]+$", "min: 1") + regex("b", "Par", "max: 0"))
     both = "does not match the pattern (a), matches the pattern (b)"
     assert f'- `qa/q-1`: got `"Paris"`, {both}\n' in found["report"]
-    assert found["log"].count(f'got "Paris"  {both}') == 2
-    assert found["wide"].count(f'"Paris"  {both}') == 2
+    for name in ("plain", "wide"):
+        assert found[name].count(f'"Paris"  {both}') == 2
     rows = """\
     qa/q-1
-      reply     "Paris"
-      rule      does not match the pattern (a)
-      rule      matches the pattern (b)
+      reply  "Paris"
+      rule   does not match the pattern (a)
+      rule   matches the pattern (b)
 """
     assert rows in found["small"]
-    # This list belongs to one grader, so it needs no name.
-    assert '         q-1  got "Paris"  does not match the pattern\n' in found["plain"]
-    assert '         q-1  got "Paris"  matches the pattern\n' in found["plain"]
 
 
 def test_graders_with_the_same_reason_are_together(project: Path) -> None:
@@ -353,7 +343,7 @@ def test_a_regex_that_passes_is_not_in_the_next_step(project: Path, kind: str) -
         "      - {id: g, type: regex, options: {pattern: 'P'}, gate: {min: 1}}\n"
     )
     found = forms(project, graders)
-    assert '         q-2  expected "Rome"  got "Paris"\n' in found["plain"]
+    assert '    qa/q-2  "hi"  "Rome" → "Paris"\n' in found["plain"]
     hint = "Correct the prompt, the model settings, or a wrong `expected` text."
-    assert f"next: {hint} {THEN}" in found["plain"]
+    assert f"  next     {hint} {THEN}" in found["plain"]
     assert "the pattern" not in "".join(found.values())

@@ -7,6 +7,7 @@ import stat
 import sys
 from dataclasses import replace
 from fractions import Fraction
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -26,7 +27,6 @@ from evalpin.check_result import (
     StaleRecording,
     SuiteResult,
 )
-from evalpin.config import one_line
 from evalpin.recordings import EDITED_BY_HAND, REQUEST_CHANGED
 from evalpin.report import (
     MAX_BYTES,
@@ -35,18 +35,16 @@ from evalpin.report import (
     _section_limit,
     code_block,
     code_span,
-    deliver,
-    deliver_error,
-    keeps_text,
     render,
     render_error,
 )
+from evalpin.report_files import ReportFiles
 from evalpin.scoring import GatedMetric, GateUnits, MetricScore, NotCompared, UnscoredMetric
 from evalpin.stale import Change
+from evalpin.text import one_line
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
-    from pathlib import Path
 
     from markdown_it.token import Token
 
@@ -74,6 +72,27 @@ HOSTILE = [
     "\u202egnp.exe",
     "\x1b[31mred",
 ]
+
+
+def deliver(
+    data: bytes,
+    path: Path | None,
+    summary: str,
+    project: Path = Path(),
+    output: int | None = None,
+) -> list[str]:
+    """Write a Markdown report, as ``check`` does."""
+    files = ReportFiles(project / "evalpin.yaml", path, None, summary, output)
+    return files.write_markdown(lambda: data, project)
+
+
+def deliver_error(exc: Exception, path: Path | None, summary: str) -> None:
+    files = ReportFiles(Path("evalpin.yaml"), path, None, summary, inputs_known=True)
+    files.write_error(exc)
+
+
+def keeps_text(path: Path, summary: str, output: int | None) -> bool:
+    return ReportFiles(Path("evalpin.yaml"), None, None, summary, output).keeps_text(path)
 
 
 def tokens(markdown: str) -> list[Token]:

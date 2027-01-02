@@ -13,7 +13,7 @@ from evalpin.errors import BudgetExceeded, EvalpinError, ProviderFailure, UsageE
 from evalpin.messages import ProviderRequest, ProviderResponse
 from evalpin.paths import recording_path, score_file_path
 from evalpin.record_events import CallsEnded, RecordEvent
-from evalpin.record_text import RecordOutput
+from evalpin.record_styled import RecordOutput
 from evalpin.run_check import Evaluation, evaluate
 from evalpin.run_record import run_record
 
@@ -77,11 +77,11 @@ def test_a_run_writes_the_score_file_and_the_score_lines(tmp_path: Path) -> None
     lines: list[str] = []
     go(config, lines)
     assert lines[-7:] == [
-        "total  4 of 4 recordings  4 in, 5 out  $0.00",
+        "  ✓ qa  4 of 4 recordings  4 in, 5 out  $0.00",
         "",
-        "score  qa/exact-answer  0.7500",
+        "  score    qa/exact-answer  0.7500",
         "",
-        "next: Run `evalpin check`, then commit the files in .evalpin/.",
+        "  next     Run `evalpin check`, then commit the files in .evalpin/.",
         "",
         "result: exit 0 OK (4 of 4 recordings written, 4 calls, $0.00)",
     ]
@@ -98,9 +98,9 @@ def test_no_call_and_no_change_keeps_the_bytes(tmp_path: Path) -> None:
     lines: list[str] = []
     go(config, lines)
     assert lines == [
-        "evalpin record  0 calls, 4 recordings are fresh",
+        "✓ DONE  Each recording is fresh. No call was necessary.",
         "",
-        "score  qa/exact-answer  0.7500",
+        "  score    qa/exact-answer  0.7500",
         "",
         _NO_CALLS,
     ]
@@ -133,11 +133,11 @@ def test_a_deleted_score_file_is_written_again_with_no_call(tmp_path: Path) -> N
     lines: list[str] = []
     assert ", 0 calls, " in go(config, lines)
     assert lines == [
-        "evalpin record  0 calls, 4 recordings are fresh",
+        "✓ DONE  Each recording is fresh. No call was necessary.",
         "",
-        "score  qa/exact-answer  0.7500",
+        "  score    qa/exact-answer  0.7500",
         "",
-        "next: Run `evalpin check`, then commit the files in .evalpin/.",
+        "  next     Run `evalpin check`, then commit the files in .evalpin/.",
         "",
         _NO_CALLS,
     ]
@@ -152,11 +152,11 @@ def test_suite_keeps_the_other_entries_and_a_removed_suite_goes(tmp_path: Path) 
     lines: list[str] = []
     go(config, lines, "a")
     assert lines == [
-        "evalpin record  0 calls, 1 recording is fresh",
+        "✓ DONE  Each recording is fresh. No call was necessary.",
         "",
-        "score  a/exact-answer  1.0000",
+        "  score    a/exact-answer  1.0000",
         "",
-        "next: Run `evalpin check`, then commit the files in .evalpin/.",
+        "  next     Run `evalpin check`, then commit the files in .evalpin/.",
         "",
         "result: exit 0 OK (1 recording is fresh, 0 calls, $0.00)",
     ]
@@ -220,8 +220,12 @@ def test_exit_5_writes_no_score_file(tmp_path: Path, monkeypatch: pytest.MonkeyP
         "for each case of the suite."
     )
     assert lines[2:] == [
-        "STOP   qa/q-1  no recording  $0.00",
-        "total  0 of 4 recordings  no usage  $0.00",
+        "  ✕ qa/q-1  no recording  $0.00",
+        "",
+        "✕ STOP  0 of 4 recordings are written. An error in evalpin stopped the run.",
+        "",
+        "  ✕ qa  0 of 4 recordings  no usage  $0.00",
+        "    qa/q-1 has no recording. The provider bills nothing for this case.",
         "",
         "result: exit 5 PROVIDER_ERROR (0 of 4 recordings written, 1 call, $0.00)",
     ]

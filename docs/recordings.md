@@ -84,12 +84,15 @@ Then `evalpin check` stops with exit 3 and shows the reason:
 
 <!-- output: stale -->
 ```text
-STALE  qa/q-1, q-2, q-3, q-4: request changed (- in the recording, + now)
-       messages[0].content changed
-       - Answer briefly.
-       + Answer in one word.
+  stale    qa/q-1, q-2, q-3, q-4
+           The request changed. - is in the recording, + is now.
 
-MISSING  qa/q-5: no recording
+           messages[0].content
+           - Answer briefly.
+           + Answer in one word.
+
+  new      qa/q-5
+           There is no recording.
 ```
 
 `evalpin record` calls the model for the stale and missing recordings only. It does not call it for a fresh one, so a

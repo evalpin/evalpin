@@ -17,9 +17,6 @@ Set Framerate 15
 Set TypingSpeed 35ms
 Set WaitTimeout 20s
 
-# evalpin uses color only in a terminal with 24-bit color.
-Env COLORTERM "truecolor"
-
 Type "# 1. Check the example: 4 cases and a fake provider. No API key." Enter
 Wait
 Type "cp -r evalpin/examples/quickstart demo" Enter

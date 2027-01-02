@@ -13,8 +13,8 @@ import pytest
 
 import evalpin.run_check
 from evalpin import cli
-from evalpin.check_text import plain_lines
 from evalpin.errors import Findings
+from evalpin.styled import PLAIN
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -63,7 +63,7 @@ def test_arguments_reach_the_pipeline(
     monkeypatch.setattr(evalpin.run_check, "run_check", run_check)
     assert cli.main(["check", *args]) == 0
     assert seen.pop("emit") is cli._write_stdout
-    assert seen.pop("form") is plain_lines
+    assert seen.pop("look") == PLAIN
     assert seen.pop("annotate") is None
     assert seen == expected
 

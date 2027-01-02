@@ -1,6 +1,6 @@
 """Provider protocol and provider errors.
 
-Only ``run_record.py`` imports this package, inside a function body.
+Only ``run_record.py`` imports this package, and only a function body imports ``run_record.py``.
 """
 
 from collections.abc import Mapping
@@ -130,7 +130,6 @@ def build_provider(
 
     ``openai-compatible`` reads its API key from ``environ`` here. A missing or empty key
     raises ValueError that shows neither the key nor the value of ``api_key_env``.
-    ``run_record`` calls this inside a function body.
     """
     if isinstance(config, FakeProviderConfig):
         return FakeProvider(

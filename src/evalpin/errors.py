@@ -11,7 +11,6 @@ import traceback
 import unicodedata
 from dataclasses import dataclass
 from enum import IntEnum
-from importlib.metadata import PackageNotFoundError, metadata
 from typing import TYPE_CHECKING, ClassVar, Final
 
 if TYPE_CHECKING:
@@ -33,7 +32,7 @@ class ExitCode(IntEnum):
 # Ctrl-C (SIGINT). A process code, not an ExitCode member.
 INTERRUPTED_EXIT_CODE: Final = 130
 
-_FALLBACK_ISSUES_URL: Final = "https://github.com/evalpin/evalpin/issues"
+_ISSUES_URL: Final = "https://github.com/evalpin/evalpin/issues"
 _MESSAGE_LIMIT: Final = 200
 _TRACE_LINES: Final = 200
 _TRACE_WIDTH: Final = 500
@@ -47,8 +46,6 @@ REDACTED: Final = "***"
 _BEARER_PREFIX: Final = "Bearer "
 # value -> the forms in which the value can occur in a text (see `_forms`)
 _SECRETS: dict[str, tuple[str, ...]] = {}
-# The same for each part that is only hidden (see `hide_parts`)
-_PARTS: dict[str, tuple[str, ...]] = {}
 
 
 def _forms(value: str) -> tuple[str, ...]:
@@ -82,38 +79,19 @@ def register_secret(value: str) -> None:
         _SECRETS[value] = _forms(value)
 
 
-def hide_parts(value: str) -> None:
-    """Hide each part of a secret with a space or a line break too, for a text on more than one line.
-
-    Only `redact` uses the parts. A part can be a normal word, so `contains_secret` ignores it:
-    a run must not stop for it. Only the terminal app calls this. ``record`` refuses such a key.
-    """
-    for part in value.split():
-        _PARTS[part] = _forms(part)
-
-
 def clear_secrets() -> None:
     """Forget every registered value. For tests, and for a second run in one process."""
     _SECRETS.clear()
-    _PARTS.clear()
 
 
-def _all_needles() -> list[str]:
+def all_needles() -> list[str]:
+    """Return each text that `redact` looks for."""
     needles: list[str] = []
-    # A copy, because a run in the app can add a key in its own thread.
-    for forms in (*_SECRETS.values(), *_PARTS.values()):
+    for forms in _SECRETS.values():
         for form in forms:
             needles.append(form)
             needles.append(_BEARER_PREFIX + form)
     return needles
-
-
-def _mark(mask: bytearray, text: str, needle: str) -> None:
-    """Mark every occurrence of the needle in the text, overlapping ones included."""
-    index = text.find(needle)
-    while index != -1:
-        mask[index : index + len(needle)] = b"\x01" * len(needle)
-        index = text.find(needle, index + 1)
 
 
 def redact(text: str) -> str:
@@ -124,24 +102,19 @@ def redact(text: str) -> str:
     ``***``, so no fragment of a value stays when values overlap. With no registered value
     the text is returned as is.
     """
-    if not _SECRETS and not _PARTS:
+    if not _SECRETS:
         return text
     mask = bytearray(len(text))
-    for needle in _all_needles():
-        _mark(mask, text, needle)
-    if not any(mask):
-        return text
-    parts: list[str] = []
-    in_run = False
-    for char, marked in zip(text, mask, strict=True):
-        if marked:
-            if not in_run:
-                parts.append(REDACTED)
-                in_run = True
-        else:
-            parts.append(char)
-            in_run = False
-    return "".join(parts)
+    for needle in all_needles():
+        at = text.find(needle)
+        while at != -1:
+            mask[at : at + len(needle)] = b"\x01" * len(needle)
+            at = text.find(needle, at + 1)
+    parts, at = [], 0
+    for run in re.finditer(b"\x01+", mask):
+        parts += [text[at : run.start()], REDACTED]
+        at = run.end()
+    return "".join([*parts, text[at:]])
 
 
 def contains_secret(text: str) -> bool:
@@ -226,30 +199,17 @@ def _safe(text: str) -> str:
     return _one_line(redact(text))
 
 
-def _sentence(text: str | None) -> str:
+def _sentence(text: str) -> str:
     """Return the text as one line with a final period, or "" when the text is empty."""
-    if text is None:
-        return ""
     clean = _safe(text).rstrip()
-    if not clean:
-        return ""
-    return clean if clean.endswith(_SENTENCE_END) else clean + "."
+    return clean if not clean or clean.endswith(_SENTENCE_END) else f"{clean}."
 
 
 def _render(what: str, where: str | None, why: str | None, fix: str | None) -> str:
     """Join the parts of one error. The result has no "error: " prefix and no newline."""
-    parts: list[str] = []
-    where_text = _safe(where) if where else ""
-    what_text = _sentence(what)
-    if where_text and what_text:
-        what_text = f"{where_text}: {what_text}"
-    elif where_text:
-        what_text = _sentence(where_text)
-    parts.append(what_text)
-    parts.append(_sentence(why))
-    parts.append(_safe(fix) if fix else "")
-    body = " ".join(part for part in parts if part)
-    return body or _sentence(_UNKNOWN_ERROR)
+    first = ": ".join(part for part in (where, what) if part and part.strip())
+    parts = [_sentence(first), _sentence(why or ""), _safe(fix or "")]
+    return " ".join(part for part in parts if part) or _sentence(_UNKNOWN_ERROR)
 
 
 def _redact_optional(text: str | None) -> str | None:
@@ -310,10 +270,8 @@ class ConfigIssue:
 
     def render(self) -> str:
         """Return the issue as one line of text for the user."""
-        file, problem = _safe(self.file), _safe(self.problem)
-        if self.path:
-            return redact(f"error: {file}: {_safe(self.path)}: {problem}")
-        return redact(f"error: {file}: {problem}")
+        parts = (self.file, self.path, self.problem)
+        return redact(": ".join(["error", *(_safe(part) for part in parts if part)]))
 
 
 class ConfigError(UsageError):
@@ -362,17 +320,9 @@ class ProviderFailure(EvalpinError):  # noqa: N818
 
     exit_code: ClassVar[ExitCode] = ExitCode.PROVIDER_ERROR
 
-    def __init__(
-        self,
-        what: str,
-        *,
-        cause: Exception,
-        where: str | None = None,
-        why: str | None = None,
-        fix: str | None = None,
-    ) -> None:
+    def __init__(self, what: str, *, cause: Exception, **more: str | None) -> None:
         self.cause = cause
-        super().__init__(what, where=where, why=why, fix=fix)
+        super().__init__(what, **more)
 
 
 def ensure_no_secret(text: str, *, where: str) -> None:
@@ -395,19 +345,6 @@ def error_lines(exc: EvalpinError) -> list[str]:
     return exc.lines()
 
 
-def _issues_url() -> str:
-    """Return the Issues URL from the package metadata, or the fallback constant."""
-    try:
-        entries = metadata("evalpin").get_all("Project-URL") or []
-    except PackageNotFoundError:
-        return _FALLBACK_ISSUES_URL
-    for entry in entries:
-        label, _, url = entry.partition(",")
-        if label.strip() == "Issues" and url.strip():
-            return str(url.strip())
-    return _FALLBACK_ISSUES_URL
-
-
 def traceback_lines(exc: BaseException) -> list[str]:
     """Return the traceback for ``--verbose``: redacted, and each line safe for a terminal.
 
@@ -417,7 +354,7 @@ def traceback_lines(exc: BaseException) -> list[str]:
     """
     try:
         text = "".join(traceback.format_exception(exc))
-    except Exception:  # a broken exception must not hide the error that we report
+    except Exception:  # noqa: BLE001 - a broken exception must not hide the error that we report
         return []
     # Redact before the split and the cut, so that they cannot split a secret.
     lines = redact(text).rstrip("\n").split("\n")
@@ -431,7 +368,7 @@ def internal_error_line(exc: BaseException) -> str:
     """Return the message that the CLI prints for an unexpected error (exit 70)."""
     try:
         text = str(exc)
-    except Exception:  # a broken __str__ must not hide the error that we report
+    except Exception:  # noqa: BLE001 - a broken __str__ must not hide the error that we report
         text = ""
     if isinstance(exc, EvalpinError):
         # str() of an evalpin error starts with "error: "; the line already says "internal error".
@@ -443,4 +380,4 @@ def internal_error_line(exc: BaseException) -> str:
         head += f": {message}"
     if not head.endswith(_SENTENCE_END):
         head += "."
-    return redact(f"{head} This is a bug in evalpin. Report it at {_issues_url()}.")
+    return redact(f"{head} This is a bug in evalpin. Report it at {_ISSUES_URL}.")
