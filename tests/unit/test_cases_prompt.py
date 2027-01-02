@@ -54,7 +54,7 @@ def cases_lines(root: Path, text: str, *, require_expected: bool = False) -> lis
     """Load a cases file that must fail. Return the rendered issue lines."""
     path = write_bytes(root, text.encode("utf-8"))
     with pytest.raises(ConfigError) as exc_info:
-        load_cases(path, "cases/c.jsonl", require_expected=require_expected)
+        load_cases(path, "cases/c.jsonl", ["exact"] if require_expected else [])
     assert exc_info.value.exit_code == 2
     return exc_info.value.lines()
 
@@ -67,7 +67,7 @@ def one_line(root: Path, text: str, *, require_expected: bool = False) -> str:
 
 def load_one_case(root: Path, text: str) -> Case:
     """Load a valid cases file with one case."""
-    (case,) = load_cases(write_bytes(root, text.encode("utf-8")), "c.jsonl", require_expected=False)
+    (case,) = load_cases(write_bytes(root, text.encode("utf-8")), "c.jsonl")
     return case
 
 
@@ -79,7 +79,7 @@ def test_valid_cases_in_file_order(tmp_path: Path) -> None:
         VALID_LINE + '\n{"id": "q-002", "vars": {"n": 1, "ok": true, "x": null, "l": [1, "a"]}}\n'
     )
     path = write_bytes(tmp_path, text.encode())
-    cases = load_cases(path, "c.jsonl", require_expected=False)
+    cases = load_cases(path, "c.jsonl")
     assert [c.id for c in cases] == ["q-001", "q-002"]
     assert cases[0].vars == {"question": "Why?"}
     assert cases[0].expected == "Because."
@@ -91,20 +91,20 @@ def test_id_boundaries_are_accepted(tmp_path: Path) -> None:
     long_id = "a" + "b" * 79
     text = f'{{"id": "0", "vars": {{}}}}\n{{"id": "{long_id}", "vars": {{}}}}\n'
     path = write_bytes(tmp_path, text.encode())
-    cases = load_cases(path, "c.jsonl", require_expected=False)
+    cases = load_cases(path, "c.jsonl")
     assert [c.id for c in cases] == ["0", long_id]
 
 
 def test_crlf_file(tmp_path: Path) -> None:
     text = VALID_LINE + "\r\n" + '{"id": "q-002", "vars": {}}\r\n'
     path = write_bytes(tmp_path, text.encode())
-    cases = load_cases(path, "c.jsonl", require_expected=False)
+    cases = load_cases(path, "c.jsonl")
     assert [c.id for c in cases] == ["q-001", "q-002"]
 
 
 def test_bom_is_accepted(tmp_path: Path) -> None:
     path = write_bytes(tmp_path, b"\xef\xbb\xbf" + VALID_LINE.encode() + b"\n")
-    cases = load_cases(path, "c.jsonl", require_expected=False)
+    cases = load_cases(path, "c.jsonl")
     assert [c.id for c in cases] == ["q-001"]
 
 
@@ -112,7 +112,7 @@ def test_u2028_in_string_is_not_a_line_break(tmp_path: Path) -> None:
     # A raw U+2028 inside a JSON string stays in the string. str.splitlines would split here.
     text = f'{{"id": "q-001", "vars": {{"t": "a{LS}b"}}}}\n'
     path = write_bytes(tmp_path, text.encode())
-    cases = load_cases(path, "c.jsonl", require_expected=False)
+    cases = load_cases(path, "c.jsonl")
     assert len(cases) == 1
     assert cases[0].vars == {"t": f"a{LS}b"}
 
@@ -120,7 +120,7 @@ def test_u2028_in_string_is_not_a_line_break(tmp_path: Path) -> None:
 def test_blank_lines_are_skipped(tmp_path: Path) -> None:
     text = "\n  \t \n" + VALID_LINE + "\n\n"
     path = write_bytes(tmp_path, text.encode())
-    assert len(load_cases(path, "c.jsonl", require_expected=False)) == 1
+    assert len(load_cases(path, "c.jsonl")) == 1
 
 
 def test_line_numbers_count_blank_lines(tmp_path: Path) -> None:
@@ -167,7 +167,7 @@ def test_non_finite_constants(tmp_path: Path, name: str) -> None:
 
 def test_finite_float_is_accepted(tmp_path: Path) -> None:
     path = write_bytes(tmp_path, b'{"id": "a", "vars": {"k": 1.5}}\n')
-    (case,) = load_cases(path, "c.jsonl", require_expected=False)
+    (case,) = load_cases(path, "c.jsonl")
     assert case.vars == {"k": 1.5}
 
 
@@ -195,7 +195,7 @@ def test_lone_surrogate(tmp_path: Path, text: str) -> None:
 
 def test_a_surrogate_pair_and_the_characters_next_to_the_range_are_accepted(tmp_path: Path) -> None:
     path = write_bytes(tmp_path, b'{"id": "a", "vars": {"k": "\\ud83d\\ude00 \\ud7ff \\ue000"}}\n')
-    (case,) = load_cases(path, "c.jsonl", require_expected=False)
+    (case,) = load_cases(path, "c.jsonl")
     assert case.vars == {"k": "\U0001f600 \ud7ff \ue000"}
 
 
@@ -298,7 +298,7 @@ def test_recursion_error_of_the_parser_is_reported(
     monkeypatch.setattr(json, "loads", too_deep)
     line = one_line(tmp_path, VALID_LINE + "\n")
     assert line == (
-        "error: cases/c.jsonl: line 1: the line is nested too deeply. Use fewer nested levels."
+        "error: cases/c.jsonl: line 1: the line is nested too deeply. Use at most 64 nested levels."
     )
 
 
@@ -395,7 +395,7 @@ def test_require_expected(tmp_path: Path) -> None:
 
 def test_expected_is_optional_without_the_exact_grader(tmp_path: Path) -> None:
     path = write_bytes(tmp_path, b'{"id": "q-001", "vars": {}}\n')
-    assert len(load_cases(path, "c.jsonl", require_expected=False)) == 1
+    assert len(load_cases(path, "c.jsonl")) == 1
 
 
 def test_explicit_null_expected_counts_as_missing(tmp_path: Path) -> None:
@@ -431,7 +431,7 @@ def test_two_issues_on_one_line(tmp_path: Path) -> None:
 
 def test_missing_cases_file(tmp_path: Path) -> None:
     with pytest.raises(ConfigError) as exc_info:
-        load_cases(tmp_path / "none.jsonl", "cases/none.jsonl", require_expected=False)
+        load_cases(tmp_path / "none.jsonl", "cases/none.jsonl")
     assert exc_info.value.lines() == [
         "error: cases/none.jsonl: the file does not exist. Check the path in the config file."
     ]
@@ -440,7 +440,7 @@ def test_missing_cases_file(tmp_path: Path) -> None:
 def test_cases_file_not_utf8(tmp_path: Path) -> None:
     path = write_bytes(tmp_path, b"\xff\xfe\x00")
     with pytest.raises(ConfigError) as exc_info:
-        load_cases(path, "c.jsonl", require_expected=False)
+        load_cases(path, "c.jsonl")
     assert exc_info.value.lines() == [
         "error: c.jsonl: the file is not valid UTF-8. Save the file as UTF-8."
     ]

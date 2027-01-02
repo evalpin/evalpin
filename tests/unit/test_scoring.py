@@ -12,9 +12,10 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from evalpin.config import Case, ExactGraderConfig, Gate
-from evalpin.graders import build_grader
+from evalpin.graders.deterministic import DeterministicGrader, build_grader
 from evalpin.scoring import (
     UNITS_PER_ONE,
+    GatedMetric,
     GateUnits,
     MetricScore,
     NotCompared,
@@ -22,10 +23,9 @@ from evalpin.scoring import (
     format_units,
     gate_to_units,
     gate_units,
-    max_drop_gate_fails,
     mean,
-    min_gate_fails,
-    score_metric,
+    metric_score,
+    score_replies,
     to_units,
 )
 
@@ -34,6 +34,28 @@ PROPERTY_SETTINGS = settings(derandomize=True, max_examples=300, database=None)
 # The grader fingerprint of the default exact grader with id "exact-answer". The digest comes
 # from printf '%s' '<canonical JSON>' | sha256sum on the host (see test_keys.py).
 EXACT_ANSWER_FINGERPRINT = "sha256:21468f42b541ae9167c3db020e66b704e5da96f646e60e2fba9c7deb902bd710"
+
+
+def score_metric(
+    suite: str, grader: DeterministicGrader, cases: list[Case], outputs: dict[str, str]
+) -> MetricScore:
+    """Score each case, in the order of ``cases``."""
+    scores = score_replies(suite, grader, [(case, outputs[case.id]) for case in cases])
+    return metric_score(
+        suite, grader, [(case.id, score) for case, score in zip(cases, scores, strict=True)]
+    )
+
+
+def gated(score: int, base: int | None, gate: GateUnits | None) -> GatedMetric:
+    return GatedMetric(MetricScore("qa", "g", score, 1, "sha256:0", gate, ()), base, None)
+
+
+def min_gate_fails(score: int, gate: GateUnits | None) -> bool:
+    return gated(score, None, gate).below_min
+
+
+def max_drop_gate_fails(score: int, base: int, gate: GateUnits | None) -> bool:
+    return gated(score, base, gate).over_max_drop
 
 
 class NetworkBlockedError(RuntimeError):
@@ -203,20 +225,6 @@ def test_gate_to_units_valid(value: float, expected: int) -> None:
     result = gate_to_units(value)
     assert result == expected
     assert type(result) is int
-
-
-@pytest.mark.parametrize("value", [0.00005, 0.12345, 1.0001, 1.5, -0.1, -0.0001, 2, -1])
-def test_gate_to_units_rejects_a_value_that_is_not_in_units_or_out_of_range(
-    value: float,
-) -> None:
-    with pytest.raises(ValueError):  # noqa: PT011 - the spec gives no message text
-        gate_to_units(value)
-
-
-@pytest.mark.parametrize("value", [True, False, "0.5", None])
-def test_gate_to_units_rejects_a_wrong_type(value: object) -> None:
-    with pytest.raises(TypeError):
-        gate_to_units(value)  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize(

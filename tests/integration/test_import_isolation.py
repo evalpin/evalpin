@@ -1,8 +1,8 @@
 """Import isolation in a fresh interpreter.
 
 The child process imports every ``evalpin`` module except ``evalpin.providers``
-and its submodules, and ``evalpin.ui.screen``, which needs the extra ``ui``. Then it reports which network clients and which provider
-modules are in ``sys.modules``. Both lists must be empty.
+and its submodules, and ``evalpin.run_record``, which imports them. Then it reports which network
+clients and which provider modules are in ``sys.modules``. Both lists must be empty.
 
 ``socket`` is not asserted because the standard library (``email.utils``, used by
 ``importlib.metadata``) imports it. The static test in
@@ -35,7 +35,6 @@ WATCHED = (
     "anthropic",
     "litellm",
     "evalpin.providers",
-    "textual",
 )
 
 
@@ -46,7 +45,7 @@ def is_providers(name):
 def import_all(package):
     imported = [package.__name__]
     for info in pkgutil.iter_modules(package.__path__, package.__name__ + "."):
-        if is_providers(info.name) or info.name == "evalpin.ui.screen":
+        if is_providers(info.name) or info.name == "evalpin.run_record":
             continue
         module = importlib.import_module(info.name)
         if info.ispkg:
@@ -78,7 +77,7 @@ def test_check_side_modules_do_not_load_a_network_client_or_the_providers() -> N
     )
     assert result.returncode == 0, result.stderr
     report = json.loads(result.stdout)
-    assert {"evalpin.messages", "evalpin.ui.start"} <= set(report["imported"])
+    assert {"evalpin.messages", "evalpin.run_check"} <= set(report["imported"])
     assert report["loaded"] == []
 
 
@@ -144,7 +143,6 @@ from pathlib import Path
 
 from evalpin.run_record import run_record
 
-providers_before = "evalpin.providers" in sys.modules
 root = Path(sys.argv[1])
 (root / "prompts").mkdir()
 (root / "cases").mkdir()
@@ -186,7 +184,7 @@ loaded = sorted(
     if any(name == w or name.startswith(w + ".") for w in WATCHED)
 )
 calls = sum(type(event).__name__ == "CallDone" for event in events)
-print(json.dumps({"calls": calls, "loaded": loaded, "providers_before": providers_before}))
+print(json.dumps({"calls": calls, "loaded": loaded}))
 """
 
 
@@ -202,6 +200,5 @@ def test_run_record_with_a_fake_only_project_does_not_load_an_http_client(
     )
     assert result.returncode == 0, result.stderr
     report = json.loads(result.stdout)
-    assert report["providers_before"] is False
     assert report["calls"] == 1
     assert report["loaded"] == []

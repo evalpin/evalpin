@@ -9,12 +9,10 @@ Rules:
 1. No module imports a network module at run time. The only exception is
    ``evalpin.providers.openai_compat``, which may import ``httpx``.
 2. Only ``evalpin.run_record`` may import ``evalpin.providers`` from outside the
-   package, and only inside a function body.
+   package. Only a function body may import ``evalpin.run_record``.
 3. ``evalpin.messages`` imports nothing from ``evalpin``.
 4. No module outside ``evalpin.providers`` calls ``__import__`` or ``import_module``
    with an argument that is not a string literal (record name ``<dynamic>``).
-5. Only ``evalpin.ui.screen`` imports Textual. Only a function of ``evalpin.ui.start`` imports
-   ``evalpin.ui.screen``, and only a function of ``evalpin.cli`` imports ``evalpin.ui.start``.
 
 ``exec`` and ``eval`` are already banned by the ruff ``S`` rules (S102, S307) in
 ``pyproject.toml``, so this test does not scan them.
@@ -59,13 +57,6 @@ HTTPX_ALLOWED_IN = "evalpin.providers.openai_compat"
 PROVIDERS = "evalpin.providers"
 RUN_RECORD = "evalpin.run_record"
 MESSAGES = "evalpin.messages"
-SCREEN = "evalpin.ui.screen"
-# A module, the only module that may import it, and whether the import may be at the top.
-APP_IMPORTS = (
-    ("textual", SCREEN, True),
-    (SCREEN, "evalpin.ui.start", False),
-    ("evalpin.ui", "evalpin.cli", False),
-)
 
 
 @dataclass(frozen=True)
@@ -232,15 +223,16 @@ def network_violations(modules: ImportMap) -> list[str]:
 
 
 def provider_import_violations(modules: ImportMap) -> list[str]:
-    """Rule 2: runtime imports of ``evalpin.providers`` from outside it."""
+    """Rule 2: runtime imports of the providers, and of ``run_record`` at the top of a module."""
     found: dict[tuple[str, int], str] = {}
     for module, records in modules.items():
         if _in_providers(module):
             continue
         for record in records:
-            if not record.runtime or not _matches(record.name, PROVIDERS):
+            if not record.runtime:
                 continue
-            if module == RUN_RECORD and not record.top_level:
+            paid = _matches(record.name, PROVIDERS) and module != RUN_RECORD
+            if not paid and not (_matches(record.name, RUN_RECORD) and record.top_level):
                 continue
             _keep_shortest(found, module, record.line, record.name)
     return _lines(found)
@@ -263,23 +255,6 @@ def dynamic_import_violations(modules: ImportMap) -> list[str]:
             continue
         found.update((module, r.line) for r in records if r.runtime and r.name == DYNAMIC)
     return [f"{module}:{line} has a dynamic import" for module, line in sorted(found)]
-
-
-def app_import_violations(modules: ImportMap) -> list[str]:
-    """Rule 5: runtime imports of the app from a wrong place."""
-    found: dict[tuple[str, int], str] = {}
-    for module, records in modules.items():
-        for record in records:
-            for banned, allowed_in, at_the_top in APP_IMPORTS:
-                if not record.runtime or not _matches(record.name, banned):
-                    continue
-                if banned == "evalpin.ui" and _matches(module, banned):
-                    break  # the modules of the app can use each other
-                if module == allowed_in and (at_the_top or not record.top_level):
-                    break
-                _keep_shortest(found, module, record.line, record.name)
-                break
-    return _lines(found)
 
 
 def _module_name(path: Path, root: Path) -> tuple[str, bool]:
@@ -324,7 +299,7 @@ def test_no_module_imports_a_network_module_except_httpx_in_openai_compat(
     assert not violations, "network imports:\n" + "\n".join(violations)
 
 
-def test_only_run_record_imports_the_providers_and_only_inside_a_function(
+def test_only_run_record_imports_the_providers_and_only_a_function_loads_it(
     package_imports: dict[str, list[ImportRecord]],
 ) -> None:
     violations = provider_import_violations(package_imports)
@@ -336,36 +311,6 @@ def test_no_module_outside_providers_has_a_dynamic_import(
 ) -> None:
     violations = dynamic_import_violations(package_imports)
     assert not violations, "dynamic imports:\n" + "\n".join(violations)
-
-
-def test_only_the_screen_imports_textual_and_only_a_function_loads_the_screen(
-    package_imports: dict[str, list[ImportRecord]],
-) -> None:
-    assert SCREEN in package_imports
-    violations = app_import_violations(package_imports)
-    assert not violations, "imports of the app:\n" + "\n".join(violations)
-
-
-@pytest.mark.parametrize(
-    ("module", "source", "problem"),
-    [
-        (SCREEN, "from textual.app import App", None),
-        ("evalpin.ui.start", "def f():\n    from evalpin.ui.screen import show", None),
-        ("evalpin.cli", "def f():\n    from evalpin.ui.start import run_ui", None),
-        (SCREEN, "from evalpin.ui.start import run_ui", None),
-        ("evalpin.ui.start", "def f():\n    import textual", "textual"),
-        ("evalpin.ui.start", "from evalpin.ui.screen import show", "evalpin.ui.screen"),
-        ("evalpin.cli", "from evalpin.ui.start import run_ui", "evalpin.ui.start"),
-        ("evalpin.cli", "def f():\n    from evalpin.ui import screen", "evalpin.ui.screen"),
-        ("evalpin.run_check", "def f():\n    import evalpin.ui.start", "evalpin.ui.start"),
-    ],
-)
-def test_the_rule_for_the_app_finds_a_wrong_import(
-    module: str, source: str, problem: str | None
-) -> None:
-    line = 2 if source.startswith("def") else 1
-    expected = [] if problem is None else [f"{module}:{line} imports {problem}"]
-    assert app_import_violations(_scan({module: source})) == expected
 
 
 def test_messages_imports_nothing_from_evalpin(
@@ -645,14 +590,12 @@ def test_rule_providers_flags_check_side_modules() -> None:
 
 def test_rule_providers_allows_run_record_only_inside_a_function() -> None:
     top = _scan({"evalpin.run_record": "from evalpin.providers import fake"})
-    assert provider_import_violations(top) == ["evalpin.run_record:1 imports evalpin.providers"]
-    in_class = _scan({"evalpin.run_record": "class C:\n    import evalpin.providers"})
-    assert provider_import_violations(in_class) == [
-        "evalpin.run_record:2 imports evalpin.providers"
-    ]
-    inside = _scan({"evalpin.run_record": "def f():\n    from evalpin.providers import fake"})
+    assert provider_import_violations(top) == []
+    at_top = _scan({"evalpin.cli": "class C:\n    import evalpin.run_record"})
+    assert provider_import_violations(at_top) == ["evalpin.cli:2 imports evalpin.run_record"]
+    inside = _scan({"evalpin.cli": "def f():\n    from evalpin.run_record import run_record"})
     assert provider_import_violations(inside) == []
-    inside_async = _scan({"evalpin.run_record": "async def f():\n    import evalpin.providers"})
+    inside_async = _scan({"evalpin.cli": "async def f():\n    import evalpin.run_record"})
     assert provider_import_violations(inside_async) == []
 
 

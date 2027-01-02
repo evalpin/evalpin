@@ -113,18 +113,17 @@ def check(root: Path, *suites: str, base_ref: str | None = "origin/main") -> tup
     notes = [
         line
         for line in lines
-        if line.startswith(("notice: ", "warning: ")) and not line.startswith(CHANGED)
+        if line.startswith(("  notice   ", "  warning  ")) and not line.startswith(CHANGED)
     ]
     report = out.read_text(encoding="utf-8")
     shown = report.partition("### Warnings and notices\n\n")[2].splitlines()
-    assert [line.removeprefix("- ").strip("`") for line in shown if line.startswith("- ")] == [
-        note.strip("`") for note in notes
-    ]
+    in_report = [line.removeprefix("- ").strip("`") for line in shown if line.startswith("- ")]
+    assert [": ".join(note.split(maxsplit=1)).strip("`") for note in notes] == in_report
     return int(exit_code(findings)), notes
 
 
-CASES_CHANGED = "notice: cases file changed: cases/qa.jsonl"
-CHANGED = "notice: recordings changed from the base: "  # the report has a section for them
+CASES_CHANGED = "  notice   cases file changed: cases/qa.jsonl"
+CHANGED = "  notice   recordings changed from the base: "  # the report has a section for them
 
 
 # --- the cases are not those of the base ---
@@ -150,7 +149,7 @@ def test_removed_cases_are_only_in_the_section_gate_weakened(repo: Path) -> None
         emit=lines.append,
         environ={},
     )
-    assert "       qa: 2 of 4 cases are removed: q-3, q-4" in lines
+    assert "           qa: 2 of 4 cases are removed: q-3, q-4" in lines
 
 
 def test_removed_and_new_cases_together_show_both_numbers(repo: Path) -> None:
@@ -161,7 +160,7 @@ def test_removed_and_new_cases_together_show_both_numbers(repo: Path) -> None:
     record(repo)
     assert check(repo) == (
         0,
-        ["warning: qa/exact-answer: the number of cases changed: base 4, now 6", CASES_CHANGED],
+        ["  warning  qa/exact-answer: the number of cases changed: base 4, now 6", CASES_CHANGED],
     )
 
 
@@ -179,7 +178,7 @@ def test_removed_cases_with_no_gate_show_both_numbers(repo: Path) -> None:
     record(repo)
     assert check(repo) == (
         0,
-        ["warning: qa/exact-answer: the number of cases changed: base 4, now 2", CASES_CHANGED],
+        ["  warning  qa/exact-answer: the number of cases changed: base 4, now 2", CASES_CHANGED],
     )
 
 
@@ -188,7 +187,7 @@ def test_added_cases_show_both_numbers(repo: Path) -> None:
     record(repo)
     assert check(repo) == (
         0,
-        ["warning: qa/exact-answer: the number of cases changed: base 4, now 5", CASES_CHANGED],
+        ["  warning  qa/exact-answer: the number of cases changed: base 4, now 5", CASES_CHANGED],
     )
 
 
@@ -204,7 +203,7 @@ def test_added_cases_with_a_weaker_limit_show_both_numbers(repo: Path) -> None:
     record(repo)
     assert check(repo) == (
         0,
-        ["warning: qa/exact-answer: the number of cases changed: base 4, now 5", CASES_CHANGED],
+        ["  warning  qa/exact-answer: the number of cases changed: base 4, now 5", CASES_CHANGED],
     )
 
 
@@ -237,9 +236,9 @@ def test_the_section_of_one_suite_does_not_hide_the_warning_of_a_different_one(r
     assert check(repo) == (
         0,
         [
-            "warning: two/exact-answer: the number of cases changed: base 4, now 3",
+            "  warning  two/exact-answer: the number of cases changed: base 4, now 3",
             CASES_CHANGED,
-            "notice: cases file changed: cases/two.jsonl",
+            "  notice   cases file changed: cases/two.jsonl",
         ],
     )
 
@@ -258,7 +257,7 @@ def test_a_stale_suite_also_shows_its_cases_file(repo: Path) -> None:
 def test_cases_file_with_no_base_ref_gives_no_note(repo: Path) -> None:
     write_cases(repo / "cases/qa.jsonl", dict.fromkeys(FOUR, "ok"))
     record(repo)
-    assert check(repo, base_ref=None) == (0, ["notice: no base ref; `max_drop` is not checked"])
+    assert check(repo, base_ref=None) == (0, ["  notice   no base ref; `max_drop` is not checked"])
 
 
 def test_two_suites_with_one_cases_file_give_one_line(repo: Path) -> None:
@@ -277,9 +276,9 @@ def test_only_the_cases_files_of_the_selected_suites_are_listed(repo: Path) -> N
     write_cases(repo / "cases/two-other.jsonl", FOUR)  # not a pattern: this file is not listed
     record(repo)
     assert check(repo, "two")[1] == [
-        "warning: two/exact-answer: no base score; `max_drop` is not checked",
-        "notice: cases file changed: cases/[t]wo*.jsonl",
-        "notice: 1 of 2 suites checked; not checked (1): qa",
+        "  warning  two/exact-answer: no base score; `max_drop` is not checked",
+        "  notice   cases file changed: cases/[t]wo*.jsonl",
+        "  notice   1 of 2 suites checked; not checked (1): qa",
     ]
     assert "cases file" not in "".join(check(repo, "qa")[1])
 
@@ -300,7 +299,7 @@ def test_config_in_a_subfolder_shows_the_path_from_the_top_level(tmp_path: Path)
     git(top, "update-ref", "refs/remotes/origin/main", "HEAD")
     write_cases(root / "cases/qa.jsonl", dict.fromkeys(FOUR, "ok"))
     record(root)
-    assert check(root)[1][-2] == "notice: cases file changed: \u00e9vals/cases/qa.jsonl"
+    assert check(root)[1][-2] == "  notice   cases file changed: \u00e9vals/cases/qa.jsonl"
 
     for name in ("q-4", "0"):
         (folder / f"{name}.json").write_text(text + "\n", encoding="utf-8")
@@ -348,7 +347,7 @@ def test_cases_file_behind_a_link(
         (repo / link).unlink()
         (repo / link).symlink_to(Path(change))
     record(repo)
-    assert check(repo) == (0, [f"notice: cases file changed: {expected}"])
+    assert check(repo) == (0, [f"  notice   cases file changed: {expected}"])
 
 
 # --- suites that did not run ---
@@ -356,7 +355,7 @@ def test_cases_file_behind_a_link(
 
 def test_suites_that_the_flag_leaves_out(repo: Path) -> None:
     write_config(repo, dict.fromkeys(("qa", "b", "a"), "cases/qa.jsonl"))
-    assert check(repo, "qa") == (0, ["notice: 1 of 3 suites checked; not checked (2): b, a"])
+    assert check(repo, "qa") == (0, ["  notice   1 of 3 suites checked; not checked (2): b, a"])
     assert not any("suites checked" in note for note in check(repo, "a", "qa", "b")[1])
 
 
@@ -366,7 +365,7 @@ def test_removed_suite_shows_with_the_flag_and_a_suite_left_out_is_not_removed(r
     commit(repo, "base with three suites")
     git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
     write_config(repo, {"qa": "cases/qa.jsonl", "b": "cases/qa.jsonl"})
-    assert check(repo, "qa") == (0, ["notice: 1 of 2 suites checked; not checked (1): b"])
+    assert check(repo, "qa") == (0, ["  notice   1 of 2 suites checked; not checked (1): b"])
     result = collect(load_project(repo / "evalpin.yaml", suites=["qa"]), ["qa"], "origin/main")
     assert [item.label for item in result.weaker or ()] == ["old"]
 
@@ -418,10 +417,10 @@ def test_replies_with_another_finish_reason_are_counted(repo: Path) -> None:
         data = json.loads((folder / f"{name}.json").read_bytes())
         data["response"]["finish_reason"] = reason
         (folder / f"{name}.json").write_text(json.dumps(data), encoding="utf-8")
-    expected = "notice: replies with a `finish_reason` that is not `stop` (2): qa/q-1, qa/q-4"
+    expected = "  notice   replies with a `finish_reason` that is not `stop` (2): qa/q-1, qa/q-4"
     assert check(repo) == (0, [expected])
     assert check(repo, base_ref=None)[1] == [
-        "notice: no base ref; `max_drop` is not checked",
+        "  notice   no base ref; `max_drop` is not checked",
         expected,
     ]
 
@@ -435,4 +434,6 @@ def test_hostile_name_of_a_cases_file_stays_on_one_line(repo: Path) -> None:
     write_config(repo, {"qa": name})
     write_cases(repo / name, FOUR)
     _, notes = check(repo)
-    assert notes == ["notice: cases file changed: cases/`x`\\nresult: exit 0 OK\\u001b[2K<b>.jsonl"]
+    assert notes == [
+        "  notice   cases file changed: cases/`x`\\nresult: exit 0 OK\\u001b[2K<b>.jsonl"
+    ]

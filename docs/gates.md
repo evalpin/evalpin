@@ -96,13 +96,15 @@ evalpin check --base-ref main   # exit 1
 
 <!-- output: drop -->
 ```text
-                        score   base    needs   min     max_drop
-FAIL   qa/exact-answer  0.5000  0.7500  0.6500  0.4000  0.1000
-       over max_drop: dropped 0.2500 from main, the limit is 0.1000
-       one case changes this score by up to 0.2500, which is more than max_drop 0.1000
-       2 of 4 replies are wrong:
-         q-2  expected "7"  got "seven"  now wrong
-         q-4  expected "Mercury"  got "Venus"
+✕ FAIL  qa fell from 0.7500 to 0.5000. It needs 0.6500 or more.
+
+  ✕ qa/exact-answer  0.5000  ━━━━━━━━━━───┃──────  needs 0.6500  -0.2500
+    min 0.4000, max_drop 0.1000, base 0.7500
+    one case changes this score by up to 0.2500, which is more than max_drop 0.1000
+
+  2 wrong replies
+    qa/q-2  "How many days are in a week?"         "7"       → "seven"  now wrong
+    qa/q-4  "Which planet is closest to the sun?"  "Mercury" → "Venus"
 ```
 
 ## Example with 20 cases
@@ -156,9 +158,9 @@ With 7 cases, 1/7 is 0.142857. Round it up, and set `max_drop: 0.1429`.
 
 <!-- output: weaker -->
 ```text
-Gate weakened from main: 1 change
-       qa/exact-answer: max_drop is higher: was 0.1000, now 0.2500
-       A reviewer must accept this. It has no effect on the exit code.
+  weaker   Gate weakened from main: 1 change
+           qa/exact-answer: max_drop is higher: was 0.1000, now 0.2500
+           A reviewer must accept this. It has no effect on the exit code.
 ```
 
 The [trust model](how-it-works.md#trust-model) shows what else a reviewer must read.

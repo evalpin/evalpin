@@ -812,8 +812,8 @@ def test_cross_field_issue_order(tmp_path: Path) -> None:
     )
     error = load_error(write_project(tmp_path, text, ("cases/c.jsonl",)))
     assert [issue.path for issue in error.issues] == [
-        "suites[0].prompt",
         "suites[1].name",
+        "suites[0].prompt",
         "suites[1].provider",
         "suites[1].graders[1].id",
         "suites[1].prompt",
@@ -886,12 +886,10 @@ def test_error_lines_and_str() -> None:
         (("version",), "version"),
         (("suites", 0), "suites[0]"),
         (("suites", 0, "params", "fake"), "suites[0].params.fake"),
-        ((True,), "True"),
-        (("providers", None), "providers.None"),
     ],
 )
-def test_format_loc(loc: tuple[object, ...], expected: str) -> None:
-    assert format_loc(loc) == expected  # type: ignore[arg-type]  # tests pass odd elements
+def test_format_loc(loc: tuple[int | str, ...], expected: str) -> None:
+    assert format_loc(loc) == expected
 
 
 # --- money is Decimal ---
@@ -928,16 +926,16 @@ def test_integer_price_becomes_decimal(tmp_path: Path) -> None:
     assert isinstance(provider, OpenAICompatibleProviderConfig)
     price = provider.prices["gpt-6-luna"]
     assert isinstance(price.input_per_mtok, Decimal)
-    assert price.input_per_mtok == Decimal("2")
+    assert price.input_per_mtok == Decimal(2)
     assert isinstance(price.output_per_mtok, Decimal)
-    assert price.output_per_mtok == Decimal("1")
+    assert price.output_per_mtok == Decimal(1)
 
 
 def test_integer_max_cost_becomes_decimal(tmp_path: Path) -> None:
     text = mutated("providers:\n", "live:\n  max_cost_usd: 2\nproviders:\n")
     cap = load_project(write_project(tmp_path, text)).loaded.config.live.max_cost_usd
     assert isinstance(cap, Decimal)
-    assert cap == Decimal("2")
+    assert cap == Decimal(2)
 
 
 @pytest.mark.parametrize("value", ['"0.10"', "true", "false", "[1]"])

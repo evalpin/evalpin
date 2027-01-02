@@ -144,7 +144,7 @@ def test_a_refusal_with_content_null_does_not_block_the_other_grades(
     server.judge = lambda n: (200, None if n in (2, 3, 4) else GOOD)
     code, text = record(config, capsys)
     assert code == 5, text
-    assert "warning: qa/q-2.tone: no valid grade: HTTP 200 from 127.0.0.1: " in text
+    assert "  warning  qa/q-2.tone: no valid grade: HTTP 200 from 127.0.0.1: " in text
     assert "the first choice has no text content" in text
     server.calls.clear()
     code, text = record(config, capsys)
@@ -163,8 +163,8 @@ def test_http_400_for_a_grade_does_not_block_the_other_grades(
     code, text = record(config, capsys)
     assert code == 5, text
     assert server.calls[6:] == [f"grade {n}" for n in range(1, 7)]
-    assert "SKIP   qa/q-2.tone  no recording  $0.00" in text
-    assert "warning: qa/q-2.tone: no grade: HTTP 400 from 127.0.0.1: filtered" in text
+    assert "  ! qa/q-2.tone  skipped  $0.00" in text
+    assert "  warning  qa/q-2.tone: no grade: HTTP 400 from 127.0.0.1: filtered" in text
     assert grade_texts(tmp_path) == {1: GOOD, 5: GOOD, 6: GOOD}
     server.calls.clear()
     assert record(config, capsys)[0] == 5
@@ -181,7 +181,7 @@ def test_a_grade_is_made_again_after_http_429(
     assert code == 0, text
     assert server.calls[3:] == ["grade 1", "grade 2", "grade 2", "grade 3"]
     assert waits == [2]
-    assert "RETRY  qa/q-2.tone  HTTP 429, retry 1 of 3 in 2 s  $0.00" in text
+    assert "  ◷ qa/q-2.tone  HTTP 429, retry 1 of 3 in 2 s  $0.00" in text
     assert "result: exit 0 OK (6 of 6 recordings written, 7 calls, " in text
 
 

@@ -40,6 +40,7 @@ jobs:
           - group: score
             modules: >-
               graders.deterministic graders.rubric keys ledger messages recordings scorefile scoring stale strict_json
+              strict_yaml
     permissions:
       contents: read
     env:

@@ -77,12 +77,14 @@ def test_a_new_order_of_schema_properties_is_stale(tmp_path: Path) -> None:
     config.write_text(text.replace(REASONING + ANSWER, ANSWER + REASONING), encoding="utf-8")
     findings, lines = check(config)
     assert exit_code(findings) == 3
-    start = lines.index("STALE  qa/c-1: request changed (- in the recording, + now)")
+    start = lines.index("  stale    qa/c-1")
     schema = '{"type":"json_schema","json_schema":{"schema":{"type":"object","properties":{'
-    assert lines[start + 1 : start + 4] == [
-        "       params.response_format (order of keys) changed",
-        "       - " + schema + '"reasoning":{"type":"string"},"answer":{"type":"string"}}}}}',
-        "       + " + schema + '"answer":{"type":"string"},"reasoning":{"type":"string"}}}}}',
+    assert lines[start + 1 : start + 6] == [
+        "           The request changed. - is in the recording, + is now.",
+        "",
+        "           params.response_format (order of keys)",
+        "           - " + schema + '"reasoning":{"type":"string"},"answer":{"type":"string"}}}}}',
+        "           + " + schema + '"answer":{"type":"string"},"reasoning":{"type":"string"}}}}}',
     ]
 
     record(config)

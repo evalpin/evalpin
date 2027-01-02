@@ -15,10 +15,10 @@ from difflib import SequenceMatcher
 from enum import StrEnum
 from typing import Any, Final
 
-from evalpin.config import one_line
 from evalpin.errors import redact
 from evalpin.keys import canonical_bytes
 from evalpin.messages import JsonValue
+from evalpin.text import one_line
 
 MAX_DIFF_LINES: Final = 20
 MAX_CHANGES: Final = 20

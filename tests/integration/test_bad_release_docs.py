@@ -55,14 +55,12 @@ def test_the_commands_for_users_are_those_of_the_other_pages() -> None:
 
     tutorial = without_number((DOCS / "first-pull-request.md").read_text(encoding="utf-8"))
     recipe = without_number((DOCS / "ci-recipe.md").read_text(encoding="utf-8"))
-    reference = (DOCS / "reference.md").read_text(encoding="utf-8")
     page = without_number(TEXT)
     for command, other in (
         ("gh api repos/evalpin/evalpin/commits/vX --jq .sha", tutorial),
         ("uv tool install evalpin@latest", tutorial),
         ("uvx evalpin==X", recipe),
         ("uv tool install evalpin==X", recipe),
-        ('uv tool install "evalpin[ui]@latest"', reference),
     ):
         assert command in page
         assert command in other

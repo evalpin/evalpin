@@ -110,12 +110,11 @@ evalpin check                # exit 0
 
 <!-- ci:output -->
 ```text
-evalpin check  1 suite, 4 cases, no base branch
+✓ PASS  Every score is high enough.
 
-                        score   needs   min     max_drop
-PASS   qa/exact-answer  0.7500  0.7000  0.7000  -
+  ✓ qa/exact-answer  0.7500  ━━━━━━━━━━━━━━┃─────  needs 0.7000
 
-notice: no base ref; `max_drop` is not checked
+  notice   no base ref; `max_drop` is not checked
 
 result: exit 0 OK
 ```
@@ -133,18 +132,18 @@ evalpin check                # exit 3
 
 <!-- ci:output -->
 ```text
-evalpin check  1 suite, 4 cases, no base branch
+◷ STALE  4 of 4 recordings are stale. The requests changed. Record again.
 
-STALE  all 4 cases of qa: request changed (- in the recording, + now)
-       messages[0].content changed
-       - Answer briefly.
-       + Answer in one word.
+  stale    all 4 cases of qa
+           The request changed. - is in the recording, + is now.
 
-not scored: qa. The gate needs a current recording for each case.
+           messages[0].content
+           - Answer briefly.
+           + Answer in one word.
 
-notice: no base ref; `max_drop` is not checked
+  notice   no base ref; `max_drop` is not checked
 
-next: Run `evalpin record`, then commit the files in .evalpin/.
+  next     Run `evalpin record`, then commit the files in .evalpin/.
 
 result: exit 3 STALE (4 stale, 0 missing)
 ```
@@ -163,23 +162,25 @@ evalpin check                # exit 0
 ```text
 evalpin record  4 calls
 
-DONE   qa/q-1  10 in, 1 out  $0.00
-DONE   qa/q-2  11 in, 1 out  $0.00
-DONE   qa/q-3  14 in, 1 out  $0.00
-DONE   qa/q-4  11 in, 1 out  $0.00
-total  4 of 4 recordings  46 in, 4 out  $0.00
+  ✓ qa/q-1  10 in, 1 out  $0.00
+  ✓ qa/q-2  11 in, 1 out  $0.00
+  ✓ qa/q-3  14 in, 1 out  $0.00
+  ✓ qa/q-4  11 in, 1 out  $0.00
 
-score  qa/exact-answer  0.7500
+✓ DONE  4 of 4 recordings are written. The cost is $0.00.
 
-next: Run `evalpin check`, then commit the files in .evalpin/.
+  ✓ qa  4 of 4 recordings  46 in, 4 out  $0.00
+
+  score    qa/exact-answer  0.7500
+
+  next     Run `evalpin check`, then commit the files in .evalpin/.
 
 result: exit 0 OK (4 of 4 recordings written, 4 calls, $0.00)
-evalpin check  1 suite, 4 cases, no base branch
+✓ PASS  Every score is high enough.
 
-                        score   needs   min     max_drop
-PASS   qa/exact-answer  0.7500  0.7000  0.7000  -
+  ✓ qa/exact-answer  0.7500  ━━━━━━━━━━━━━━┃─────  needs 0.7000
 
-notice: no base ref; `max_drop` is not checked
+  notice   no base ref; `max_drop` is not checked
 
 result: exit 0 OK
 ```
@@ -211,26 +212,27 @@ In this example, a change of the provider settings made one more reply wrong. Th
 0.75 to 0.50, and the check exits with 1:
 
 ```text
-evalpin check  1 suite, 4 cases, base origin/main
+✕ FAIL  qa fell from 0.7500 to 0.5000. It needs 0.6500 or more.
 
-                        score   base    needs   min     max_drop
-FAIL   qa/exact-answer  0.5000  0.7500  0.6500  0.4000  0.1000
-       over max_drop: dropped 0.2500 from origin/main, the limit is 0.1000
-       one case changes this score by up to 0.2500, which is more than max_drop 0.1000
-       2 of 4 replies are wrong:
-         q-3  expected "green"  got "I do not know."  now wrong
-         q-4  expected "Mercury"  got "Venus"
+  ✕ qa/exact-answer  0.5000  ━━━━━━━━━━───┃──────  needs 0.6500  -0.2500
+    min 0.4000, max_drop 0.1000, base 0.7500
+    one case changes this score by up to 0.2500, which is more than max_drop 0.1000
 
-1 reply changed from origin/main: 1 now wrong
+  2 wrong replies
+    qa/q-3  "Which color do you get from blue and yellow paint?"  "green"   → "I do not know."  now wrong
+    qa/q-4  "Which planet is closest to the sun?"                 "Mercury" → "Venus"
 
-notice: recordings changed from the base: 4 modified (qa/q-1, q-2, q-3, q-4)
+  1 reply changed from origin/main: 1 now wrong
 
-next: Correct the prompt, the model settings, or a wrong `expected` text. Then run `evalpin record`, and commit the files in .evalpin/.
+  notice   recordings changed from the base: 4 modified (qa/q-1, q-2, q-3, q-4)
+
+  next     Correct the prompt, the model settings, or a wrong `expected` text. Then run `evalpin record`, and commit the files in .evalpin/.
 
 result: exit 1 GATE_FAILED (1 over max_drop)
 ```
 
-`needs` is the lowest score that passes: the higher of `min` and the base score minus `max_drop`.
+`needs` is the lowest score that passes: the higher of `min` and the base score minus `max_drop`. The
+symbol `┃` shows its place on the bar. The last number of the row is the change from the base branch.
 `now wrong` is a reply that was right on the base branch. `check` shows it also when the gate passes.
 
 - A drop that is equal to `max_drop` passes.
@@ -341,15 +343,15 @@ makes new recordings.
   these lines. They do not change the exit code:
 
   ```text
-  Gate weakened from origin/main: 1 change
-         qa: 2 of 4 cases are removed: q-3, q-4
-         A reviewer must accept this. It has no effect on the exit code.
+    weaker   Gate weakened from origin/main: 1 change
+             qa: 2 of 4 cases are removed: q-3, q-4
+             A reviewer must accept this. It has no effect on the exit code.
 
-  notice: cases file changed: cases/qa.jsonl
+    notice   cases file changed: cases/qa.jsonl
   ```
 
   If a pull request adds cases and the number is different, there is also a line such as
-  `warning: qa/exact-answer: the number of cases changed: base 4, now 5`. A changed `expected` value
+  `warning  qa/exact-answer: the number of cases changed: base 4, now 5`. A changed `expected` value
   gives only the notice. Read the diff of the cases before you merge.
   [Some changes give no such line](https://github.com/evalpin/evalpin/blob/main/docs/how-it-works.md#changes-of-cases-that-give-no-line).
 - Three graders use no model. `exact` compares the full reply with the expected text of the case,
@@ -458,8 +460,6 @@ platform. Use it also when you write your evaluations in TypeScript or Go.
   empty folder to a gate for your own prompt
 - [Check your first pull request](https://github.com/evalpin/evalpin/blob/main/docs/first-pull-request.md):
   add the GitHub Action, and see a red and a green check, with no API key
-- [Use the terminal app](https://github.com/evalpin/evalpin/blob/main/docs/terminal-app.md): see each reply that
-  needs a look. No release has the app yet
 - [How evalpin works](https://github.com/evalpin/evalpin/blob/main/docs/how-it-works.md): the terms,
   the trust model, and privacy
 - [Recordings](https://github.com/evalpin/evalpin/blob/main/docs/recordings.md): when a recording is

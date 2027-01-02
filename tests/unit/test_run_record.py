@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import socket
 from decimal import Decimal
 from typing import TYPE_CHECKING
@@ -26,7 +27,7 @@ from evalpin.ledger import usd
 from evalpin.messages import ProviderRequest, ProviderResponse, Usage
 from evalpin.paths import recording_path
 from evalpin.providers import ServerError
-from evalpin.record_text import RecordOutput
+from evalpin.record_styled import RecordOutput
 from evalpin.recordings import Fresh, classify, make_recording, read_recording, write_recording
 from evalpin.run_check import prepare
 from evalpin.run_record import run_record
@@ -141,7 +142,7 @@ def go(
 
 def done(lines: list[str]) -> list[str]:
     """Return the names of the recorded cases."""
-    return [line.split()[1] for line in lines if line.startswith("DONE ")]
+    return [line.split()[1] for line in lines if re.match(r"  ✓ \S+/", line)]
 
 
 def snapshot(root: Path) -> dict[str, tuple[bytes, int]]:
@@ -166,15 +167,18 @@ def test_first_run_records_all_cases(tmp_path: Path) -> None:
     assert lines == [
         "evalpin record  4 calls",
         "",
-        "DONE   s1/c1  1 in, 1 out  $0.00",
-        "DONE   s1/c2  1 in, 1 out  $0.00",
-        "DONE   s1/c3  1 in, 1 out  $0.00",
-        "DONE   s1/c4  1 in, 1 out  $0.00",
-        "total  4 of 4 recordings  4 in, 4 out  $0.00",
+        "  ✓ s1/c1  1 in, 1 out  $0.00",
+        "  ✓ s1/c2  1 in, 1 out  $0.00",
+        "  ✓ s1/c3  1 in, 1 out  $0.00",
+        "  ✓ s1/c4  1 in, 1 out  $0.00",
         "",
-        "score  s1/g  0.0000",
+        "✓ DONE  4 of 4 recordings are written. The cost is $0.00.",
         "",
-        "next: Run `evalpin check`, then commit the files in .evalpin/.",
+        "  ✓ s1  4 of 4 recordings  4 in, 4 out  $0.00",
+        "",
+        "  score    s1/g  0.0000",
+        "",
+        "  next     Run `evalpin check`, then commit the files in .evalpin/.",
         "",
         "result: exit 0 OK (4 of 4 recordings written, 4 calls, $0.00)",
     ]
@@ -196,9 +200,9 @@ def test_second_run_makes_no_call_and_changes_no_file(tmp_path: Path) -> None:
     result = go(config, lines)
     assert result == "result: exit 0 OK (4 recordings are fresh, 0 calls, $0.00)"
     assert lines == [
-        "evalpin record  0 calls, 4 recordings are fresh",
+        "✓ DONE  Each recording is fresh. No call was necessary.",
         "",
-        "score  s1/g  0.0000",
+        "  score    s1/g  0.0000",
         "",
         "result: exit 0 OK (4 recordings are fresh, 0 calls, $0.00)",
     ]
@@ -236,7 +240,7 @@ def test_call_cap_stops_and_the_next_run_continues(tmp_path: Path) -> None:
     assert exc_info.value.fix == "Run record again to continue. Use --max-calls to raise the cap."
     assert len(files_in(tmp_path)) == 3
     assert lines[-3:] == [
-        "total  3 of 10 recordings  3 in, 3 out  $0.00",
+        "  ◷ s1  3 of 10 recordings  3 in, 3 out  $0.00",
         "",
         "result: exit 4 BUDGET_EXCEEDED (3 of 10 recordings written, 3 calls, $0.00)",
     ]
@@ -357,7 +361,7 @@ def test_a_cap_adds_a_line_with_the_possible_cost(tmp_path: Path) -> None:
     go(config, lines, max_cost=Decimal("0.05"))
     assert lines[:3] == [
         "evalpin record  2 calls",
-        "highest possible cost $0.00 with no retry, spend cap $0.05",
+        "  highest possible cost $0.00 with no retry, spend cap $0.05",
         "",
     ]
 
@@ -398,9 +402,13 @@ def test_provider_error_becomes_provider_failure(
     assert lines == [
         "evalpin record  3 calls",
         "",
-        "DONE   s1/c1  no usage  $0.00",
-        "STOP   s1/c2  no recording  $0.00",
-        "total  1 of 3 recordings  no usage  $0.00",
+        "  ✓ s1/c1  no usage  $0.00",
+        "  ✕ s1/c2  no recording  $0.00",
+        "",
+        "✕ STOP  1 of 3 recordings are written. An error in evalpin stopped the run.",
+        "",
+        "  ✕ s1  1 of 3 recordings  no usage  $0.00",
+        "    s1/c2 has no recording. The provider bills nothing for this case.",
         "",
         "result: exit 5 PROVIDER_ERROR (1 of 3 recordings written, 2 calls, $0.00)",
     ]
@@ -473,12 +481,14 @@ def test_usage_none_progress_line_and_token_sums(
     monkeypatch.setattr(evalpin.providers, "build_provider", lambda _c, **_kw: Mixed())
     lines: list[str] = []
     go(config, lines)
-    assert lines[2:7] == [
-        "DONE   s1/c1  3 in, 5 out  $0.00",
-        "DONE   s1/c2  no usage  $0.00",
-        "total  2 of 2 recordings  3 in, 5 out  $0.00",
+    assert lines[2:4] == [
+        "  ✓ s1/c1  3 in, 5 out  $0.00",
+        "  ✓ s1/c2  no usage  $0.00",
+    ]
+    assert lines[7:10] == [
+        "  ✓ s1  2 of 2 recordings  3 in, 5 out  $0.00",
         "",
-        "score  s1/g  0.0000",
+        "  score    s1/g  0.0000",
     ]
 
 
@@ -511,7 +521,7 @@ def test_key_material_error_becomes_an_evalpin_error(
         (Decimal("0.01974"), "$0.01974"),
         (Decimal("0.0003948"), "$0.0003948"),
         (Decimal("1E-7"), "$0.0000001"),
-        (Decimal("12"), "$12.00"),
+        (Decimal(12), "$12.00"),
         (Decimal("1E+3"), "$1000.00"),
         (Decimal("1E+30"), f"$1{'0' * 30}.00"),
         (Decimal("9" * 29 + ".125"), f"${'9' * 29}.125"),
@@ -550,9 +560,10 @@ def test_any_other_exception_still_emits_one_summary_and_closes(
     lines: list[str] = []
     with pytest.raises(RuntimeError, match="kaput"):
         go(config, lines)
+    assert "  ✕ s1/c2  no recording  $0.00" in lines
     assert lines[-4:] == [
-        "STOP   s1/c2  no recording  $0.00",
-        "total  1 of 3 recordings  no usage  $0.00",
+        "  ✕ s1  1 of 3 recordings  no usage  $0.00",
+        "    s1/c2 has no recording. The provider bills nothing for this case.",
         "",
         "result: exit 70 INTERNAL_ERROR (1 of 3 recordings written, 2 calls, $0.00)",
     ]

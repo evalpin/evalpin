@@ -8,9 +8,9 @@ import json
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
-from typing import ClassVar, Final, Literal
+from typing import ClassVar, Final
 
-from evalpin.config import Case, ProviderConfig
+from evalpin.config import Case, LlmRubricGraderConfig, ProviderConfig
 from evalpin.keys import build_grading_material, grader_fingerprint
 from evalpin.messages import JsonValue, Message, json_text
 from evalpin.render import normalize
@@ -106,40 +106,33 @@ def grade_fix(fixes: Iterable[str]) -> str:
     return f"{first} You can also remove the case, or change the rubric."
 
 
+@dataclass(frozen=True, slots=True)
 class LlmRubricGrader:
-    """Build the request for one reply, and read the answer of the judge."""
+    """Build the request for one reply, and read the answer of the judge.
 
-    kind: ClassVar[Literal["model"]] = "model"
-    type_name: ClassVar[str] = "llm-rubric"
+    With ``pass_at``, a grade gives 1 if it has this number of points or more, and 0 if not.
+    The judge does not see it, so a change of it makes no recording stale.
+    """
 
-    def __init__(
-        self,
-        grader_id: str,
-        *,
-        rubric: str,
-        scale: int,
-        provider: ProviderConfig,
-        model: str,
-        params: Mapping[str, JsonValue],
-        pass_at: int | None = None,
-    ) -> None:
-        """Take the rubric, and the provider, the model and the params of the judge.
+    config: LlmRubricGraderConfig
+    provider: ProviderConfig
+    type_name: ClassVar = "llm-rubric"
 
-        With ``pass_at``, a grade gives 1 if it has this number of points or more, and 0 if not.
-        The judge does not see it, so a change of it makes no recording stale.
-        """
-        self.grader_id = grader_id
-        self.scale = scale
-        self.pass_at = pass_at
-        self._rubric = rubric
-        self._provider = provider
-        self._model = model
-        self._params = params
+    @property
+    def grader_id(self) -> str:
+        """Return the id in the config."""
+        return self.config.id
+
+    @property
+    def limit(self) -> Limit:
+        """Return ``pass_at`` and the scale."""
+        return Limit(self.config.options.pass_at, self.config.options.scale)
 
     def messages(self, case: Case, request: Sequence[Message], reply: str) -> tuple[Message, ...]:
         """Return the messages to the judge. ``request`` has the messages that gave the reply."""
         # The rubric comes last, so a "{scale}" in its text stays as it is.
-        system = TEMPLATE.replace("{scale}", str(self.scale)).replace("{rubric}", self._rubric)
+        system = TEMPLATE.replace("{scale}", str(self.limit.scale))
+        system = system.replace("{rubric}", self.config.options.rubric)
         data: dict[str, JsonValue] = {}
         questions = [message.content for message in request if message.role == "user"]
         if questions:
@@ -152,7 +145,8 @@ class LlmRubricGrader:
     def key_material(self, messages: Sequence[Message]) -> dict[str, JsonValue]:
         """Return the key material of the call with these messages."""
         how: dict[str, JsonValue] = {"template_version": TEMPLATE_VERSION, "type": self.type_name}
-        return build_grading_material(how, self._provider, self._model, self._params, messages)
+        config = self.config
+        return build_grading_material(how, self.provider, config.model, config.params, messages)
 
     def fingerprint_data(self) -> dict[str, JsonValue]:
         """Return all that decides a score and is the same for each case, also the judge.
@@ -161,8 +155,7 @@ class LlmRubricGrader:
         """
         judge = self.key_material(())
         del judge["messages"], judge["key_version"]
-        limit: dict[str, JsonValue] = {} if self.pass_at is None else {"pass_at": self.pass_at}
-        return {**judge, "rubric": self._rubric, "scale": self.scale, **limit}
+        return judge | self.config.options.model_dump(mode="json", exclude_none=True)
 
     def grade(self, answer: str, reply: str, finish_reason: str | None = None) -> Grade:
         """Read the answer of the judge. Raise ``InvalidGradeError`` if it has no valid score.
@@ -190,19 +183,19 @@ class LlmRubricGrader:
             raise InvalidGradeError(problem, no_json) from None
         if not isinstance(found, dict):
             raise InvalidGradeError("the answer is not a JSON object", no_json)
-        points, scale = found.get("score"), self.scale
+        points, limit = found.get("score"), self.limit
         # Not isinstance: True is an int too.
-        if type(points) is not int or not 1 <= points <= scale:
-            raise InvalidGradeError(f'"score" is not an integer from 1 to {scale}', other)
+        if type(points) is not int or not 1 <= points <= limit.scale:
+            raise InvalidGradeError(f'"score" is not an integer from 1 to {limit.scale}', other)
         reason = found.get("reason")
-        if self.pass_at is None:
-            score = Fraction(points - 1, scale - 1)
+        if limit.pass_at is None:
+            score = Fraction(points - 1, limit.scale - 1)
         else:
-            score = Fraction(points >= self.pass_at)
+            score = Fraction(points >= limit.pass_at)
         return Grade(points, score, reason if isinstance(reason, str) else None)
 
     def _asks_for_json(self) -> bool:
-        form = self._params.get("response_format")
+        form = self.config.params.get("response_format")
         return isinstance(form, dict) and form.get("type") in ("json_object", "json_schema")
 
 

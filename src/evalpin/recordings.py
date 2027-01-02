@@ -4,33 +4,26 @@ A recording is a committed file. ``check`` replays it with no network. So a writ
 and the bytes of a recording are the same for the same input.
 """
 
+import contextlib
 import json
 import os
 import secrets
 from collections.abc import Collection, Mapping
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from decimal import Decimal
 from pathlib import Path
 from typing import Annotated, Final, Literal
 
-from pydantic import (
-    BaseModel,
-    BeforeValidator,
-    ConfigDict,
-    Field,
-    JsonValue,
-    ValidationError,
-    field_validator,
-)
+from pydantic import BeforeValidator, Field, JsonValue, ValidationError, field_validator
 from pydantic_core import PydanticCustomError
 
 import evalpin
 from evalpin import paths
-from evalpin.config import MIB
 from evalpin.errors import KeyMaterialError, UsageError
 from evalpin.keys import KEY_VERSION, request_key
 from evalpin.messages import ProviderResponse, Usage
-from evalpin.strict_json import LONE_SURROGATE, no_duplicates, reject_constant, require_int
+from evalpin.strict_json import LONE_SURROGATE, Model, loads, problem_of, require_int
+from evalpin.text import MIB
 
 FORMAT_VERSION: Final = 1
 # `record` must never write a larger file: the user pays for a reply that `check` cannot read. So
@@ -49,10 +42,6 @@ class RecordingDataError(ValueError):
     """The provider response cannot be stored. The message is one line."""
 
 
-class _Model(BaseModel):
-    model_config = ConfigDict(strict=True, extra="forbid", frozen=True, hide_input_in_errors=True)
-
-
 def _to_cost(value: object) -> Decimal:
     """Convert a JSON number to ``Decimal``: ``Decimal(repr(x))`` for a float. Reject a bool."""
     if isinstance(value, Decimal):
@@ -65,7 +54,7 @@ def _to_cost(value: object) -> Decimal:
 Cost = Annotated[Decimal, BeforeValidator(_to_cost)]
 
 
-class RecordedResponse(_Model):
+class RecordedResponse(Model):
     """The part of the provider response that evalpin stores."""
 
     finish_reason: str | None
@@ -82,14 +71,14 @@ class RecordedResponse(_Model):
         return value
 
 
-class RecordedUsage(_Model):
+class RecordedUsage(Model):
     """Token counts of the recorded call."""
 
     input_tokens: int = Field(ge=0)
     output_tokens: int = Field(ge=0)
 
 
-class Recording(_Model):
+class Recording(Model):
     """The content of one recording file."""
 
     evalpin_version: str
@@ -122,9 +111,7 @@ def make_recording(
         key_material=dict(material),
         request_key=request_key(dict(material)),
         response=recorded,
-        usage=None
-        if usage is None
-        else RecordedUsage(input_tokens=usage.input_tokens, output_tokens=usage.output_tokens),
+        usage=None if usage is None else RecordedUsage(**asdict(usage)),
         cost_usd=cost_usd,
     )
 
@@ -153,7 +140,7 @@ def empty_recording_text(
     material: Mapping[str, JsonValue],
     *,
     where: str,
-    fix: str = "Use a shorter prompt or smaller params.",
+    fix: str | None = None,
 ) -> str:
     """Return the text of the recording with an empty reply, for a check before a paid call.
 
@@ -166,7 +153,7 @@ def empty_recording_text(
     if len(data) > MAX_REQUEST_BYTES:
         raise UsageError(
             f"{where}: the request is larger than {MAX_REQUEST_BYTES // MIB} MiB in the recording",
-            fix=fix,
+            fix=fix or "Use a shorter prompt or smaller params.",
         )
     return data.decode("utf-8")
 
@@ -201,28 +188,19 @@ def _number(text: str) -> Decimal:
 
 def _floats(value: object) -> object:
     """Convert every ``Decimal`` in parsed JSON back to ``float``."""
-    if isinstance(value, Decimal):
-        return float(value)
-    if isinstance(value, list):
-        return [_floats(item) for item in value]
-    if isinstance(value, dict):
-        return {key: _floats(item) for key, item in value.items()}
-    return value
-
-
-def _exact_cost(loaded: object) -> object:
-    """Keep the top-level cost as ``Decimal``. Every other number is a ``float``."""
-    if not isinstance(loaded, dict):
-        return loaded
-    return {key: item if key == "cost_usd" else _floats(item) for key, item in loaded.items()}
-
-
-def _one_line(detail: str) -> str:
-    return " ".join(detail.split())
+    match value:
+        case Decimal():
+            return float(value)
+        case list():
+            return [_floats(item) for item in value]
+        case dict():
+            return {key: _floats(item) for key, item in value.items()}
+        case _:
+            return value
 
 
 def _unreadable(detail: str) -> RecordingReadError:
-    return RecordingReadError(f"unreadable: {_one_line(detail)}")
+    return RecordingReadError(f"unreadable: {' '.join(detail.split())}")
 
 
 def read_recording(path: Path) -> Recording:
@@ -241,22 +219,12 @@ def parse_recording(raw: bytes) -> Recording:
     if len(raw) > MAX_BYTES:
         raise _unreadable(f"the file is larger than {MAX_BYTES // MIB} MiB")
     try:
-        text = raw.decode("utf-8-sig")
-        loaded = json.loads(
-            text,
-            object_pairs_hook=no_duplicates,
-            parse_constant=reject_constant,
-            parse_float=_number,
-        )
-        return Recording.model_validate(_exact_cost(loaded))
-    except ValidationError as exc:
-        errors = exc.errors()
-        first = errors[0] if errors else None
-        where = ".".join(str(part) for part in first["loc"]) if first else ""
-        detail = f"{where}: {first['msg']}" if first else "invalid recording"
-        raise _unreadable(detail) from exc
-    except (ValueError, RecursionError) as exc:  # UnicodeDecodeError and JSONDecodeError
-        raise _unreadable(f"{type(exc).__name__}: {exc}") from exc
+        loaded = loads(raw.decode("utf-8-sig"), _number)
+        if isinstance(loaded, dict):  # only the cost stays exact
+            loaded = {k: v if k == "cost_usd" else _floats(v) for k, v in loaded.items()}
+        return Recording.model_validate(loaded)
+    except (ValueError, RecursionError) as exc:
+        raise _unreadable(problem_of(exc)) from exc
 
 
 @dataclass(frozen=True, slots=True)
@@ -294,15 +262,11 @@ def classify(path: Path, expected_key: str) -> Status:
     version = recording.key_material.get("key_version")
     if type(version) is int and version != KEY_VERSION:
         return Stale(KEY_VERSION_CHANGED, recording)
-    try:
-        actual = request_key(recording.key_material)
-    except (KeyMaterialError, RecursionError):
-        return Stale(EDITED_BY_HAND, recording)
-    if actual != recording.request_key:
-        return Stale(EDITED_BY_HAND, recording)
-    if recording.request_key != expected_key:
-        return Stale(REQUEST_CHANGED, recording)
-    return Fresh(recording)
+    with contextlib.suppress(KeyMaterialError, RecursionError):
+        if request_key(recording.key_material) == recording.request_key:
+            current = recording.request_key == expected_key
+            return Fresh(recording) if current else Stale(REQUEST_CHANGED, recording)
+    return Stale(EDITED_BY_HAND, recording)
 
 
 def find_orphans(suite_dir: Path, used: Collection[str]) -> tuple[Path, ...]:

@@ -1,6 +1,6 @@
 # ADR-0014: A terminal app as an extra, with Textual
 
-- Status: Accepted
+- Status: Withdrawn on 2027-01-02, before a release had the app
 - Date: 2026-12-28
 
 ## Context
@@ -104,7 +104,16 @@ There is no code of the app yet, and no released version has the extra `ui`. The
 Added on 2026-12-30: the code has the first part of the app. It shows the result of `check` and has the key `q`. It
 starts no run and asks no question. The rules of points 7 to 11 are in a module with tests, but no screen uses it yet.
 
+Added later on 2026-12-30: the app has the list, the details, the search, and the key `r` for a run of `record`. The
+screen uses the module with the rules of points 7 to 11.
+
 ADR-0003 and ADR-0004 have their sentences. No released version has the extra `ui` yet.
+
+## Withdrawn on 2027-01-02
+
+We removed the app, the extra `ui`, and their tests before a release had them. The result of `check` and the Markdown
+report are sufficient for now, and the app was a large part of the code. The text above stays, because it has the
+reasons and the tests for a new try.
 
 ## Sources
 

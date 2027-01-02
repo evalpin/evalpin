@@ -22,7 +22,6 @@ LEFT_OUT: Final = {
     "cli": "reads the options and calls the other modules",
     "graders.__init__": "only selects the grader",
     "json_report": "writes the values that run_check found",
-    "paint": "makes text",
     "paths": "writes files: its faults need tests that change the file system",
     "providers.__init__": "has only the types and the errors of a provider",
     "providers.fake": "is only for the tests and the demo",
@@ -37,11 +36,7 @@ LEFT_OUT: Final = {
     "report_files": "writes files: its faults need tests that change the file system",
     "run_init": "copies the example project",
     "styled": "makes text",
-    "ui.__init__": "has no code",
-    "ui.live": "waits in a thread: its faults need tests with a server and a time limit",
-    "ui.screen": "needs Textual, which this job does not have",
-    "ui.start": "checks the terminal and calls the other modules: its faults need tests with Textual and a terminal",
-    "ui.view": "makes text",
+    "text": "makes text",
 }
 
 

@@ -33,13 +33,9 @@ def _host_is_valid(host: str) -> bool:
     return True
 
 
-def _has_space_or_control(url: str) -> bool:
-    return any(ch.isspace() or ord(ch) < 0x20 or ord(ch) in (0x7F, 0x85) for ch in url)
-
-
 def base_url_problem(url: str) -> str | None:
     """Return the problem text of a bad base URL, or ``None`` if the URL is good."""
-    if _has_space_or_control(url):
+    if any(ch.isspace() or ord(ch) < 0x20 or ord(ch) in (0x7F, 0x85) for ch in url):
         return PROBLEM_CONTROL
     if "?" in url or "#" in url:
         return PROBLEM_QUERY
@@ -63,17 +59,15 @@ def normalize_base_url(url: str) -> str:
 
     Raise ``ValueError`` with the problem text if ``base_url_problem`` finds a problem.
     """
-    problem = base_url_problem(url)
-    if problem is not None:
+    if (problem := base_url_problem(url)) is not None:
         raise ValueError(problem)
     parts = urlsplit(url)
     host = parts.hostname or ""
     if ":" in host:  # IPv6 literal: urlsplit removes the brackets
         host = f"[{host}]"
     scheme = parts.scheme.lower()
-    port = parts.port
-    if port is not None and port != _DEFAULT_PORTS[scheme]:
-        host = f"{host}:{port}"
+    if parts.port not in (None, _DEFAULT_PORTS[scheme]):
+        host = f"{host}:{parts.port}"
     return f"{scheme}://{host}{parts.path.rstrip('/')}"
 
 

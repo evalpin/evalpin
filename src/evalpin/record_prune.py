@@ -13,18 +13,17 @@ from pathlib import Path
 from typing import Final
 
 from evalpin import paths
-from evalpin.check_text import path_list
 from evalpin.config import (
     CASE_ID_PATTERN,
     GRADER_ID_PATTERN,
     SUITE_NAME_PATTERN,
     Project,
-    one_line,
 )
 from evalpin.errors import UsageError
 from evalpin.record_events import Pruned, RecordEvent, Warned
 from evalpin.recordings import RecordingReadError, read_recording
 from evalpin.run_check import orphan_recordings, removed_suite_dirs
+from evalpin.text import one_line, path_list
 
 # The name that ``atomic_write_bytes`` gives to its file.
 _TEMPORARY: Final = re.compile(r"\..+\.json\.[0-9a-f]{16}\.tmp", re.DOTALL)
@@ -58,6 +57,7 @@ class Orphans:
         """
         gone: list[Path] = []
         changed: list[Path] = []
+        path = self.root
         try:
             for path, state in self.recordings.items():
                 paths.refuse_symlinks(path.parent)

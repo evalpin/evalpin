@@ -1,4 +1,4 @@
-"""Tests for the output of ``check`` with color. The expected lines are written by hand."""
+"""Tests for the layout of the output of ``check``. The expected lines are written by hand."""
 
 from __future__ import annotations
 
@@ -31,12 +31,12 @@ from evalpin.check_result import (
     WeakerGate,
     WeakerKind,
 )
-from evalpin.check_styled import headline, log_lines, pick_form, state_of, terminal_lines
-from evalpin.check_text import plain_lines
+from evalpin.check_styled import check_lines, headline, state_of
+from evalpin.check_text import result_text
 from evalpin.recordings import EDITED_BY_HAND, KEY_VERSION_CHANGED, REQUEST_CHANGED
 from evalpin.scoring import GatedMetric, GateUnits, MetricScore, NotCompared
 from evalpin.stale import Change
-from evalpin.styled import wrap
+from evalpin.styled import NO_LIMIT, Look, pick_look, wrap
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -175,9 +175,20 @@ ALL: Final = {
 }
 
 
+LOG: Final = Look(color=True)
+
+
 def plain(lines: list[str]) -> list[str]:
     """Return the text of the lines with no color and no space at the end."""
     return [Text.from_ansi(line).plain.rstrip() for line in lines]
+
+
+def terminal_lines(result: CheckResult, width: int) -> list[str]:
+    return check_lines(result, Look(width, color=True))
+
+
+def log_lines(result: CheckResult) -> list[str]:
+    return check_lines(result, LOG)
 
 
 def screen(result: CheckResult, width: int = 100) -> str:
@@ -188,16 +199,47 @@ def log(result: CheckResult) -> str:
     return "\n".join(plain(log_lines(result)))
 
 
-# ---------------------------------------------------------------- rules for both forms
+# ---------------------------------------------------------------- rules for a terminal and for a log
 
 
 @pytest.mark.parametrize("name", ALL)
-def test_the_last_line_is_that_of_the_plain_text(name: str) -> None:
+def test_the_last_line_is_the_result_with_no_color(name: str) -> None:
     result = ALL[name]
-    expected = plain_lines(result)[-1]
-    assert expected.startswith("result: exit ")
+    expected = f"result: {result_text(result)}"
     assert [terminal_lines(result, width)[-1] for width in WIDTHS] == [expected] * 3
     assert log_lines(result)[-1] == expected
+
+
+@pytest.mark.parametrize("name", ALL)
+@pytest.mark.parametrize("width", [*WIDTHS, NO_LIMIT])
+def test_the_text_is_the_same_with_no_color(name: str, width: int) -> None:
+    lines = check_lines(ALL[name], Look(width))
+    assert "\x1b" not in "".join(lines)
+    assert lines == [
+        Text.from_ansi(x).plain for x in check_lines(ALL[name], Look(width, color=True))
+    ]
+
+
+def test_an_encoding_with_no_symbols_gets_ascii() -> None:
+    for name, result in ALL.items():
+        if name not in ("regraded", "low grades"):  # the text of the judge is not ASCII
+            assert "\n".join(check_lines(result, Look(symbols=False))).replace("→", "").isascii(), (
+                name
+            )
+    assert check_lines(PASS, Look(symbols=False))[:3] == [
+        "+ PASS  Every score is high enough.",
+        "",
+        f"  + qa/exact  1.0000  {'=' * 18}|=  needs 0.9000  0.0000",
+    ]
+
+
+def test_a_log_has_all_limits_and_all_names() -> None:
+    passed = replace(EMPTY, suites=(suite("qa", 10000, GateUnits(9000, 500), 10000, wrong=0),))
+    assert "max_drop" not in screen(passed)
+    assert "    min 0.9000, max_drop 0.0500, base 1.0000" in log(passed).split("\n")
+    missing = replace(STALE, stale=(), missing=tuple(f"other/c-{n}" for n in range(22)))
+    assert "other/c-0, c-1, c-2 and 19 more" in screen(missing)
+    assert "c-19 and 2 more" in log(missing)
 
 
 @pytest.mark.parametrize("name", ALL)
@@ -235,13 +277,10 @@ def test_a_max_drop_that_is_not_checked_is_visible_after_a_pass(form: object) ->
         (NotCompared.GRADER_CHANGED, "the grader changed"),
     ],
 )
-def test_the_reason_for_no_comparison_has_the_words_of_the_plain_text(
-    why: NotCompared, words: str
-) -> None:
+def test_the_reason_for_no_comparison_is_visible(why: NotCompared, words: str) -> None:
     result = replace(EMPTY, suites=(suite("qa", 9000, GateUnits(None, 500), None, why),))
-    assert f"max_drop 0.0500 is not checked: {words}" in "\n".join(plain_lines(result))
-    assert f"max_drop 0.0500 (not checked), {words}" in screen(result)
-    assert f"max_drop is not checked: {words}" in log(result)
+    for text in (screen(result), log(result)):
+        assert f"max_drop 0.0500 (not checked), {words}" in text
 
 
 @pytest.mark.parametrize("form", [screen, log])
@@ -249,7 +288,7 @@ def test_a_hand_edit_has_its_own_word_and_is_first(form: object) -> None:
     assert callable(form)
     text = form(STALE)
     edited, stale = (
-        text.lower().index(" edited  " if form is screen else " edited "),
+        text.index(" edited  "),
         text.index("params.temperature"),
     )
     assert edited < stale
@@ -325,7 +364,7 @@ def test_text_of_a_pull_request_cannot_make_a_line_a_color_or_a_command(form: ob
     assert "##[" not in "\n".join(plain(lines))
     assert "[bold]" in "\n".join(plain(lines))
     assert [line for line in plain(lines) if line.startswith(("result: ", "::"))] == [
-        plain_lines(result)[-1]
+        f"result: {result_text(result)}"
     ]
 
 
@@ -474,22 +513,8 @@ def test_a_weaker_gate_is_directly_below_the_first_line() -> None:
     assert rows[at + 2].strip() == f"{'o' * 40}: the suite is removed"
     assert "and 19 more" in screen(WEAKER)
     rows = plain(log_lines(WEAKER))
-    at = rows.index(f" WEAKER  {title}")
-    assert at < 4
-    assert rows[at + 1] == "    qa/tone: min is lower: was 0.5000, now 0.4000"
-    assert rows[at + 4] == "    A reviewer must accept this. It has no effect on the exit code."
-
-
-def test_the_log_has_a_column_for_max_only_if_a_gate_has_it() -> None:
-    both = replace(EMPTY, suites=(*ABOVE.suites, *FAIL.suites))
-    head, above, fail = next(
-        log(both).split("\n")[n : n + 3]
-        for n, line in enumerate(log(both).split("\n"))
-        if line.endswith("max_drop  max")
-    )
-    assert above.index("0.0000") == head.index("max_drop") + 10
-    assert fail.endswith("0.0500    -")
-    assert "max_drop  max" not in log(FAIL)
+    assert rows[2] == f"  weaker   {title}"
+    assert rows[6].strip() == "A reviewer must accept this. It has no effect on the exit code."
 
 
 # ---------------------------------------------------------------- the words of the first line
@@ -612,7 +637,7 @@ def test_the_word_agrees_with_the_exit_code(name: str) -> None:
     assert errors.exit_code(ALL[name].findings) == code
 
 
-# ---------------------------------------------------------------- which form
+# ---------------------------------------------------------------- the look of each place
 
 
 class _Stream(io.StringIO):
@@ -633,7 +658,9 @@ class _Stream(io.StringIO):
         return 1
 
 
-TRUE_COLOR: Final = {"COLORTERM": "truecolor", "TERM": "xterm-256color"}
+XTERM: Final = {"TERM": "xterm-256color"}
+JOB: Final = {"GITHUB_ACTIONS": "true"}
+PLAIN: Final = Look()
 
 
 @pytest.fixture
@@ -647,55 +674,56 @@ def _columns(monkeypatch: pytest.MonkeyPatch, columns: int) -> None:
 @pytest.mark.parametrize(
     ("columns", "tty", "environ", "encoding", "expected"),
     [
-        (80, True, TRUE_COLOR, "utf-8", "terminal"),
-        (72, True, {"COLORTERM": "24bit"}, "utf-8", "terminal"),
-        (80, True, {"WT_SESSION": "1"}, "utf-8", "terminal"),
-        (71, True, TRUE_COLOR, "utf-8", "plain"),
-        (80, True, {"TERM": "xterm-256color"}, "utf-8", "plain"),
-        (80, True, TRUE_COLOR | {"NO_COLOR": "1"}, "utf-8", "plain"),
-        (80, True, TRUE_COLOR | {"NO_COLOR": ""}, "utf-8", "terminal"),
-        (80, True, TRUE_COLOR | {"TERM": "dumb"}, "utf-8", "plain"),
-        (80, True, TRUE_COLOR, "ascii", "plain"),
-        (80, True, TRUE_COLOR, "cp1252", "plain"),
-        (80, True, TRUE_COLOR, "no-such-encoding", "plain"),
-        (80, False, TRUE_COLOR, "utf-8", "plain"),
-        (80, False, {"GITHUB_ACTIONS": "true"}, "utf-8", "labels"),
-        (80, False, {"GITHUB_ACTIONS": "true", "NO_COLOR": "1"}, "utf-8", "plain"),
-        (80, False, {"GITHUB_ACTIONS": "true"}, "cp1252", "plain"),
-        (80, False, {"GITHUB_ACTIONS": "false"}, "utf-8", "plain"),
-        (80, False, {"CI": "true"}, "utf-8", "plain"),
+        (80, True, XTERM, "utf-8", Look(80, color=True)),
+        (72, True, XTERM, "utf-8", Look(72, color=True)),
+        (240, True, XTERM, "utf-8", Look(100, color=True)),
+        (71, True, XTERM, "utf-8", Look(color=True)),  # the terminal breaks the long rows
+        (80, True, XTERM | {"NO_COLOR": "1"}, "utf-8", Look(80)),
+        (80, True, XTERM | {"NO_COLOR": ""}, "utf-8", Look(80, color=True)),
+        (80, True, {"TERM": "dumb"}, "utf-8", Look(80)),
+        (80, True, XTERM, "ascii", Look(color=True, symbols=False)),
+        (80, True, XTERM, "no-such-encoding", Look(color=True, symbols=False)),
+        (80, False, XTERM, "utf-8", PLAIN),
+        (80, False, XTERM, "cp1252", Look(symbols=False)),
+        (80, False, JOB, "utf-8", LOG),
+        (80, True, JOB, "utf-8", LOG),
+        (80, False, JOB | {"NO_COLOR": "1"}, "utf-8", PLAIN),
+        (80, False, JOB, "cp1252", Look(color=True, symbols=False)),
+        (80, False, {"GITHUB_ACTIONS": "false"}, "utf-8", PLAIN),
+        (80, False, {"CI": "true"}, "utf-8", PLAIN),
     ],
 )
-def test_the_form_for_each_place(
-    columns: int, tty: bool, environ: Mapping[str, str], encoding: str, expected: str
+def test_the_look_of_each_place(
+    columns: int, tty: bool, environ: Mapping[str, str], encoding: str, expected: Look
 ) -> None:
-    form = pick_form(_Stream(tty=tty, encoding=encoding), environ)
-    lines = form(PASS)
-    wanted = {
-        "plain": plain_lines(PASS),
-        "labels": log_lines(PASS),
-        "terminal": terminal_lines(PASS, columns),
-    }
-    assert lines == wanted[expected]
+    assert columns
+    assert pick_look(_Stream(tty=tty, encoding=encoding), environ) == expected
 
 
-def test_a_wide_terminal_gets_100_columns(monkeypatch: pytest.MonkeyPatch) -> None:
-    size = os.terminal_size((240, 60))
-    monkeypatch.setattr(os, "get_terminal_size", lambda _fd: size)
-    assert pick_form(_Stream(tty=True), TRUE_COLOR)(PASS) == terminal_lines(PASS, 100)
+@pytest.mark.usefixtures("_columns")
+@pytest.mark.parametrize("columns", [80])
+@pytest.mark.parametrize(
+    ("environ", "color"), [({}, False), ({"WT_SESSION": "1"}, True), ({"TERM": "xterm"}, True)]
+)
+def test_an_old_console_of_windows_gets_no_color(
+    monkeypatch: pytest.MonkeyPatch, columns: int, environ: Mapping[str, str], color: bool
+) -> None:
+    monkeypatch.setattr(styled, "_WINDOWS", True)
+    assert pick_look(_Stream(tty=True), environ) == Look(columns, color=color)
 
 
-def test_a_terminal_with_no_size_gets_plain_text(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_terminal_with_no_size_is_no_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
     def fail(_fd: int) -> None:
         raise OSError
 
     monkeypatch.setattr(os, "get_terminal_size", fail)
-    assert pick_form(_Stream(tty=True), TRUE_COLOR) is plain_lines
+    assert pick_look(_Stream(tty=True), XTERM) == PLAIN
+    assert pick_look(None, XTERM) == PLAIN
 
 
-def test_a_file_in_github_actions_gets_plain_text(tmp_path: Path) -> None:
+def test_a_file_in_github_actions_has_no_color(tmp_path: Path) -> None:
     with (tmp_path / "out.txt").open("w", encoding="utf-8") as stream:
-        assert pick_form(stream, {"GITHUB_ACTIONS": "true"}) is plain_lines
+        assert pick_look(stream, JOB) == PLAIN
 
 
 @pytest.mark.parametrize("space", ["\u00a0", "\u3000", "\u2003"])
@@ -734,8 +762,7 @@ def test_a_reply_that_is_now_wrong_only_for_another_metric_is_named() -> None:
     failed = suite("qa", 5000, GateUnits(9000, None), 5000)
     change = ReplyChange("qa/c-1", Move.WORSE, "yes ok", "no", ("contains",))
     result = replace(EMPTY, suites=(failed,), reply_changes=(change,))
-    for form in (plain_lines, log_lines, lambda item: terminal_lines(item, 90)):
-        text = Text.from_ansi("\n".join(form(result))).plain
+    for text in (log(result), screen(result, 90)):
         assert text.count("now wrong") >= 2  # the count, and the row with the name
         assert '"yes ok"' in text
 
@@ -767,27 +794,13 @@ def test_the_terminal_shows_the_changed_grades() -> None:
 STEP: Final = "one case changes this score by up to 0.2500, which is more than max_drop 0.0500"
 
 
-@pytest.mark.parametrize("width", WIDTHS)
-def test_the_terminal_says_that_max_drop_permits_no_case(width: int) -> None:
+@pytest.mark.parametrize("width", [*WIDTHS, NO_LIMIT])
+def test_the_output_says_that_max_drop_permits_no_case(width: int) -> None:
     text = " ".join(" ".join(plain(terminal_lines(FAIL, width))).split())
     assert text.count(STEP) == 1
     zero = replace(EMPTY, suites=(suite("qa", 5000, GateUnits(9000, 0), 10000),))
     for other in (PASS, SKIPPED, zero):
         assert "changes this score" not in "\n".join(terminal_lines(other, width))
-
-
-def test_the_log_says_that_max_drop_permits_no_case() -> None:
-    assert [line.strip() for line in plain(log_lines(FAIL))].count(STEP) == 1
-    assert "changes this score" not in "\n".join(log_lines(PASS))
-
-
-def test_the_log_shows_the_changed_grades() -> None:
-    text = log(REGRADED)
-    assert "9 grades are different from origin/main\n  2 grades changed with the same" in text
-    assert " lower   qa/c-3.tone" in text
-    assert 'was 5/5  now 1/5  new reply  "Rude."' in text
-    assert " worse grade   qa/c-3" in text
-    assert " better grade  qa/c-2" in text
 
 
 @pytest.mark.parametrize("form", [screen, log])
@@ -798,7 +811,7 @@ def test_a_judge_that_fails_shows_the_lowest_grades_first(form: Callable[..., st
     places = [text.index(f"qa/c-{n}.tone  {points}/5") for n, points in ((3, 1), (4, 2), (1, 3))]
     assert places == sorted(places)
     assert "qa/c-2.tone" not in text
-    assert text.count("worse grade") == 3  # the mark, the total, and the changed reply
+    assert text.count("worse grade") == 3  # the grade, the total, and the changed reply
 
 
 @pytest.mark.parametrize(("form", "shown"), [(screen, 5), (log, 20)])

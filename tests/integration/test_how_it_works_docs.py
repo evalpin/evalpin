@@ -137,12 +137,7 @@ def test_no_page_says_that_a_released_feature_is_not_released() -> None:
     version = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"][
         "version"
     ]
-    known = f"Version {version} does not know"
-    app = " ".join((ROOT / "docs" / "terminal-app.md").read_text(encoding="utf-8").split())
-    assert not old or known in app, (
-        f'docs/terminal-app.md does not say "{known}". If {version} has the app, '
-        f"change these sentences: {'; '.join(old)}"
-    )
+    assert not old, f"if {version} has these features, change the sentences: {'; '.join(old)}"
 
 
 def evalpin(folder: Path, command: str) -> subprocess.CompletedProcess[str]:
@@ -196,10 +191,10 @@ def test_the_lines_of_the_readme_for_removed_and_added_cases(
     monkeypatch.setenv("HOME", str(tmp_path))  # no git config of the user
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    block = re.search(r"^  ```text\n(  Gate weakened.*?)^  ```$", readme, re.M | re.S)
+    block = re.search(r"^  ```text\n(    weaker   Gate.*?)^  ```$", readme, re.M | re.S)
     assert block is not None
     section, notice = re.sub(r"^  ", "", block[1], flags=re.M).split("\n\n")
-    warning = re.search(r"`(warning: [^`]*: the number of cases changed: [^`]*)`", readme)
+    warning = re.search(r"`(warning  [^`]*: the number of cases changed: [^`]*)`", readme)
     assert warning is not None
     project = Path(shutil.copytree(ROOT / "examples" / "quickstart", tmp_path / "project"))
     git(project, "init", "-q")
@@ -223,7 +218,7 @@ def test_the_lines_of_the_readme_for_removed_and_added_cases(
 
     cases.write_text("".join([*four, four[0].replace("q-1", "q-5")]), encoding="utf-8")
     added = check()
-    assert f"\n{warning[1]}\n" in added
+    assert f"\n  {warning[1]}\n" in added
     assert f"\n{notice}" in added
     assert "Gate weakened" not in added
 

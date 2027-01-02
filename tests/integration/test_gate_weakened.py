@@ -28,8 +28,8 @@ SUITE = """\
 """
 GRADER = "      - {id: NAME, type: regex, options: {pattern: fine}, gate: GATE}\n"
 GATE = "{min: 0.5, max_drop: 0.05, max: 1}"
-TITLE = "Gate weakened from origin/main: "
-HINT = "       A reviewer must accept this. It has no effect on the exit code."
+TITLE = "  weaker   Gate weakened from origin/main: "
+HINT = "           A reviewer must accept this. It has no effect on the exit code."
 
 
 class Project:
@@ -76,7 +76,7 @@ class Project:
         return code, (streams.out + streams.err).splitlines()
 
     def weaker(self, *args: str, code: int = 0) -> list[str]:
-        """Return the lines of the section. It must be the first part after the header."""
+        """Return the lines of the section. It must be the first part after the summary."""
         found, lines = self.run("check", "--base-ref", "origin/main", *args)
         assert found == code, lines
         if not any(line.startswith(TITLE) for line in lines):
@@ -397,4 +397,4 @@ def test_a_problem_of_git_is_a_notice_and_the_limits_stay(
     monkeypatch.setattr(baseref, "list_base_folder", broken)
     assert project.weaker() == ["qa/tone: min is lower: was 0.5000, now 0.4000"]
     lines = project.run("check", "--base-ref", "origin/main")[1]
-    assert "notice: the removed cases are not known: git ls-tree failed" in lines
+    assert "  notice   the removed cases are not known: git ls-tree failed" in lines

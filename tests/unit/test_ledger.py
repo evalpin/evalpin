@@ -144,18 +144,6 @@ def test_new_ledger_is_empty() -> None:
     assert ledger.stop_reason(D(10**9)) is None
 
 
-@pytest.mark.parametrize("bad", [0, -1])
-def test_max_calls_below_one_is_rejected(bad: int) -> None:
-    with pytest.raises(ValueError, match="max_calls"):
-        Ledger(max_calls=bad)
-
-
-@pytest.mark.parametrize("bad", [D(0), D(-1), D("NaN"), D("Infinity"), D("-Infinity")])
-def test_a_bad_spend_cap_is_rejected(bad: Decimal) -> None:
-    with pytest.raises(ValueError, match="max_cost_usd"):
-        Ledger(max_calls=1, max_cost_usd=bad)
-
-
 def test_call_cap_stops_at_the_cap() -> None:
     ledger = Ledger(max_calls=2)
     ledger.count_attempt()

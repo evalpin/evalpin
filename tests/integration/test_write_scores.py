@@ -24,12 +24,14 @@ suites:
 """
 GRADER = "{id: g, type: exact, gate: {min: 0.5}}"
 WRONG = "{id: g, type: exact, gate: {min: 0.4}}"
-HINT = "next: Run `evalpin check --write-scores`, then commit .evalpin/scores.json."
+HINT = "  next     Run `evalpin check --write-scores`, then commit .evalpin/scores.json."
 WRITTEN = (
-    "notice: the new scores differ from .evalpin/scores.json. "
+    "  notice   the new scores differ from .evalpin/scores.json. "
     "The last step of this run writes the file."
 )
-KEPT = "notice: the score file keeps the old scores, because a recording is stale or missing (1): b"
+KEPT = (
+    "  notice   the score file keeps the old scores, because a recording is stale or missing (1): b"
+)
 
 
 class Project:
@@ -103,8 +105,8 @@ def test_a_change_of_a_grader_or_a_gate_needs_the_flag_one_time(
 
     code, lines = project.run("check", "--write-scores")
     assert (code, WRITTEN in lines, lines[-1]) == (0, True, "result: exit 0 OK")
-    assert [line for line in lines if line.startswith(("STALE", "next:"))] == [
-        "next: Commit .evalpin/scores.json."
+    assert [line for line in lines if line.startswith(("  stale ", "  next "))] == [
+        "  next     Commit .evalpin/scores.json."
     ]
     assert project.metric("a")[field] == value
 
@@ -112,7 +114,7 @@ def test_a_change_of_a_grader_or_a_gate_needs_the_flag_one_time(
     assert project.run("check")[0] == 0
     code, lines = project.run("check", "--write-scores")
     assert (code, WRITTEN in lines) == (0, False)
-    assert not any(line.startswith("next:") for line in lines)
+    assert not any(line.startswith("  next ") for line in lines)
     assert project.file.read_bytes() == after
 
 
@@ -132,8 +134,8 @@ def test_a_gate_that_fails_does_not_stop_the_write(project: Project) -> None:
     code, lines = project.run("check", "--write-scores")
     assert code == 1
     assert project.metric("a")["gate"] == {"min_e4": 9000}
-    (step,) = [line for line in lines if line.startswith("next:")]
-    assert step.startswith("next: Correct the prompt")  # not only a commit of the scores
+    (step,) = [line for line in lines if line.startswith("  next ")]
+    assert step.startswith("  next     Correct the prompt")  # not only a commit of the scores
 
 
 def test_a_stale_suite_keeps_its_old_scores_and_the_other_one_gets_new_ones(
@@ -144,7 +146,7 @@ def test_a_stale_suite_keeps_its_old_scores_and_the_other_one_gets_new_ones(
     project.prompt("b", "changed")
     code, lines = project.run("check", "--write-scores")
     assert (code, KEPT in lines, WRITTEN in lines) == (3, True, True)
-    assert "next: Run `evalpin record`, then commit the files in .evalpin/." in lines
+    assert "  next     Run `evalpin record`, then commit the files in .evalpin/." in lines
     assert project.metric("a")["gate"] == {"min_e4": 4000}
     assert project.metric("b") == old
 

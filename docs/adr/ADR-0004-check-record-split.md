@@ -75,6 +75,9 @@ Bad:
 - Added on 2026-12-30: `evalpin ui` shows the result of `check` in a terminal app. It makes no call and changes no
   file. The plan is that a person can later start a run from the app. That run will use the code of `record`
   ([ADR-0014](ADR-0014-terminal-app-as-an-extra.md)). The code of `check` still cannot reach a provider.
+- Added later on 2026-12-30: `evalpin ui` can start a run now, after the answer `y` to a question. It uses the code of
+  `record`.
+- Added on 2027-01-02: we removed `evalpin ui` before a release had it. Only the command `record` calls a provider.
 
 ## Sources
 

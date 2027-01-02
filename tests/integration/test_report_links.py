@@ -14,8 +14,9 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from evalpin import paths, report
+from evalpin import paths
 from evalpin.errors import UsageError
+from evalpin.report_files import ReportFiles
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -40,6 +41,18 @@ NAME = "evalpin-report.md"
 TITLE = "## evalpin check: exit 0 OK"
 RESULT = "result: exit 0 OK"
 SUMMARY_WARNING = "warning: cannot write the job summary (GITHUB_STEP_SUMMARY): "
+
+
+def deliver(
+    data: bytes,
+    path: Path | None,
+    summary: str,
+    project: Path = Path(),
+    output: int | None = None,
+) -> list[str]:
+    """Write a Markdown report, as ``check`` does."""
+    files = ReportFiles(project / "evalpin.yaml", path, None, summary, output)
+    return files.write_markdown(lambda: data, project)
 
 
 def evalpin(
@@ -356,7 +369,7 @@ def test_a_git_folder_in_the_root_folder_does_not_protect_the_full_system(
     real = os.path.lexists
     monkeypatch.setattr(os.path, "lexists", lambda p: os.fspath(p) == "/.git" or real(p))
     (tmp_path / "link").symlink_to(tmp_path)  # an absolute link starts at the root folder again
-    report.deliver(b"x", Path(f"{prefix}{tmp_path}/link/r.md"), "")
+    deliver(b"x", Path(f"{prefix}{tmp_path}/link/r.md"), "")
     assert (tmp_path / "r.md").read_bytes() == b"x"
 
 
@@ -446,7 +459,7 @@ def test_a_file_that_becomes_a_link_at_the_last_moment_is_refused(
 
     _swap_before_open(monkeypatch, NAME, swap)
     with pytest.raises(UsageError, match="is a symbolic link"):
-        report.deliver(b"x", Path(NAME), "")
+        deliver(b"x", Path(NAME), "")
     assert (tmp_path / "notes.txt").read_bytes() == NOTES
 
 
@@ -462,7 +475,7 @@ def test_a_folder_that_becomes_a_link_at_the_last_moment_is_not_followed(
         (repo / "out").symlink_to(tmp_path)
 
     _swap_before_open(monkeypatch, "notes.txt", swap)
-    report.deliver(b"x", Path("out/notes.txt"), "")
+    deliver(b"x", Path("out/notes.txt"), "")
     assert (repo / "moved/notes.txt").read_bytes() == b"x"  # the folder that was open
     assert (tmp_path / "notes.txt").read_bytes() == NOTES
 
@@ -489,7 +502,7 @@ def test_each_folder_is_opened_in_the_folder_that_is_open(
         return fd
 
     monkeypatch.setattr(os, "open", opened)
-    report.deliver(b"x", Path("out/a/notes.txt"), "")
+    deliver(b"x", Path("out/a/notes.txt"), "")
     assert len(swaps) == 1
     assert (tmp_path / "outside/a/notes.txt").read_bytes() == NOTES
     assert (repo / "moved/a/notes.txt").read_bytes() == b"x"  # the folders that were open
@@ -532,7 +545,7 @@ def test_both_functions_refuse_a_link(
     (repo / link).symlink_to(Path(target))
     before = sorted(tmp_path.iterdir())
     with pytest.raises(UsageError, match=f"{link} is a symbolic link.*Delete the link"):
-        report.deliver(b"x", repo / path if absolute else Path(path), "")
+        deliver(b"x", repo / path if absolute else Path(path), "")
     assert (tmp_path / "notes.txt").read_bytes() == NOTES
     assert sorted(tmp_path.iterdir()) == before
 
@@ -546,7 +559,7 @@ def test_both_functions_replace_a_file_and_append_to_the_summary(
     (repo / "out").mkdir()
     target = repo / path if absolute else Path(path)
     for data in (b"the first text\n", b"new\n"):
-        assert report.deliver(data, target, "summary.md") == []
+        assert deliver(data, target, "summary.md") == []
         assert (repo / path).read_bytes() == data
     assert (repo / "summary.md").read_bytes() == b"the first text\n\nnew\n"
 
@@ -555,7 +568,7 @@ def test_both_functions_replace_a_file_and_append_to_the_summary(
 @pytest.mark.parametrize("path", [".", "none/r.md", "evalpin.yaml/r.md"])
 def test_both_functions_give_exit_2_for_a_path_that_cannot_be_a_file(path: str) -> None:
     with pytest.raises(UsageError, match="cannot write the report"):
-        report.deliver(b"x", Path(path), "")
+        deliver(b"x", Path(path), "")
 
 
 @pytest.mark.usefixtures("windows")
@@ -564,7 +577,7 @@ def test_a_junction_is_a_link(repo: Path, monkeypatch: pytest.MonkeyPatch) -> No
     (repo / "out").mkdir()
     monkeypatch.setattr(Path, "is_junction", lambda path: path.name == "out")
     with pytest.raises(UsageError, match="out is a symbolic link"):
-        report.deliver(b"x", Path("out/r.md"), "")
+        deliver(b"x", Path("out/r.md"), "")
     assert list((repo / "out").iterdir()) == []
 
 
@@ -597,7 +610,7 @@ def test_a_folder_that_is_a_link_only_for_the_open_call_gets_no_text(
 
     monkeypatch.setattr(os, "open", swapped)
     with pytest.raises(UsageError, match=reason):
-        report.deliver(b"x", Path("out") / name, "")
+        deliver(b"x", Path("out") / name, "")
     assert (tmp_path / "notes.txt").read_bytes() == NOTES
     assert (repo / ("out" if back else "moved") / name).read_bytes() == b"old"
     if name == "new.txt":  # the open call made an empty file
@@ -615,8 +628,8 @@ def test_a_file_system_with_no_file_numbers_is_refused(
     monkeypatch.setattr(os, "fstat", lambda _fd: os.stat_result([0o100644, 0, 5, 1, *[0] * 6]))
     message = "gives no file number.*Use an absolute path to a folder that is not in the project"
     with pytest.raises(UsageError, match=message):
-        report.deliver(b"x", Path(NAME), "")
-    (warning,) = report.deliver(b"x", None, NAME)
+        deliver(b"x", Path(NAME), "")
+    (warning,) = deliver(b"x", None, NAME)
     assert warning.startswith(f"{SUMMARY_WARNING}The file system gives no file number")
     assert (repo / NAME).read_bytes() == b"old"
 
@@ -628,9 +641,9 @@ def test_a_device_with_no_file_number_works(repo: Path, monkeypatch: pytest.Monk
     real = Path.lstat
     monkeypatch.setattr(os, "fstat", lambda _fd: device)
     with pytest.raises(UsageError, match="gives no file number"):  # the path is a normal file
-        report.deliver(b"x", Path(NAME), "")
+        deliver(b"x", Path(NAME), "")
     monkeypatch.setattr(Path, "lstat", lambda p: device if p.name == NAME else real(p))
-    assert report.deliver(b"x", Path(NAME), "") == []
+    assert deliver(b"x", Path(NAME), "") == []
     assert (repo / NAME).read_bytes() == b"x"
 
 
@@ -644,7 +657,7 @@ def test_an_open_call_that_fails_because_of_a_new_link_shows_the_link(
 
     monkeypatch.setattr(os, "open", swapped)
     with pytest.raises(UsageError, match=f"{NAME} is a symbolic link"):
-        report.deliver(b"x", Path(NAME), "")
+        deliver(b"x", Path(NAME), "")
     assert (tmp_path / "notes.txt").read_bytes() == NOTES
 
 
@@ -888,7 +901,7 @@ def test_a_report_into_the_file_of_the_output_starts_at_its_start(
         output.write(b"the text of the check\n")
         output.flush()
         monkeypatch.setattr(paths, "open_output", lambda *_args: os.dup(output.fileno()))
-        report.deliver(b"new", Path("/dev/stdout"), "")
+        deliver(b"new", Path("/dev/stdout"), "")
     assert log.read_bytes() == b"new"
 
 
@@ -929,7 +942,10 @@ def test_a_number_that_is_out_of_range_is_stale_and_record_repairs_it(
     path.write_text(bad, encoding="utf-8")
     result = evalpin(repo, "check")
     assert (result.returncode, result.stderr) == (3, "")
-    assert "STALE  qa/q-1: unreadable: ValueError: a number is out of range\n" in result.stdout
+    assert (
+        "  stale    qa/q-1\n           unreadable: ValueError: a number is out of range\n"
+        in result.stdout
+    )
     result = evalpin(repo, "record")
     assert (result.returncode, result.stderr) == (0, "")
     assert path.read_text(encoding="utf-8") == good

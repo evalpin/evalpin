@@ -3,19 +3,22 @@
 All sums are ``Fraction``. The only rounding is the one in ``to_units``, half up.
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from enum import StrEnum
 from fractions import Fraction
-from typing import Final
+from typing import ClassVar, Final, Literal
 
 from evalpin import keys
 from evalpin.config import Case, Gate
 from evalpin.errors import UsageError
-from evalpin.graders import DeterministicGrader, LlmRubricGrader
+from evalpin.graders.deterministic import DeterministicGrader, fingerprint_data
+from evalpin.graders.rubric import LlmRubricGrader
 
 UNITS_PER_ONE: Final = 10000
+
+type Result = Literal["PASS", "FAIL", "NOT CHECKED", "no gate", "no score"]
 
 
 def to_units(mean: Fraction) -> int:
@@ -35,22 +38,9 @@ def mean(scores: Sequence[Fraction]) -> Fraction:
     return sum(scores, Fraction(0)) / len(scores)
 
 
-def gate_to_units(value: float | int) -> int:
-    """Convert a gate value to units. It must be an exact multiple of 0.0001 in 0..1."""
-    if isinstance(value, bool) or not isinstance(value, int | float):
-        message = f"gate value must be a number, not {type(value).__name__}"
-        raise TypeError(message)
-    decimal = Decimal(str(value))
-    units = decimal * UNITS_PER_ONE
-    # A NaN or an infinity is not finite: test it first, a comparison of NaN raises.
-    if (
-        not decimal.is_finite()
-        or units != units.to_integral_value()
-        or not 0 <= units <= UNITS_PER_ONE
-    ):
-        message = f"gate value {value!r} is not a multiple of 0.0001 in 0..1"
-        raise ValueError(message)
-    return int(units)
+def gate_to_units(value: float) -> int:
+    """Convert a gate value to units. The config permits only a multiple of 0.0001 in 0..1."""
+    return int(Decimal(str(value)) * UNITS_PER_ONE)
 
 
 def format_units(units: int) -> str:
@@ -68,8 +58,7 @@ def delta_text(delta: int | None) -> str:
     """Return the text of a difference of scores with its sign, or ``-`` for no difference."""
     if delta is None:
         return "-"
-    sign = "-" if delta < 0 else "+" if delta > 0 else ""
-    return f"{sign}{format_units(abs(delta))}"
+    return f"{'-' if delta < 0 else '+' if delta else ''}{format_units(abs(delta))}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,6 +92,11 @@ class MetricScore:
     case_scores: tuple[tuple[str, Fraction], ...]
     case_steps: int = 1
 
+    @property
+    def label(self) -> str:
+        """Return ``<suite>/<grader>``."""
+        return f"{self.suite}/{self.grader_id}"
+
 
 @dataclass(frozen=True, slots=True)
 class UnscoredMetric:
@@ -111,17 +105,27 @@ class UnscoredMetric:
     suite: str
     grader_id: str
     gate: GateUnits | None
+    result: ClassVar[Result] = "no score"
+    score_e4: ClassVar[None] = None
+    base_e4: ClassVar[None] = None
+    delta_e4: ClassVar[None] = None
+    needs_e4: ClassVar[None] = None
+
+    @property
+    def label(self) -> str:
+        """Return ``<suite>/<grader>``."""
+        return f"{self.suite}/{self.grader_id}"
+
+    @property
+    def limits(self) -> GateUnits:
+        """Return the gate, or a gate with no limit."""
+        return self.gate or GateUnits()
 
 
 def gate_units(gate: Gate | None) -> GateUnits | None:
     """Convert a gate. Return ``None`` for no gate or a gate with no key set."""
-    if gate is None or (gate.min is None and gate.max_drop is None and gate.max is None):
-        return None
-    return GateUnits(
-        min_e4=None if gate.min is None else gate_to_units(gate.min),
-        max_drop_e4=None if gate.max_drop is None else gate_to_units(gate.max_drop),
-        max_e4=None if gate.max is None else gate_to_units(gate.max),
-    )
+    limits = [None if x is None else gate_to_units(x) for _, x in gate or ()]
+    return GateUnits(*limits) if any(limit is not None for limit in limits) else None
 
 
 def score_replies(
@@ -129,23 +133,10 @@ def score_replies(
 ) -> list[Fraction]:
     """Score all replies with one grader. An error names the suite and the grader."""
     try:
-        return [result.score for result in grader.scores(replies)]
+        return grader.scores(replies)
     except UsageError as exc:
         where = f"{suite}/{grader.grader_id}"
         raise UsageError(exc.what, where=where, why=exc.why, fix=exc.fix) from exc
-
-
-def score_metric(
-    suite: str,
-    grader: DeterministicGrader,
-    cases: Sequence[Case],
-    outputs: Mapping[str, str],
-    gate: Gate | None = None,
-) -> MetricScore:
-    """Score every case and return the metric. ``outputs`` maps case id to output text."""
-    scores = score_replies(suite, grader, [(case, outputs[case.id]) for case in cases])
-    ids = [case.id for case in cases]
-    return metric_score(suite, grader, list(zip(ids, scores, strict=True)), gate)
 
 
 def metric_score(
@@ -155,36 +146,21 @@ def metric_score(
     gate: Gate | None = None,
 ) -> MetricScore:
     """Return the metric of a grader from the case ids and their scores."""
+    steps = 1
+    if isinstance(grader, LlmRubricGrader):
+        options = grader.fingerprint_data()
+        steps = grader.limit.scale - 1 if grader.limit.pass_at is None else 1
+    else:
+        options = fingerprint_data(grader.options)
     return MetricScore(
         suite=suite,
         grader_id=grader.grader_id,
         score_e4=to_units(mean([score for _, score in case_scores])),
         case_count=len(case_scores),
-        grader_fingerprint=keys.grader_fingerprint(
-            grader.type_name, grader.grader_id, grader.fingerprint_data()
-        ),
+        grader_fingerprint=keys.grader_fingerprint(grader.type_name, grader.grader_id, options),
         gate=gate_units(gate),
         case_scores=tuple(case_scores),
-        case_steps=grader.scale - 1
-        if isinstance(grader, LlmRubricGrader) and grader.pass_at is None
-        else 1,
-    )
-
-
-def min_gate_fails(score_e4: int, gate: GateUnits | None) -> bool:
-    """Return True if the gate has a ``min`` and the score is below it."""
-    return gate is not None and gate.min_e4 is not None and score_e4 < gate.min_e4
-
-
-def max_gate_fails(score_e4: int, gate: GateUnits | None) -> bool:
-    """Return True if the gate has a ``max`` and the score is above it."""
-    return gate is not None and gate.max_e4 is not None and score_e4 > gate.max_e4
-
-
-def max_drop_gate_fails(score_e4: int, base_e4: int, gate: GateUnits | None) -> bool:
-    """Return True if the score dropped more than ``max_drop``. An equal drop passes."""
-    return (
-        gate is not None and gate.max_drop_e4 is not None and base_e4 - score_e4 > gate.max_drop_e4
+        case_steps=steps,
     )
 
 
@@ -212,6 +188,31 @@ class GatedMetric:
     not_compared: NotCompared | None
 
     @property
+    def label(self) -> str:
+        """Return ``<suite>/<grader>``."""
+        return f"{self.metric.suite}/{self.metric.grader_id}"
+
+    @property
+    def gate(self) -> GateUnits | None:
+        """Return the gate of the config."""
+        return self.metric.gate
+
+    @property
+    def limits(self) -> GateUnits:
+        """Return the gate, or a gate with no limit."""
+        return self.metric.gate or GateUnits()
+
+    @property
+    def grader_id(self) -> str:
+        """Return the id of the grader."""
+        return self.metric.grader_id
+
+    @property
+    def score_e4(self) -> int:
+        """Return the score."""
+        return self.metric.score_e4
+
+    @property
     def delta_e4(self) -> int | None:
         """Return the score minus the base score, or ``None`` if they are not compared."""
         if self.base_e4 is None or self.not_compared is not None:
@@ -221,29 +222,28 @@ class GatedMetric:
     @property
     def below_min(self) -> bool:
         """Return True if the ``min`` rule fails. It does not need a base score."""
-        return min_gate_fails(self.metric.score_e4, self.metric.gate)
+        return self.limits.min_e4 is not None and self.metric.score_e4 < self.limits.min_e4
 
     @property
     def above_max(self) -> bool:
         """Return True if the ``max`` rule fails. It does not need a base score."""
-        return max_gate_fails(self.metric.score_e4, self.metric.gate)
+        return self.limits.max_e4 is not None and self.metric.score_e4 > self.limits.max_e4
+
+    @property
+    def over_max_drop(self) -> bool:
+        """Return True if the score dropped more than ``max_drop``. An equal drop passes."""
+        limit, delta = self.limits.max_drop_e4, self.delta_e4
+        return limit is not None and delta is not None and -delta > limit
 
     @property
     def lower_is_better(self) -> bool:
         """Return True if ``max`` is the only limit of the gate."""
-        return self.metric.gate is not None and self.metric.gate.lower_is_better
+        return self.limits.lower_is_better
 
     @property
-    def too_low(self) -> bool:
-        """Return True if ``min`` or ``max_drop`` fails."""
-        return self.below_min or self.over_max_drop
-
-    @property
-    def over_max_drop(self) -> bool:
-        """Return True if the ``max_drop`` rule fails."""
-        if self.base_e4 is None or self.not_compared is not None:
-            return False
-        return max_drop_gate_fails(self.metric.score_e4, self.base_e4, self.metric.gate)
+    def failed(self) -> bool:
+        """Return True if a rule fails."""
+        return self.result == "FAIL"
 
     @property
     def step_over_max_drop_e4(self) -> int | None:
@@ -251,39 +251,35 @@ class GatedMetric:
 
         A ``max_drop`` of 0 is a clear choice, so it gives ``None``.
         """
-        gate, steps = self.metric.gate, self.metric.case_count * self.metric.case_steps
-        if not self.over_max_drop or gate is None or not gate.max_drop_e4:
+        limit, steps = self.limits.max_drop_e4, self.metric.case_count * self.metric.case_steps
+        if not self.over_max_drop or not limit or limit * steps >= UNITS_PER_ONE:
             return None
-        return -(-UNITS_PER_ONE // steps) if gate.max_drop_e4 * steps < UNITS_PER_ONE else None
+        return -(-UNITS_PER_ONE // steps)
 
     @property
     def max_drop_skipped(self) -> bool:
         """Return True if the config has ``max_drop`` and nothing checks it."""
-        gate = self.metric.gate
-        return gate is not None and gate.max_drop_e4 is not None and self.delta_e4 is None
+        return self.limits.max_drop_e4 is not None and self.delta_e4 is None
 
     @property
     def needs_e4(self) -> int | None:
         """Return the lowest score that ``min`` and a checked ``max_drop`` permit, or ``None``."""
-        gate = self.metric.gate
-        if gate is None:
-            return None
-        limits = [] if gate.min_e4 is None else [gate.min_e4]
-        if gate.max_drop_e4 is not None and self.delta_e4 is not None and self.base_e4 is not None:
-            limits.append(max(self.base_e4 - gate.max_drop_e4, 0))
+        limits = [] if self.limits.min_e4 is None else [self.limits.min_e4]
+        if self.limits.max_drop_e4 is not None and self.delta_e4 is not None:
+            limits.append(max((self.base_e4 or 0) - self.limits.max_drop_e4, 0))
         return max(limits, default=None)
 
     @property
-    def result(self) -> str:
+    def result(self) -> Result:
         """Return ``PASS`` only if at least one rule was checked and no rule failed."""
-        gate = self.metric.gate
-        if gate is None:
+        if self.metric.gate is None:
             return "no gate"
-        if self.too_low or self.above_max:
+        if self.below_min or self.over_max_drop or self.above_max:
             return "FAIL"
-        if gate.min_e4 is None and gate.max_e4 is None and self.max_drop_skipped:
-            return "NOT CHECKED"
-        return "PASS"
+        unchecked = (
+            self.limits.min_e4 is None and self.limits.max_e4 is None and self.max_drop_skipped
+        )
+        return "NOT CHECKED" if unchecked else "PASS"
 
 
 def apply_gate(

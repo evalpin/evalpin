@@ -12,7 +12,13 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from evalpin.config import Case, FakeProviderConfig, OpenAICompatibleProviderConfig
+from evalpin.config import (
+    Case,
+    FakeProviderConfig,
+    LlmRubricGraderConfig,
+    LlmRubricOptions,
+    OpenAICompatibleProviderConfig,
+)
 from evalpin.graders import rubric
 from evalpin.graders.rubric import Grade, InvalidGradeError, LlmRubricGrader, grade_fix
 from evalpin.keys import canonical_bytes, grader_fingerprint, request_key
@@ -55,7 +61,17 @@ KEY = "sha256:5941d4a802f9ed9ee2c7dab97945520405c88dae67eb21a1eecdb3d53fb75d7c"
 
 
 def grader(grader_id: str = "tone", **changes: Any) -> LlmRubricGrader:
-    return LlmRubricGrader(grader_id, **(JUDGE | changes))
+    values = JUDGE | changes
+    provider = values.pop("provider")
+    options = {name: values.pop(name) for name in ("rubric", "scale", "pass_at") if name in values}
+    config = LlmRubricGraderConfig(
+        id=grader_id,
+        type="llm-rubric",
+        provider="acme",
+        options=LlmRubricOptions(**options),
+        **values,
+    )
+    return LlmRubricGrader(config, provider)
 
 
 def key(judge: LlmRubricGrader, case: Case = CASE, reply: str = REPLY) -> str:
@@ -139,7 +155,7 @@ def test_the_data_with_a_combining_character_has_fixed_bytes() -> None:
     assert user.content == r'{"input":"O\u00f9?","reply":"a\n\u0303b"}'
 
 
-@given(st.text(), st.text(), st.text())
+@given(st.text(), st.text(), st.text().filter(str.strip))
 def test_the_sent_text_is_the_text_of_the_key(reply: str, expected: str, text: str) -> None:
     case = Case(id="q-1", vars={}, expected=expected)
     messages = grader(rubric=text).messages(case, REQUEST, reply)

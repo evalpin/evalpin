@@ -8,7 +8,7 @@ from evalpin.messages import Usage
 from evalpin.scoring import MetricScore
 
 
-def again_text(replace_all: bool) -> str:
+def again_text(*, replace_all: bool) -> str:
     """Return what to do after a run that stopped.
 
     With ``--all`` a new run cannot know which fresh recordings are new. So both ways are there: the

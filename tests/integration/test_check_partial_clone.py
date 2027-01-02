@@ -135,7 +135,7 @@ def check_error(root: Path) -> str:
     return line
 
 
-DROP = "FAIL   qa/exact-answer  0.5000  1.0000  0.9000  -       0.1000"
+DROP = "  ✕ qa/exact-answer  0.5000  ━━━━━━━━━━────────┃─  needs 0.9000  -0.5000"
 
 
 @pytest.fixture(params=["all variables", "a git with no GIT_NO_LAZY_FETCH"])
@@ -203,7 +203,7 @@ def test_the_command_of_the_message_works(remote: Path, what: str, depth: tuple[
     assert command == COMMAND
     git(root, *command.split()[1:])
     code, lines = check(root)
-    assert (code, lines[3]) == (1, DROP)
+    assert (code, lines[2]) == (1, DROP)
 
 
 @pytest.mark.usefixtures("_git_version")
@@ -239,7 +239,7 @@ def test_a_partial_clone_that_has_the_base_files_works(remote: Path) -> None:
     assert missing_objects(root) > 0
     code, lines = check(root)
     assert code == 0
-    assert lines[3] == "PASS   qa/exact-answer  1.0000  1.0000  0.9000  -       0.1000"
+    assert lines[2] == "  ✓ qa/exact-answer  1.0000  ━━━━━━━━━━━━━━━━━━┃━  needs 0.9000  0.0000"
 
 
 def test_a_commit_that_is_not_in_the_clone_is_not_fetched(remote: Path) -> None:
@@ -274,13 +274,14 @@ def test_other_clones_do_not_change(remote: Path, kind: str) -> None:
         assert (root / ".git").is_file()
     code, lines = check(root)
     assert code == 1
-    assert lines[0] == "evalpin check  1 suite, 2 cases, base origin/main"
-    assert lines[3:5] == [
+    assert lines[:4] == [
+        "✕ FAIL  qa fell from 1.0000 to 0.5000. It needs 0.9000 or more.",
+        "",
         DROP,
-        "       over max_drop: dropped 0.5000 from origin/main, the limit is 0.1000",
+        "    max_drop 0.1000, base 1.0000",
     ]
-    assert [line for line in lines if line.startswith(("notice: ", "warning: "))] == [
-        "notice: cases file changed: cases.jsonl"
+    assert [line for line in lines if line.startswith(("  notice   ", "  warning  "))] == [
+        "  notice   cases file changed: cases.jsonl"
     ]
     assert lines[-1] == "result: exit 1 GATE_FAILED (1 over max_drop)"
 

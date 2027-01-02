@@ -5,26 +5,19 @@ number is an integer in units of 0.0001, and the bytes are the same for the same
 """
 
 import json
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Annotated, Final, Literal
 
-from pydantic import (
-    BaseModel,
-    BeforeValidator,
-    ConfigDict,
-    Field,
-    JsonValue,
-    StringConstraints,
-    ValidationError,
-)
+from pydantic import BeforeValidator, Field
 
 import evalpin
 from evalpin import paths
-from evalpin.config import GRADER_ID_PATTERN, SUITE_NAME_PATTERN
+from evalpin.config import GraderId, SuiteName
 from evalpin.errors import UsageError, redact
 from evalpin.scoring import MetricScore, format_units
-from evalpin.strict_json import no_duplicates, reject_constant, require_int
+from evalpin.strict_json import Model, loads, problem_of, require_int
 
 FORMAT_VERSION: Final = 1
 MISMATCH: Final = "score file does not match the recordings"
@@ -35,17 +28,25 @@ class ScoreFileError(UsageError):
     """The score file cannot be read."""
 
 
-_READ_FIX: Final = "Restore the file from git, or run `evalpin record` to write it again."
-_VERSION_FIX: Final = (
-    "Use the evalpin version that wrote the file, or delete the file and record again."
-)
-_BASE_READ_FIX: Final = (
-    "Correct the file on the base branch: run `evalpin record` there, then commit the file."
-)
-_BASE_VERSION_FIX: Final = "Use the evalpin version that the base branch uses."
+@dataclass(frozen=True, slots=True)
+class _Fixes:
+    """What to do about a bad file: in the work tree, or on the base branch."""
+
+    read: str
+    version: str
 
 
-def _cannot_read(where: str, why: str, fix: str = _READ_FIX) -> ScoreFileError:
+_OWN: Final = _Fixes(
+    "Restore the file from git, or run `evalpin record` to write it again.",
+    "Use the evalpin version that wrote the file, or delete the file and record again.",
+)
+_BASE: Final = _Fixes(
+    "Correct the file on the base branch: run `evalpin record` there, then commit the file.",
+    "Use the evalpin version that the base branch uses.",
+)
+
+
+def _cannot_read(where: str, why: str, fix: str) -> ScoreFileError:
     return ScoreFileError("the score file cannot be read", where=where, why=why, fix=fix)
 
 
@@ -57,17 +58,9 @@ class ScoreFileVersionError(UsageError):
     """
 
 
-# The file can come from a fork. Only names that a config can have are accepted, so a name
-# cannot put a newline or a control character into a line that evalpin prints.
-_SuiteName = Annotated[str, StringConstraints(pattern=SUITE_NAME_PATTERN)]
-_GraderId = Annotated[str, StringConstraints(pattern=GRADER_ID_PATTERN)]
-
-
-class _Model(BaseModel):
-    model_config = ConfigDict(strict=True, extra="forbid", frozen=True, hide_input_in_errors=True)
-
-
-class GateEntry(_Model):
+# The file can come from a fork. ``SuiteName`` and ``GraderId`` accept only names that a config can
+# have, so a name cannot put a newline or a control character into a line that evalpin prints.
+class GateEntry(Model):
     """A gate. Only the keys that are set are written."""
 
     max_drop_e4: int | None = Field(default=None, ge=0, le=10000)
@@ -75,7 +68,7 @@ class GateEntry(_Model):
     min_e4: int | None = Field(default=None, ge=0, le=10000)
 
 
-class MetricEntry(_Model):
+class MetricEntry(Model):
     """The score of one grader."""
 
     case_count: int = Field(ge=1)
@@ -84,18 +77,18 @@ class MetricEntry(_Model):
     score_e4: int = Field(ge=0, le=10000)
 
 
-class SuiteEntry(_Model):
+class SuiteEntry(Model):
     """The metrics of one suite, by grader id."""
 
-    metrics: dict[_GraderId, MetricEntry]
+    metrics: dict[GraderId, MetricEntry]
 
 
-class ScoreFile(_Model):
+class ScoreFile(Model):
     """The content of the score file."""
 
     evalpin_version: str
     format_version: Annotated[Literal[1], BeforeValidator(require_int)]
-    suites: dict[_SuiteName, SuiteEntry]
+    suites: dict[SuiteName, SuiteEntry]
 
 
 def from_metrics(metrics: Sequence[MetricScore]) -> dict[str, SuiteEntry]:
@@ -105,9 +98,7 @@ def from_metrics(metrics: Sequence[MetricScore]) -> dict[str, SuiteEntry]:
         gate = metric.gate
         grouped.setdefault(metric.suite, {})[metric.grader_id] = MetricEntry(
             case_count=metric.case_count,
-            gate=None
-            if gate is None
-            else GateEntry(max_drop_e4=gate.max_drop_e4, max_e4=gate.max_e4, min_e4=gate.min_e4),
+            gate=None if gate is None else GateEntry(**asdict(gate)),
             grader_fingerprint=metric.grader_fingerprint,
             score_e4=metric.score_e4,
         )
@@ -116,17 +107,13 @@ def from_metrics(metrics: Sequence[MetricScore]) -> dict[str, SuiteEntry]:
 
 def updated(
     existing: ScoreFile | None,
-    calculated: Mapping[str, SuiteEntry],
+    calculated: dict[str, SuiteEntry],
     *,
     config_suites: Collection[str],
 ) -> ScoreFile:
     """Return the new file. Calculated suites replace old ones; suites not in config go."""
-    suites: dict[str, SuiteEntry] = {}
-    if existing is not None:
-        suites.update(
-            {name: entry for name, entry in existing.suites.items() if name in config_suites}
-        )
-    suites.update(calculated)
+    old = {} if existing is None else existing.suites
+    suites = {name: entry for name, entry in old.items() if name in config_suites} | calculated
     return ScoreFile(
         evalpin_version=evalpin.__version__, format_version=FORMAT_VERSION, suites=suites
     )
@@ -173,26 +160,13 @@ def _check_version(text: str, *, where: str, fix: str) -> None:
     )
 
 
-def _parse(raw: bytes, *, where: str, read_fix: str, version_fix: str) -> ScoreFile:
-    """Validate the bytes of a score file. ``where`` and the fixes go into the error."""
+def _parse(raw: bytes, where: str, fixes: _Fixes) -> ScoreFile:
     try:
         text = raw.decode("utf-8-sig")
-        _check_version(text, where=where, fix=version_fix)
-        loaded = json.loads(
-            text,
-            object_pairs_hook=no_duplicates,
-            parse_float=_reject_float,
-            parse_constant=reject_constant,
-        )
-        return ScoreFile.model_validate(loaded)
-    except ValidationError as exc:
-        errors = exc.errors()
-        first = errors[0] if errors else None
-        field = ".".join(str(part) for part in first["loc"]) if first else ""
-        detail = f"{field}: {first['msg']}" if first else "invalid score file"
-        raise _cannot_read(where, detail, read_fix) from exc
-    except (ValueError, RecursionError) as exc:  # UnicodeDecodeError and JSONDecodeError
-        raise _cannot_read(where, f"{type(exc).__name__}: {exc}", read_fix) from exc
+        _check_version(text, where=where, fix=fixes.version)
+        return ScoreFile.model_validate(loads(text, _reject_float))
+    except (ValueError, RecursionError) as exc:
+        raise _cannot_read(where, problem_of(exc), fixes.read) from exc
 
 
 def parse_base_score_file(raw: bytes, *, where: str) -> ScoreFile:
@@ -201,7 +175,7 @@ def parse_base_score_file(raw: bytes, *, where: str) -> ScoreFile:
     Raise the errors of ``read_score_file``. A base file that cannot be read is never the same
     as no base file: the comparison would stop with no failure.
     """
-    return _parse(raw, where=where, read_fix=_BASE_READ_FIX, version_fix=_BASE_VERSION_FIX)
+    return _parse(raw, where, _BASE)
 
 
 def read_score_file(path: Path) -> ScoreFile | None:
@@ -215,42 +189,46 @@ def read_score_file(path: Path) -> ScoreFile | None:
     except FileNotFoundError:
         return None
     except OSError as exc:
-        raise _cannot_read(path.as_posix(), f"{type(exc).__name__}: {exc.strerror or exc}") from exc
-    return _parse(raw, where=path.as_posix(), read_fix=_READ_FIX, version_fix=_VERSION_FIX)
+        why = f"{type(exc).__name__}: {exc.strerror or exc}"
+        raise _cannot_read(path.as_posix(), why, _OWN.read) from exc
+    return _parse(raw, path.as_posix(), _OWN)
 
 
-def _suites_data(suites: Mapping[str, SuiteEntry]) -> dict[str, JsonValue]:
-    return {
-        name: entry.model_dump(mode="json", exclude_none=True) for name, entry in suites.items()
-    }
+def _field_text(field: str, value: object) -> str:
+    match value:
+        case GateEntry():
+            return json.dumps(value.model_dump(mode="json", exclude_none=True), sort_keys=True)
+        case None:
+            return "none"
+        case int() if field == "score_e4":  # the output has the same form for each score
+            return format_units(value)
+        case _:
+            return str(value)
 
 
-def compared_fields(score_file: ScoreFile) -> dict[str, JsonValue]:
-    """Return the part of the file that ``check`` compares: the suites, not the version."""
-    return {"suites": _suites_data(score_file.suites)}
+def _metric_differences(label: str, old: MetricEntry, new: MetricEntry) -> Iterator[str]:
+    for (field, before), (_, now) in zip(old, new, strict=True):
+        if before == now:
+            continue
+        if field == "grader_fingerprint":  # two hashes say nothing to a reader
+            yield f"{label}: the file has the scores of a different grader config"
+        else:
+            texts = f"{_field_text(field, before)} in the file, {_field_text(field, now)}"
+            yield f"{label}: {field.removesuffix('_e4')} is {texts} from the recordings"
 
 
-def _gate_text(gate: GateEntry | None) -> str:
-    if gate is None:
-        return "none"
-    return json.dumps(gate.model_dump(mode="json", exclude_none=True), sort_keys=True)
-
-
-def _metric_differences(label: str, committed: MetricEntry, calculated: MetricEntry) -> list[str]:
-    lines: list[str] = []
-    for field in ("case_count", "gate", "grader_fingerprint", "score_e4"):
-        old, new = getattr(committed, field), getattr(calculated, field)
-        if old != new and field == "grader_fingerprint":
-            # Two hashes say nothing to a reader.
-            lines.append(f"{label}: the file has the scores of a different grader config")
-        elif old != new:
-            name = field
-            if field == "gate":
-                old, new = _gate_text(committed.gate), _gate_text(calculated.gate)
-            elif field == "score_e4":  # the output has the same form for each score
-                name, old, new = "score", format_units(old), format_units(new)
-            lines.append(f"{label}: {name} is {old} in the file, {new} from the recordings")
-    return lines
+def _differences[T](
+    old: Mapping[str, T], new: Mapping[str, T], names: Collection[str], prefix: str = ""
+) -> Iterator[str | tuple[str, T, T]]:
+    """Yield a line for each name that only one side has, and the two values of the others."""
+    for name in names:
+        label = f"{prefix}{name}"
+        if name in old and name in new:
+            yield label, old[name], new[name]
+        elif name in new:
+            yield f"{label}: missing in the file"
+        elif name in old:
+            yield f"{label}: in the file, not in the config"
 
 
 def differences(
@@ -263,24 +241,14 @@ def differences(
     if committed is None:
         return ("the score file does not exist",)
     lines: list[str] = []
-    for suite in suites:
-        old_suite, new_suite = committed.suites.get(suite), calculated.get(suite)
-        if new_suite is None:
-            if old_suite is not None:
-                lines.append(f"{suite}: in the file, not in the config")
+    for suite in _differences(committed.suites, calculated, suites):
+        if isinstance(suite, str):
+            lines.append(suite)
             continue
-        if old_suite is None:
-            lines.append(f"{suite}: missing in the file")
-            continue
-        for grader in set(old_suite.metrics) | set(new_suite.metrics):
-            label = f"{suite}/{grader}"
-            old, new = old_suite.metrics.get(grader), new_suite.metrics.get(grader)
-            if old is None:
-                lines.append(f"{label}: missing in the file")
-            elif new is None:
-                lines.append(f"{label}: in the file, not in the config")
-            else:
-                lines.extend(_metric_differences(label, old, new))
+        name, old, new = suite
+        graders = old.metrics.keys() | new.metrics.keys()
+        for grader in _differences(old.metrics, new.metrics, graders, f"{name}/"):
+            lines += [grader] if isinstance(grader, str) else _metric_differences(*grader)
     return tuple(sorted(lines))
 
 
@@ -294,7 +262,7 @@ def write_if_changed(path: Path, score_file: ScoreFile) -> bool:
         existing = read_score_file(path)
     except ScoreFileError:
         existing = None
-    if existing is not None and compared_fields(existing) == compared_fields(score_file):
+    if existing is not None and existing.suites == score_file.suites:
         return False
     paths.atomic_write_bytes(path, score_file_bytes(score_file))
     return True

@@ -7,10 +7,9 @@ from collections.abc import Callable, Sequence
 from importlib import metadata
 from pathlib import Path
 
-from evalpin.check_text import count
-from evalpin.config import one_line
 from evalpin.errors import UsageError
 from evalpin.paths import link_in_checkout
+from evalpin.text import count, one_line
 
 
 def example_files() -> list[tuple[str, bytes]]:

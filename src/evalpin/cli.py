@@ -37,7 +37,7 @@ if TYPE_CHECKING:
 _PROG_NAME = "evalpin"
 _INTERRUPTED_TEXT = "interrupted"
 _CONFIG = Path("evalpin.yaml")
-_COMMANDS = ("check", "record", "init", "ui")
+_COMMANDS = ("check", "record", "init")
 _VERBOSE = ("--verbose", "-v")
 _WINDOWS = os.name == "nt"
 
@@ -129,13 +129,7 @@ def _write_annotation(result: CheckResult) -> None:
         try:
             stream.write_annotation(result)
         except OSError:
-            # The result does not depend on it. The text can still be in the buffer. Without this,
-            # the flush of the interpreter at exit fails again and changes the code to 120.
-            with (
-                contextlib.suppress(AttributeError, OSError, ValueError),
-                Path(os.devnull).open("wb") as devnull,
-            ):
-                os.dup2(devnull.fileno(), sys.stderr.fileno())
+            _point_at_devnull(sys.stderr)  # the result does not depend on it
 
 
 def _redirect_stdout_to_devnull() -> None:
@@ -173,64 +167,7 @@ def _root(
 ) -> None:
     """Root command. It only owns the global options."""
     del version  # the callback of the option did the work
-    if isinstance(ctx.obj, _Run):
-        ctx.obj.verbose = verbose
-
-
-@app.command()
-def check(
-    config: Annotated[
-        Path, typer.Option("--config", metavar="PATH", help="Config file.")
-    ] = _CONFIG,
-    suite: Annotated[
-        list[str] | None,
-        typer.Option(
-            "--suite",
-            metavar="NAME",
-            help="Check only this suite. Repeat the flag for more suites.",
-        ),
-    ] = None,
-    base_ref: Annotated[
-        str | None,
-        typer.Option("--base-ref", metavar="REF", help="Git ref of the base branch."),
-    ] = None,
-    report_md: Annotated[
-        Path | None,
-        # evalpin only writes this file. On macOS, /dev/stdout is not readable if it is a pipe.
-        typer.Option(
-            "--report-md", metavar="PATH", readable=False, help="Write the Markdown report."
-        ),
-    ] = None,
-    report_json: Annotated[
-        Path | None,
-        typer.Option(
-            "--report-json", metavar="PATH", help="Write the JSON report.", readable=False
-        ),
-    ] = None,
-    write_scores: Annotated[
-        bool,
-        typer.Option(
-            "--write-scores", help="Write the score file from the recordings. Not for CI."
-        ),
-    ] = False,
-) -> int:
-    """Replay recordings, verify them, and apply the gate. This is the CI command."""
-    # Import here, so that --version and --help do not load the check pipeline.
-    from evalpin.check_styled import pick_form
-    from evalpin.run_check import run_check
-
-    findings = run_check(
-        config=config,
-        suites=suite or [],
-        base_ref=base_ref,
-        report_md=report_md,
-        report_json=report_json,
-        write_scores=write_scores,
-        emit=_write_stdout,
-        form=pick_form(sys.stdout, os.environ),
-        annotate=_write_annotation if os.environ.get("GITHUB_ACTIONS") == "true" else None,
-    )
-    return int(errors.exit_code(findings))  # main() returns the result of the command
+    _run_of(ctx).verbose = verbose
 
 
 def _parse_max_cost(text: str) -> Decimal:
@@ -253,69 +190,111 @@ def _parse_max_calls(text: str) -> int:
     )
 
 
+# The flags that more than one command has.
+_Config = Annotated[Path, typer.Option("--config", metavar="PATH", help="Config file.")]
+_Suites = Annotated[
+    list[str] | None,
+    typer.Option(
+        "--suite", metavar="NAME", help="Use only this suite. Repeat the flag for more suites."
+    ),
+]
+_BaseRef = Annotated[
+    str | None, typer.Option("--base-ref", metavar="REF", help="Git ref of the base branch.")
+]
+_MaxCost = Annotated[
+    Decimal | None,
+    typer.Option(
+        "--max-cost", metavar="USD", parser=_parse_max_cost, help="Spend cap for one run."
+    ),
+]
+_MaxCalls = Annotated[
+    int | None,
+    typer.Option("--max-calls", metavar="N", parser=_parse_max_calls, help="Call cap for one run."),
+]
+
+
+@app.command()
+def check(
+    config: _Config = _CONFIG,
+    suite: _Suites = None,
+    base_ref: _BaseRef = None,
+    # evalpin only writes the reports. On macOS, /dev/stdout is not readable if it is a pipe.
+    report_md: Annotated[
+        Path | None,
+        typer.Option(metavar="PATH", readable=False, help="Write the Markdown report."),
+    ] = None,
+    report_json: Annotated[
+        Path | None, typer.Option(metavar="PATH", readable=False, help="Write the JSON report.")
+    ] = None,
+    write_scores: Annotated[
+        bool,
+        typer.Option(
+            "--write-scores", help="Write the score file from the recordings. Not for CI."
+        ),
+    ] = False,
+) -> int:
+    """Replay recordings, verify them, and apply the gate. This is the CI command."""
+    # Import here, so that --version and --help do not load the check pipeline.
+    from evalpin.run_check import run_check
+    from evalpin.styled import pick_look
+
+    findings = run_check(
+        config=config,
+        suites=suite or [],
+        base_ref=base_ref,
+        report_md=report_md,
+        report_json=report_json,
+        write_scores=write_scores,
+        emit=_write_stdout,
+        look=pick_look(sys.stdout, os.environ),
+        annotate=_write_annotation if os.environ.get("GITHUB_ACTIONS") == "true" else None,
+    )
+    return errors.exit_code(findings)
+
+
 @app.command()
 def record(
     ctx: typer.Context,
-    config: Annotated[
-        Path, typer.Option("--config", metavar="PATH", help="Config file.")
-    ] = _CONFIG,
-    suite: Annotated[
-        list[str] | None,
-        typer.Option(
-            "--suite",
-            metavar="NAME",
-            help="Record only this suite. Repeat the flag for more suites.",
-        ),
-    ] = None,
-    max_cost: Annotated[
-        str | None,
-        typer.Option("--max-cost", metavar="USD", help="Spend cap for this run."),
-    ] = None,
-    max_calls: Annotated[
-        str | None,
-        typer.Option("--max-calls", metavar="N", help="Call cap for this run."),
-    ] = None,
+    config: _Config = _CONFIG,
+    suite: _Suites = None,
+    max_cost: _MaxCost = None,
+    max_calls: _MaxCalls = None,
     replace_all: Annotated[
-        bool,
-        typer.Option("--all", help="Replace every recording, also the fresh ones."),
+        bool, typer.Option("--all", help="Replace every recording, also the fresh ones.")
     ] = False,
     dry_run: Annotated[
-        bool,
-        typer.Option("--dry-run", help="Print the highest possible cost. Make no call."),
+        bool, typer.Option("--dry-run", help="Print the highest possible cost. Make no call.")
     ] = False,
     prune: Annotated[
-        bool,
-        typer.Option("--prune", help="Delete the recordings that no case uses."),
+        bool, typer.Option("--prune", help="Delete the recordings that no case uses.")
     ] = False,
 ) -> int:
     """Call providers for stale or missing recordings, or for all. Write recordings and scores."""
-    cost = None if max_cost is None else _parse_max_cost(max_cost)
-    calls = None if max_calls is None else _parse_max_calls(max_calls)
     # Import here, so that --version, --help and check do not load the record pipeline.
-    from evalpin.record_styled import pick_output
+    from evalpin.record_styled import RecordOutput
     from evalpin.run_record import run_record
 
-    output = pick_output(sys.stdout, sys.stderr, os.environ, _write_stdout)
+    output = RecordOutput.of_streams(sys.stdout, sys.stderr, os.environ, _write_stdout)
     error: errors.EvalpinError | None = None
-    code = int(errors.ExitCode.INTERNAL_ERROR)
+    code: int = errors.ExitCode.INTERNAL_ERROR
     try:
         run_record(
             config=config,
             suites=suite or [],
-            max_cost=cost,
-            max_calls=calls,
+            max_cost=max_cost,
+            max_calls=max_calls,
             environ=os.environ,
             emit=output.show,
             replace_all=replace_all,
             dry_run=dry_run,
             prune=prune,
         )
-        code = int(errors.ExitCode.OK)
+        code = errors.ExitCode.OK
     except errors.EvalpinError as exc:
         # An error before the plan, or a bug: main() prints it.
         if not output.started or exc.exit_code == errors.ExitCode.INTERNAL_ERROR:
             raise
-        error, code = exc, int(exc.exit_code)
+        error, code = exc, exc.exit_code
     except KeyboardInterrupt:
         code = errors.INTERRUPTED_EXIT_CODE
         raise
@@ -323,10 +302,10 @@ def record(
         # The recordings on disk stay, so each run that has a plan says what it wrote.
         if output.started:
             output.finish(code, error)
-            for line in () if error is None else output.error_lines(error):
-                _write_stderr(line)
-            if error is not None and isinstance(ctx.obj, _Run):
-                _report_traceback(error, ctx.obj)
+            if error is not None:
+                for line in output.error_lines(error):
+                    _write_stderr(line)
+                _report_traceback(error, _run_of(ctx))
             output.result(code)
     return code
 
@@ -342,36 +321,7 @@ def init(
     from evalpin.run_init import run_init
 
     run_init(folder, _write_stdout)
-    return int(errors.ExitCode.OK)
-
-
-@app.command()
-def ui(
-    ctx: typer.Context,
-    config: Annotated[
-        Path, typer.Option("--config", metavar="PATH", help="Config file.")
-    ] = _CONFIG,
-    suite: Annotated[
-        list[str] | None,
-        typer.Option(
-            "--suite",
-            metavar="NAME",
-            help="Show only this suite. Repeat the flag for more suites.",
-        ),
-    ] = None,
-    base_ref: Annotated[
-        str | None,
-        typer.Option("--base-ref", metavar="REF", help="Git ref of the base branch."),
-    ] = None,
-) -> int:
-    """Show the result of check in a terminal app. It needs the extra evalpin[ui]. Not for CI."""
-    from evalpin.ui.start import run_ui
-
-    bug = run_ui(config=config, suites=suite or [], base_ref=base_ref, environ=os.environ)
-    if bug is not None:
-        # Not `raise`: an error of a library in the app is a bug too, also if its type has a different code.
-        return _report_internal(bug, ctx.obj if isinstance(ctx.obj, _Run) else _Run())
-    return int(errors.ExitCode.OK)  # the app is closed. The gate is `check`
+    return errors.ExitCode.OK
 
 
 # ---------------------------------------------------------------- top-level handler
@@ -383,6 +333,11 @@ class _Run:
 
     interrupt_reported: bool = False
     verbose: bool = False
+
+
+def _run_of(ctx: typer.Context) -> _Run:
+    """Return the state that ``main`` gave to typer. A test can start the app with no state."""
+    return ctx.obj if isinstance(ctx.obj, _Run) else _Run()
 
 
 class _SafeStream:
@@ -403,6 +358,7 @@ class _SafeStream:
     def __init__(self, stream: TextIO) -> None:
         self._stream = stream
         self._line = ""
+        self._kept: str | None = None  # the end that the last flush did not send
         self.error: OSError | None = None
 
     def __getattr__(self, name: str) -> object:
@@ -411,8 +367,7 @@ class _SafeStream:
     def write(self, s: str) -> int:
         self._line += s
         if "\n" in s:
-            end = self._line.rindex("\n") + 1
-            self._send(end)
+            self._send(self._line.rindex("\n") + 1)
         return len(s)
 
     def write_annotation(self, result: CheckResult) -> None:
@@ -444,8 +399,8 @@ class _SafeStream:
         """
         line, end = self._line, len(self._line)
         below_is_safe = isinstance(cast("object", self._stream), _SafeStream)
-        if line != self.__dict__.get("_kept") and not below_is_safe:
-            needles = errors._all_needles()
+        if line != self._kept and not below_is_safe:
+            needles = errors.all_needles()
             # No secret, complete or not, can span the cut. Each step moves the cut to the left.
             while starts := [
                 start
@@ -490,13 +445,6 @@ def _safe_stream(stream: TextIO | None) -> _SafeStream | None:
     return None if stream is None else _SafeStream(stream)
 
 
-def _lower_first(message: str) -> str:
-    """Lower-case the first letter when the second letter is lower case ("No such" -> "no such")."""
-    if len(message) > 1 and message[0].isupper() and message[1].islower():
-        return message[0].lower() + message[1:]
-    return message
-
-
 def _from_click_error(exc: ClickException, args: list[str]) -> errors.CliUsageError:
     """Turn a click error into exit 2. Only UsageError has a ``ctx``; others get the root help.
 
@@ -515,7 +463,9 @@ def _from_click_error(exc: ClickException, args: list[str]) -> errors.CliUsageEr
         # The help of a command does not show this flag, because it is a flag of evalpin.
         after = command_path.removeprefix(_PROG_NAME)
         fix = f"Write it before the command: `{_PROG_NAME} {exc.option_name}{after}`."
-    return errors.CliUsageError(_lower_first(exc.format_message()), fix=fix)
+    # "No such" becomes "no such", and "API" stays.
+    text = re.sub("^[A-Z](?=[a-z])", lambda first: first[0].lower(), exc.format_message())
+    return errors.CliUsageError(text, fix=fix)
 
 
 def _report_traceback(exc: BaseException, run: _Run) -> None:
@@ -531,13 +481,13 @@ def _report(exc: errors.EvalpinError, run: _Run) -> int:
     for line in errors.error_lines(exc):
         _write_stderr(line)
     _report_traceback(exc, run)
-    return int(exc.exit_code)
+    return exc.exit_code
 
 
 def _report_internal(exc: BaseException, run: _Run) -> int:
     _write_stderr(errors.internal_error_line(exc))
     _report_traceback(exc, run)
-    return int(errors.ExitCode.INTERNAL_ERROR)
+    return errors.ExitCode.INTERNAL_ERROR
 
 
 def _is_broken_pipe(exc: BaseException | None) -> bool:
@@ -590,9 +540,7 @@ def _dispatch(args: list[str], run: _Run, stdout: _SafeStream | None) -> int:
     try:
         result = app(args=args, prog_name=_PROG_NAME, standalone_mode=False, obj=run)
     except ClickException as exc:  # UsageError is a ClickException
-        return _report(
-            _from_click_error(exc, args), _Run()
-        )  # a wrong flag is not worth a traceback
+        return _report(_from_click_error(exc, args), _Run())  # no traceback for a wrong flag
     except errors.EvalpinError as exc:
         return _report(exc, run)
     except (KeyboardInterrupt, typer.Abort):
@@ -604,17 +552,17 @@ def _dispatch(args: list[str], run: _Run, stdout: _SafeStream | None) -> int:
         # stdout raised keeps the exit code; another stream is a bug.
         cause = exc.__context__
         if _is_broken_pipe(cause) and stdout is not None and cause is stdout.error:
-            return int(errors.ExitCode.OK)
+            return errors.ExitCode.OK
         # Any other exit comes from a library: treat it as an unexpected error. Name the
         # real cause when it is an OS error (for example a broken pipe to a child process).
         return _report_internal(cause if isinstance(cause, OSError) else exc, run)
-    except Exception as exc:  # every unexpected error ends here
+    except Exception as exc:  # noqa: BLE001 - every unexpected error ends here
         if isinstance(exc, OSError) and stdout is not None and exc is stdout.error:
             _redirect_stdout_to_devnull()  # typer wrote the help to a full disk
             return _report(_stdout_error(exc), run)
         return _report_internal(exc, run)
     else:
-        code = result if isinstance(result, int) else int(errors.ExitCode.OK)
+        code = result if isinstance(result, int) else errors.ExitCode.OK
     if code == errors.INTERRUPTED_EXIT_CODE:
         # typer turns a KeyboardInterrupt into Exit(130) before it reaches this function
         return _report_interrupt(run)

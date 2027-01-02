@@ -23,10 +23,10 @@ from evalpin.recordings import make_recording, write_recording
 from evalpin.run_check import evaluate, prepare, run_check
 
 SUB = "examples/quickstart"
-NO_BASE_REF = "notice: no base ref; `max_drop` is not checked"
-CASES_CHANGED = "notice: cases file changed: cases.jsonl"  # write_project changes `expected`
-TABLE = " " * 24 + "score   base    needs   min     max_drop"
-DROP = "       over max_drop: dropped 0.1000 from origin/main, the limit is 0.0500"
+NO_BASE_REF = "  notice   no base ref; `max_drop` is not checked"
+CASES_CHANGED = "  notice   cases file changed: cases.jsonl"  # write_project changes `expected`
+DROP = "✕ FAIL  qa fell from 0.9000 to 0.8000. It needs 0.8500 or more."
+DROP_ROW = "  ✕ qa/exact-answer  0.8000  ━━━━━━━━━━━━━━━━─┃──  needs 0.8500  -0.1000"
 
 
 @pytest.fixture(autouse=True)
@@ -150,20 +150,20 @@ def test_drop_above_max_drop_fails(tmp_path: Path) -> None:
     assert findings == Findings(gate_failed=True)
     assert exit_code(findings) == 1
     assert lines == [
-        "evalpin check  1 suite, 20 cases, base origin/main",
-        "",
-        TABLE,
-        "FAIL   qa/exact-answer  0.8000  0.9000  0.8500  0.7000  0.0500",
         DROP,
-        "       4 of 20 replies are wrong:",
-        '         c-16  expected "other"  got "ok"',
-        '         c-17  expected "other"  got "ok"',
-        '         c-18  expected "other"  got "ok"',
-        '         c-19  expected "other"  got "ok"',
+        "",
+        DROP_ROW,
+        "    min 0.7000, max_drop 0.0500, base 0.9000",
+        "",
+        "  4 wrong replies",
+        '    qa/c-16  "Say 16"  "other" → "ok"',
+        '    qa/c-17  "Say 17"  "other" → "ok"',
+        '    qa/c-18  "Say 18"  "other" → "ok"',
+        '    qa/c-19  "Say 19"  "other" → "ok"',
         "",
         CASES_CHANGED,
         "",
-        "next: Correct the prompt, the model settings, or a wrong `expected` text. "
+        "  next     Correct the prompt, the model settings, or a wrong `expected` text. "
         "Then run `evalpin record`, and commit the files in .evalpin/.",
         "",
         "result: exit 1 GATE_FAILED (1 over max_drop)",
@@ -192,7 +192,7 @@ def test_worked_examples(
     commit_base(repo)
     findings, lines = check(write_project(repo, graders, correct=new, total=total))
     assert exit_code(findings) == code
-    assert lines[3].startswith("FAIL " if code else "PASS ")
+    assert lines[2].startswith("  ✕ " if code else "  ✓ ")
 
 
 def test_equal_drop_and_increase_show_both_scores(tmp_path: Path) -> None:
@@ -202,13 +202,14 @@ def test_equal_drop_and_increase_show_both_scores(tmp_path: Path) -> None:
     rows = []
     for correct in (17, 18, 19):
         _, lines = check(write_project(repo, {"qa": suite()}, correct=correct))
-        rows.append(lines[3])
+        rows.append(lines[2])
+        assert lines[3] == "    max_drop 0.0500, base 0.9000"
         changed = [] if correct == 18 else [CASES_CHANGED, ""]
         assert lines[4:] == ["", *changed, "result: exit 0 OK"]
     assert rows == [
-        "PASS   qa/exact-answer  0.8500  0.9000  0.8500  -       0.0500",
-        "PASS   qa/exact-answer  0.9000  0.9000  0.8500  -       0.0500",
-        "PASS   qa/exact-answer  0.9500  0.9000  0.8500  -       0.0500",
+        "  ✓ qa/exact-answer  0.8500  ━━━━━━━━━━━━━━━━━┃──  needs 0.8500  -0.0500",
+        "  ✓ qa/exact-answer  0.9000  ━━━━━━━━━━━━━━━━━┃──  needs 0.8500  0.0000",
+        "  ✓ qa/exact-answer  0.9500  ━━━━━━━━━━━━━━━━━┃━─  needs 0.8500  +0.0500",
     ]
 
 
@@ -219,7 +220,7 @@ def test_both_rules_can_fail_for_one_metric(tmp_path: Path) -> None:
     commit_base(repo)
     findings, lines = check(write_project(repo, graders, correct=16))
     assert exit_code(findings) == 1
-    assert lines[4:6] == ["       below min: 0.8000 < 0.8500", DROP]
+    assert lines[:4] == [DROP, "", DROP_ROW, "    min 0.8500, max_drop 0.0500, base 0.9000"]
     assert lines[-1] == "result: exit 1 GATE_FAILED (1 below min, 1 over max_drop)"
 
 
@@ -229,7 +230,7 @@ def test_metric_with_no_gate_shows_the_base_score(tmp_path: Path) -> None:
     commit_base(repo)
     findings, lines = check(write_project(repo, {"qa": suite("")}, correct=2))
     assert exit_code(findings) == 0
-    assert lines[3] == "no gate  qa/exact-answer  0.1000  0.9000  -       -       -"
+    assert lines[2] == "  · qa/exact-answer  0.1000  ━━──────────────────  no limit      -0.8000"
 
 
 def test_the_base_gate_is_not_used(tmp_path: Path) -> None:
@@ -245,11 +246,14 @@ def test_the_base_gate_is_not_used(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("minimum", "code", "result"),
-    [("0.1", 0, "PASS"), ("0.9", 1, "FAIL")],
+    ("minimum", "code", "row"),
+    [
+        ("0.1", 0, "  ✓ qa/exact-answer  0.5000  ━━┃━━━━━━━──────────  needs 0.1000"),
+        ("0.9", 1, "  ✕ qa/exact-answer  0.5000  ━━━━━━━━━━────────┃─  needs 0.9000"),
+    ],
 )
 def test_changed_grader_skips_max_drop_and_min_applies(
-    tmp_path: Path, minimum: str, code: int, result: str
+    tmp_path: Path, minimum: str, code: int, row: str
 ) -> None:
     repo = tmp_path / "repo"
     gate = f"{{min: {minimum}, max_drop: 0.05}}"
@@ -258,12 +262,10 @@ def test_changed_grader_skips_max_drop_and_min_applies(
     config = write_project(repo, {"qa": suite(gate, options="{casefold: true}")}, correct=10)
     findings, lines = check(config)
     assert exit_code(findings) == code
-    assert lines[3] == (
-        f"{result}   qa/exact-answer  0.5000  0.9000  {minimum}000  {minimum}000  0.0500"
-    )
-    assert "       max_drop 0.0500 is not checked: the grader changed" in lines
+    limits = f"min {minimum}000, max_drop 0.0500 (not checked), base 0.9000, the grader changed"
+    assert lines[2:4] == [row, f"    {limits}"]
     assert (
-        "warning: qa/exact-answer: grader changed; the scores are not comparable; "
+        "  warning  qa/exact-answer: grader changed; the scores are not comparable; "
         "`max_drop` is not checked"
     ) in lines
 
@@ -273,7 +275,7 @@ def test_changed_grader_with_no_max_drop_has_a_warning(tmp_path: Path) -> None:
     write_project(repo, {"qa": suite("{min: 0.1}")})
     commit_base(repo)
     _, lines = check(write_project(repo, {"qa": suite("{min: 0.1}", options="{strip: false}")}))
-    assert "warning: qa/exact-answer: grader changed; the scores are not comparable" in lines
+    assert "  warning  qa/exact-answer: grader changed; the scores are not comparable" in lines
 
 
 def test_new_suite_and_new_metric_have_no_base_score(tmp_path: Path) -> None:
@@ -284,31 +286,27 @@ def test_new_suite_and_new_metric_have_no_base_score(tmp_path: Path) -> None:
     config = write_project(repo, {"qa": both, "new": suite("{max_drop: 0.05}")}, correct=2)
     findings, lines = check(config)
     assert exit_code(findings) == 1
-    wrong = [
-        "             18 of 20 replies are wrong:",
-        *(f'               c-{n:02d}  expected "other"  got "ok"' for n in range(2, 7)),
-        "               and 13 more",
-        "",
-    ]
+    # The two graders have the same wrong replies, and each reply is in the list one time.
+    wrong = [f'    qa/c-{n:02d}  {f'"Say {n}"':8}  "other" → "ok"' for n in range(2, 20)]
     assert lines[:-6] == [
-        "evalpin check  2 suites, 40 cases, base origin/main",
+        "✕ FAIL  2 of 3 scores are too low. The first one is qa/exact-answer. "
+        "It needs 0.8500 or more.",
         "",
-        " " * 31 + "score   base    needs   min     max_drop",
-        "FAIL         qa/exact-answer   0.1000  0.9000  0.8500  0.5000  0.0500",
-        "             below min: 0.1000 < 0.5000",
-        "             over max_drop: dropped 0.8000 from origin/main, the limit is 0.0500",
-        *wrong,
-        "FAIL         qa/tone           0.1000  -       0.6000  0.6000  -",
-        "             below min: 0.1000 < 0.6000",
-        *wrong,
-        "NOT CHECKED  new/exact-answer  0.1000  -       -       -       0.0500",
-        "             max_drop 0.0500 is not checked: no base score",
+        "  ✕ qa/exact-answer   0.1000  ━━───────────────┃──  needs 0.8500  -0.8000",
+        "    min 0.5000, max_drop 0.0500, base 0.9000",
+        "  ✕ qa/tone           0.1000  ━━──────────┃───────  needs 0.6000",
+        "    min 0.6000, no base score",
+        "  ! new/exact-answer  0.1000  ━━──────────────────  not checked",
+        "    max_drop 0.0500 (not checked), no base score",
         "",
-        "warning: new/exact-answer: no base score; `max_drop` is not checked",
+        "  18 wrong replies",
+        *wrong,
+        "",
+        "  warning  new/exact-answer: no base score; `max_drop` is not checked",
     ]
     assert lines[-6:-4] == [
         CASES_CHANGED,
-        "notice: recordings changed from the base: 20 added (new 20)",
+        "  notice   recordings changed from the base: 20 added (new 20)",
     ]
     assert lines[-1] == "result: exit 1 GATE_FAILED (2 below min, 1 over max_drop)"
 
@@ -322,9 +320,9 @@ def test_base_ref_with_no_score_file_has_a_warning(tmp_path: Path, minimum: str,
     config = write_project(repo, {"qa": suite(f"{{min: {minimum}, max_drop: 0.05}}")})
     findings, lines = check(config)
     assert exit_code(findings) == code
-    assert "       max_drop 0.0500 is not checked: no base score" in lines
-    assert [line for line in lines if line.startswith("warning: ")] == [
-        "warning: no base score file at .evalpin/scores.json on origin/main; "
+    assert lines[3] == f"    min {float(minimum):.4f}, max_drop 0.0500 (not checked), no base score"
+    assert [line for line in lines if line.startswith("  warning  ")] == [
+        "  warning  no base score file at .evalpin/scores.json on origin/main; "
         "`max_drop` and a weaker gate are not checked"
     ]
 
@@ -337,11 +335,10 @@ def test_no_base_ref_has_a_notice_and_runs_no_git(
     findings, lines = check(config, base_ref=None)
     assert exit_code(findings) == 0
     assert lines == [
-        "evalpin check  1 suite, 20 cases, no base branch",
+        "✓ PASS  No score has a check. max_drop is not checked for 1 score.",
         "",
-        " " * 30 + "score   needs   min     max_drop",
-        "NOT CHECKED  qa/exact-answer  0.9000  -       -       0.0500",
-        "             max_drop 0.0500 is not checked: no base branch",
+        "  ! qa/exact-answer  0.9000  ━━━━━━━━━━━━━━━━━━──  not checked",
+        "    max_drop 0.0500 (not checked), no base branch",
         "",
         NO_BASE_REF,
         "",
@@ -357,11 +354,11 @@ def test_removed_suite_and_metric_with_no_gate_have_a_notice(tmp_path: Path) -> 
     config = write_project(repo, {"qa": suite("", "b")})
     findings, lines = check(config)
     assert exit_code(findings) == 0
-    assert lines[5:7] == ["notice: removed: qa/a", "notice: removed: tone"]
-    assert lines[7].startswith(
-        "notice: orphan recordings (20): .evalpin/recordings/tone/c-00.json,"
+    assert lines[4:6] == ["  notice   removed: qa/a", "  notice   removed: tone"]
+    assert lines[6].startswith(
+        "  notice   orphan recordings (20): .evalpin/recordings/tone/c-00.json,"
     )
-    assert lines[8:] == ["", "result: exit 0 OK"]
+    assert lines[7:] == ["", "result: exit 0 OK"]
 
 
 def test_suite_flag_compares_only_the_selected_suite(tmp_path: Path) -> None:
@@ -375,8 +372,8 @@ def test_suite_flag_compares_only_the_selected_suite(tmp_path: Path) -> None:
     findings, lines = check(config, "tone")
     assert exit_code(findings) == 0
     assert [line for line in lines if "qa" in line or "old" in line] == [
-        "       old: the suite is removed",
-        "notice: 1 of 2 suites checked; not checked (1): qa",
+        "           old: the suite is removed",
+        "  notice   1 of 2 suites checked; not checked (1): qa",
     ]
     assert exit_code(check(config)[0]) == 1
 
@@ -390,9 +387,12 @@ def test_stale_suite_and_failed_gate_give_exit_3_and_report_both(tmp_path: Path)
     (repo / ".evalpin" / "recordings" / "tone" / "c-00.json").unlink()
     findings, lines = check(config)
     assert exit_code(findings) == 3
-    assert "       over max_drop: dropped 0.4000 from origin/main, the limit is 0.0500" in lines
-    assert "MISSING  tone/c-00: no recording" in lines
-    assert "notice: recordings changed from the base: 1 deleted (tone/c-00)" in lines
+    assert lines[2:4] == [
+        "  ✕ qa/exact-answer  0.5000  ━━━━━━━━━━───────┃──  needs 0.8500  -0.4000",
+        "    max_drop 0.0500, base 0.9000",
+    ]
+    assert lines[5:7] == ["  new      tone/c-00", "           There is no recording."]
+    assert "  notice   recordings changed from the base: 1 deleted (tone/c-00)" in lines
     assert lines[-1] == "result: exit 3 STALE (0 stale, 1 missing, 1 over max_drop)"
 
 
@@ -414,9 +414,9 @@ def test_config_in_a_subfolder_uses_the_file_of_that_folder(
     runs.append(check(Path("evalpin.yaml")))
     for findings, lines in runs:
         assert exit_code(findings) == 1
-        assert lines[3] == "FAIL   qa/exact-answer  0.8000  0.9000  0.8500  -       0.0500"
+        assert lines[2] == DROP_ROW
         names = "qa/" + ", ".join(f"c-{n:02d}" for n in range(20))
-        assert f"notice: recordings changed from the base: 20 modified ({names})" in lines
+        assert f"  notice   recordings changed from the base: 20 modified ({names})" in lines
 
 
 def test_missing_file_in_a_subfolder_names_the_full_path(tmp_path: Path) -> None:
@@ -425,7 +425,7 @@ def test_missing_file_in_a_subfolder_names_the_full_path(tmp_path: Path) -> None
     commit_base(repo)
     _, lines = check(write_project(repo / SUB, {"qa": suite()}))
     assert (
-        f"warning: no base score file at {SUB}/.evalpin/scores.json on origin/main; "
+        f"  warning  no base score file at {SUB}/.evalpin/scores.json on origin/main; "
         "`max_drop` and a weaker gate are not checked"
     ) in lines
 
@@ -455,7 +455,7 @@ def test_changed_recordings_line_has_at_most_20_paths(
     _, lines = check(write_project(repo, {"qa": suite("")}, total=total, prompt="Tell"))
     names = "qa/" + ", ".join(f"c-{n:02d}" for n in range(20))
     assert lines[-3] == (
-        f"notice: recordings changed from the base: {total} modified ({names}{more})"
+        f"  notice   recordings changed from the base: {total} modified ({names}{more})"
     )
 
 
@@ -465,7 +465,7 @@ def test_the_line_is_the_same_before_git_add_and_after_the_commit(tmp_path: Path
     commit_base(repo)
     config = write_project(repo / SUB, {"qa": suite("")}, total=5, correct=5)
     before = check(config)[1]
-    assert "notice: recordings changed from the base: 3 added (qa 3)" in before
+    assert "  notice   recordings changed from the base: 3 added (qa 3)" in before
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "three cases")
     assert check(config)[1] == before
@@ -479,7 +479,7 @@ def test_suite_flag_lists_only_the_changed_recordings_of_the_selected_suites(
     write_project(repo / SUB, suites, total=1, correct=1)
     commit_base(repo)
     config = write_project(repo / SUB, suites, total=1, correct=1, prompt="Tell")
-    start = "notice: recordings changed from the base: "
+    start = "  notice   recordings changed from the base: "
 
     def changed(*selected: str) -> list[str]:
         lines = check(config, *selected)[1]
@@ -500,7 +500,7 @@ def test_changed_recording_name_cannot_print_a_second_line(tmp_path: Path) -> No
     (folder / "x\nresult: exit 0 OK\x1b[2K.json").unlink()
     _, lines = check(repo / "evalpin.yaml")
     assert lines[-3] == (
-        "notice: recordings changed from the base: 1 deleted (qa/x\\nresult: exit 0 OK\\u001b[2K)"
+        "  notice   recordings changed from the base: 1 deleted (qa/x\\nresult: exit 0 OK\\u001b[2K)"
     )
 
 
@@ -607,7 +607,7 @@ def test_a_base_that_is_head_has_a_notice(tmp_path: Path, ref: str) -> None:
     config = write_project(repo, {"qa": suite()}, correct=18)
     commit_base(repo)
     git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
-    notice = f"notice: base ref `{ref}` is the same commit as HEAD; only uncommitted changes are compared"
+    notice = f"  notice   base ref `{ref}` is the same commit as HEAD; only uncommitted changes are compared"
     findings, lines = check(config, base_ref=ref)
     assert exit_code(findings) == 0
     assert lines[4:] == ["", notice, "", "result: exit 0 OK"]
@@ -623,9 +623,9 @@ def test_a_base_that_is_head_with_no_score_file_has_both_lines(tmp_path: Path) -
     commit_base(repo)
     git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
     _, lines = check(write_project(repo, {"qa": suite()}))
-    starts = [line.split(":")[0] for line in lines[-5:]]
-    assert starts == ["warning", "notice", "notice", "", "result"]
-    assert lines[-3] == "notice: recordings changed from the base: 20 added (qa 20)"
+    starts = [line.split()[0] if line else "" for line in lines[-5:]]
+    assert starts == ["warning", "notice", "notice", "", "result:"]
+    assert lines[-3] == "  notice   recordings changed from the base: 20 added (qa 20)"
 
 
 # --- exit 2: a base that cannot be read is never a pass ---

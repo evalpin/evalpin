@@ -1,4 +1,4 @@
-"""Tests for the output of ``record`` with color. The expected lines are written by hand."""
+"""Tests for the layout of the output of ``record``. The expected lines are written by hand."""
 
 from __future__ import annotations
 
@@ -27,9 +27,9 @@ from evalpin.record_events import (
     Scored,
     Warned,
 )
-from evalpin.record_styled import LogOutput, TerminalOutput
-from evalpin.record_text import RecordOutput
+from evalpin.record_styled import RecordOutput
 from evalpin.scoring import MetricScore
+from evalpin.styled import Look
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
@@ -86,10 +86,19 @@ CAP: Final = BudgetExceeded(
 
 def terminal(
     parts: list[str], width: int = 80, *, live: bool = True, stderr: bool = True
-) -> TerminalOutput:
-    return TerminalOutput(
-        lambda text: parts.append(f"{text}\n"), width, width if stderr else None, live=live
-    )
+) -> RecordOutput:
+    look = Look(width, color=True)
+    return RecordOutput(lambda text: parts.append(f"{text}\n"), look, live=live, same_screen=stderr)
+
+
+def log_output(lines: list[str]) -> RecordOutput:
+    return RecordOutput(lines.append, Look(color=True))
+
+
+def result_of(rows: list[str]) -> list[str]:
+    """Return the lines after the plan and the calls."""
+    at = next(i for i, row in enumerate(rows) if re.match(r". (DONE|STOP)  ", row))
+    return rows[at:]
 
 
 def run(
@@ -145,6 +154,7 @@ def test_a_complete_run_in_a_terminal(width: int) -> None:
             "evalpin record  3 calls",
             "highest possible cost $0.04 with no retry, spend cap $0.05",
             "provider acme: host api.example.com, key from providers.acme.api_key_env",
+            *(f"✓ qa/c-{n}  10 in, 2 out  $0.01" for n in (1, 2, 3)),
             "✓ DONE  3 of 3 recordings are written. The cost is $0.03 of $0.05.",
             "✓ qa  3 of 3 recordings  30 in, 6 out  $0.03",
             "score  qa/exact  0.7500",
@@ -158,7 +168,7 @@ def test_a_stopped_run_shows_each_suite_and_the_cost_of_the_failed_call() -> Non
     parts: list[str] = []
     output = terminal(parts, live=False)
     run(output, STOPPED, 5, DOWN)
-    assert words("".join(parts))[3:] == [
+    assert result_of(words("".join(parts))) == [
         "✕ STOP  1 of 5 recordings are written.",  # the error comes after it
         "✕ qa  1 of 3 recordings  10 in, 2 out  $0.02",
         "· triage  0 of 2 recordings  no usage  $0.00",
@@ -226,10 +236,8 @@ def test_the_two_sentences(
     run(terminal(parts, 100, live=False, stderr=False), events, code, error)
     assert any(line.endswith(f"  {title} {text}") for line in words("".join(parts)))
     lines: list[str] = []
-    run(LogOutput(lines.append), events, code, error)
-    log = words("\n".join(lines))
-    assert next(line for line in log if line.endswith(title))
-    assert text in log
+    run(log_output(lines), events, code, error)
+    assert any(line.endswith(f"  {title} {text}") for line in words("\n".join(lines)))
 
 
 def test_a_dry_run_has_only_the_plan_and_the_result() -> None:
@@ -286,7 +294,9 @@ def test_the_live_line_leaves_nothing_on_the_screen() -> None:
     without: list[str] = []
     run(terminal(without, live=False), COMPLETE, 0, None)
     assert "".join(with_line).count("\x1b[0J") == 4  # three calls, and the end
-    assert screen("".join(with_line)) == screen("".join(without))
+    last = screen("".join(with_line))
+    assert not any("call " in row for row in last[3:])
+    assert result_of(last) == result_of(screen("".join(without)))
 
 
 def test_the_live_line_shows_the_call_and_the_cost_until_now() -> None:
@@ -346,7 +356,7 @@ def test_the_money_of_a_failed_case_has_all_its_attempts(
     parts: list[str] = []
     run(terminal(parts, live=False), [*events, CallsEnded()], 5, DOWN)
     shown = words("".join(parts))
-    row = next(line for line in shown if "of 3 recordings" in line and "qa " in line)
+    row = next(line for line in shown if "of 3 recordings  " in line and " qa " in line)
     assert row.endswith(money), shown
     assert f"qa/c-2 has no recording. {text}" in shown
 
@@ -368,8 +378,8 @@ def test_a_stop_in_the_first_wait_marks_the_suite() -> None:
 def test_a_retry_counts_as_a_call_and_has_a_line_in_a_log() -> None:
     events = [plan(("qa", 1)), CallStarted("qa", "c-2"), RETRIED, *calls("qa", 1, 1), CallsEnded()]
     lines: list[str] = []
-    run(LogOutput(lines.append), events, 0, None)
-    assert "RETRY  qa/c-2  HTTP 503, retry 1 of 3 in 2 s  $0.01" in words("\n".join(lines))
+    run(log_output(lines), events, 0, None)
+    assert "◷ qa/c-2  HTTP 503, retry 1 of 3 in 2 s  $0.01" in words("\n".join(lines))
     assert plain(lines[-1])[-1].endswith("(1 of 1 recording written, 2 calls, $0.01)")
 
 
@@ -446,40 +456,38 @@ def test_very_large_numbers_do_not_stop_the_output() -> None:
     assert f"{10**30} in, {10**30} out" in "".join(parts)
 
 
-def test_the_log_has_one_line_for_each_call() -> None:
+def test_a_log_has_one_line_for_each_call() -> None:
     lines: list[str] = []
-    run(LogOutput(lines.append), [*STOPPED[:-1], Warned("provider acme"), CallsEnded()], 5, DOWN)
+    run(log_output(lines), [*STOPPED[:-1], Warned("provider acme"), CallsEnded()], 5, DOWN)
     assert plain("\n".join(lines)) == [
         "evalpin record  5 calls",
-        "highest possible cost $0.04 with no retry, spend cap $0.05",
-        "provider acme: host api.example.com, key from providers.acme.api_key_env",
+        "  highest possible cost $0.04 with no retry, spend cap $0.05",
+        "  provider acme: host api.example.com, key from providers.acme.api_key_env",
         "",
-        " \u2713  qa/c-1      10 in, 2 out  $0.01",
-        " \u2715  qa/c-2      no recording  $0.01",
-        " warning:  provider acme",
+        "  \u2713 qa/c-1      10 in, 2 out  $0.01",
+        "  \u2715 qa/c-2      no recording  $0.01",
         "",
-        " \u2715 STOP   1 of 5 recordings are written.",
-        "  qa/c-2: the provider call failed.",
-        "  2 calls, 10 in, 2 out",
+        "\u2715 STOP  1 of 5 recordings are written. qa/c-2: the provider call failed.",
+        "",
+        "  \u2715 qa      1 of 3 recordings  10 in, 2 out  $0.02",
+        "  \u00b7 triage  0 of 2 recordings  no usage      $0.00",
+        "    qa/c-2 has no recording. The total has $0.01 for this case.",
+        "",
+        "  warning  provider acme",
         "",
         "result: exit 5 PROVIDER_ERROR (1 of 5 recordings written, 2 calls, $0.02)",
     ]
 
 
-def test_the_log_of_a_complete_run_has_the_scores_and_the_next_step() -> None:
-    lines: list[str] = []
-    run(LogOutput(lines.append), COMPLETE, 0, None)
-    assert plain("\n".join(lines))[8:] == [
-        " \u2713 DONE   3 of 3 recordings are written.",
-        "  The cost is $0.03 of $0.05.",
-        "  3 calls, 30 in, 6 out",
-        "",
-        " SCORE  qa/exact  0.7500",
-        "",
-        " NEXT  Run `evalpin check`, then commit the files in .evalpin/.",
-        "",
-        "result: exit 0 OK (3 of 3 recordings written, 3 calls, $0.03)",
-    ]
+def test_an_output_with_no_color_has_the_same_text() -> None:
+    color: list[str] = []
+    run(log_output(color), STOPPED, 5, DOWN)
+    none: list[str] = []
+    run(RecordOutput(none.append, Look()), STOPPED, 5, DOWN)
+    assert none == Text.from_ansi("\n".join(color)).plain.split("\n")
+    ascii_only: list[str] = []
+    run(RecordOutput(ascii_only.append, Look(symbols=False)), STOPPED, 5, DOWN)
+    assert "\n".join(ascii_only).isascii()
 
 
 def test_an_error_text_has_no_key_and_no_github_command() -> None:
@@ -488,10 +496,13 @@ def test_an_error_text_has_no_key_and_no_github_command() -> None:
     error = ProviderFailure(
         f"qa/c-2: {key}\n::error::x", cause=RuntimeError(), why=f"\x1b[31m{key}", fix="Go on."
     )
-    for output in (terminal([]), LogOutput(lambda _text: None)):
+    for make in (terminal, log_output):
+        lines: list[str] = []
+        output = make(lines)
         for event in STOPPED:
             output.show(event)
-        text = "\n".join([*output.last_lines(5, error), *output.error_lines(error)])
+        output.finish(5, error)
+        text = "\n".join([*lines, *output.error_lines(error)])
         assert key not in text
         assert "\n::error::" not in text
         assert "\x1b[31m" not in text
@@ -509,13 +520,8 @@ def test_each_orphan_has_its_path_and_a_delete_has_a_next_step(deleted: bool, wo
     assert names[1] in shown
     assert any(line.startswith("next") for line in shown) == deleted
     lines: list[str] = []
-    run(LogOutput(lines.append), events, 0, None)
-    log = words("\n".join(lines))
-    label = "DELETE" if deleted else "ORPHAN"
-    assert [line for line in log if line.startswith(label)] == [
-        f"{label}  {name}" for name in names
-    ]
-    assert any(line.startswith("NEXT") for line in log) == deleted
+    run(log_output(lines), events, 0, None)
+    assert words("\n".join(lines)) == shown
 
 
 class _CountedCases(list[tuple[str, str]]):
@@ -528,13 +534,13 @@ class _CountedCases(list[tuple[str, str]]):
         return super().__iter__()
 
 
-@pytest.mark.parametrize("make", [RecordOutput, LogOutput, lambda _write: terminal([])])
+@pytest.mark.parametrize("make", [terminal, log_output])
 def test_a_line_of_a_call_does_not_read_all_cases(
-    make: Callable[[Callable[[str], None]], RecordOutput],
+    make: Callable[[list[str]], RecordOutput],
 ) -> None:
     # If each line reads all cases, the time of a run grows with the square of their number.
     cases = _CountedCases(plan(("qa", 4)).cases)
-    output = make(lambda _text: None)
+    output = make([])
     output.show(replace(plan(("qa", 4)), cases=cases))
     after_the_plan = cases.reads
     assert after_the_plan > 0
@@ -561,17 +567,16 @@ def test_the_real_number_of_grades_replaces_the_upper_limit() -> None:
     replies = [CallDone("qa", name, None, CENT, CENT) for name in "abc"]
     grade = CallDone("qa", "b.tone", None, CENT, CENT)
     events: list[RecordEvent] = [start, *replies, GradesPlanned([("qa", "b.tone")], CENT), grade]
-    for form in (RecordOutput, LogOutput):
-        lines: list[str] = []
-        output = form(lines.append)
-        for event in events:
-            output.show(event)
-        text = "\n".join(lines)
-        assert "up to 6 calls" in text
-        assert "estimated cost $0.04 with no retry, spend cap $0.05" in text
-        assert "3 grades need a reply that is not known yet" in text
-        assert "grades: 1 call, highest possible cost $0.01 with no retry" in text
-        assert (output.progress.total.written, output.progress.total.planned) == (4, 4)
+    lines: list[str] = []
+    output = log_output(lines)
+    for event in events:
+        output.show(event)
+    text = "\n".join(lines)
+    assert "up to 6 calls" in text
+    assert "estimated cost $0.04 with no retry, spend cap $0.05" in text
+    assert "3 grades need a reply that is not known yet" in text
+    assert "grades: 1 call, highest possible cost $0.01 with no retry" in text
+    assert (output.progress.total.written, output.progress.total.planned) == (4, 4)
 
 
 def test_a_call_that_does_not_stop_the_run_is_no_stop() -> None:
@@ -581,14 +586,11 @@ def test_a_call_that_does_not_stop_the_run_is_no_stop() -> None:
         CallFailed("qa", "a.tone", D(0), D(0), goes_on=True),
         CallDone("qa", "b.tone", None, CENT, CENT),
     ]
-    for form in (RecordOutput, LogOutput):
-        lines: list[str] = []
-        output = form(lines.append)
-        for event in events:
-            output.show(event)
-        text = re.sub(r"\x1b\[[\d;]*m", "", "\n".join(lines))
-        assert re.search(r"SKIP +qa/a.tone  no recording  \$0.00", text)
-        assert "STOP" not in text
-        assert "✕" not in text
-        assert output.progress.failed is None
-        assert (output.progress.total.calls, output.progress.total.written) == (2, 1)
+    lines: list[str] = []
+    output = log_output(lines)
+    for event in events:
+        output.show(event)
+    assert "! qa/a.tone  skipped  $0.00" in words("\n".join(lines))
+    assert "✕" not in "".join(lines)
+    assert output.progress.failed is None
+    assert (output.progress.total.calls, output.progress.total.written) == (2, 1)

@@ -102,8 +102,10 @@ evalpin record --dry-run     # exit 0
 <!-- output: plan -->
 ```text
 evalpin record  5 calls
-highest possible cost $0.0050727 with no retry, spend cap $0.05
-provider openai: host api.openai.com, key from providers.openai.api_key_env
+  highest possible cost $0.0050727 with no retry, spend cap $0.05
+  provider openai: host api.openai.com, key from providers.openai.api_key_env
+
+✓ DONE  The run made no call. This was a dry run. It wrote no file.
 
 result: exit 0 OK (dry run, 5 calls, at most $0.0050727 with no retry)
 ```
@@ -123,14 +125,17 @@ evalpin check                # exit 0
 
 <!-- output: record -->
 ```text
-DONE   labels/paid-twice  24 in, 2 out  $0.0000034
-DONE   labels/crash       25 in, 2 out  $0.0000035
-DONE   labels/export      22 in, 2 out  $0.0000032
-DONE   labels/refund      24 in, 2 out  $0.0000034
-DONE   labels/login       25 in, 2 out  $0.0000035
-total  5 of 5 recordings  120 in, 10 out  $0.000017
+  ✓ labels/paid-twice  24 in, 2 out  $0.0000034
+  ✓ labels/crash       25 in, 2 out  $0.0000035
+  ✓ labels/export      22 in, 2 out  $0.0000032
+  ✓ labels/refund      24 in, 2 out  $0.0000034
+  ✓ labels/login       25 in, 2 out  $0.0000035
 
-score  labels/label  0.6000
+✓ DONE  5 of 5 recordings are written. The cost is $0.000017 of $0.05.
+
+  ✓ labels  5 of 5 recordings  120 in, 10 out  $0.000017
+
+  score    labels/label  0.6000
 ```
 
 `record` made one call for each case, and it wrote the replies to `.evalpin/`. `check` calls no model and needs no key.
@@ -155,11 +160,14 @@ evalpin check                # exit 1
 
 <!-- output: gate -->
 ```text
-FAIL   labels/label  0.6000  0.8000  0.8000  -
-       below min: 0.6000 < 0.8000
-       2 of 5 replies are wrong:
-         crash  expected "bug"  got "Bug."
-         login  expected "bug"  got "question"
+✕ FAIL  labels has the score 0.6000. It needs 0.8000 or more.
+
+  ✕ labels/label  0.6000  ━━━━━━━━━━━━────┃───  needs 0.8000
+    min 0.8000, no base branch
+
+  2 wrong replies
+    labels/crash  "The app closes when I open a photo."  "bug" → "Bug."
+    labels/login  "Since the update I cannot log in."    "bug" → "question"
 ```
 
 Do not lower the gate now. Find the cause of each wrong reply first:
@@ -198,8 +206,9 @@ evalpin check                # exit 0
 
 <!-- output: prompt -->
 ```text
-                     score   needs   min     max_drop
-PASS   labels/label  1.0000  0.8000  0.8000  -
+✓ PASS  Every score is high enough.
+
+  ✓ labels/label  1.0000  ━━━━━━━━━━━━━━━━┃━━━  needs 0.8000
 ```
 
 A score of 1.0000 with five cases does not prove that the prompt is good. It shows only that these five replies are

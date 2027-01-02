@@ -7,22 +7,13 @@ provider. The reports are the only files that ``check`` writes.
 
 import contextlib
 import os
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
+from fractions import Fraction
 from pathlib import Path
 
-from evalpin import (
-    baseref,
-    grade_changes,
-    json_report,
-    paths,
-    report,
-    scorefile,
-    weaker_gate,
-)
+from evalpin import baseref, grade_changes, paths, scorefile, weaker_gate
 from evalpin.check_result import (
-    CaseFacts,
-    CaseState,
     CheckResult,
     JudgeGrade,
     Move,
@@ -35,7 +26,7 @@ from evalpin.check_result import (
     WeakerGate,
     WeakerKind,
 )
-from evalpin.check_text import count, path_list, plain_lines
+from evalpin.check_styled import check_lines
 from evalpin.config import (
     Case,
     FakeProviderConfig,
@@ -45,7 +36,6 @@ from evalpin.config import (
     SuiteConfig,
     SuiteFiles,
     load_project,
-    one_line,
 )
 from evalpin.errors import (
     BaseRefError,
@@ -56,11 +46,11 @@ from evalpin.errors import (
     UsageError,
     internal_error_line,
 )
-from evalpin.graders import LlmRubricGrader, build_grader, build_judge
+from evalpin.graders.deterministic import build_grader
 from evalpin.graders.rubric import (
     Grade,
     InvalidGradeError,
-    Limit,
+    LlmRubricGrader,
     find_limit,
     grade_fix,
     recorded_options,
@@ -80,7 +70,7 @@ from evalpin.recordings import (
     parse_recording,
 )
 from evalpin.render import make_environment, render_suite
-from evalpin.report_files import ReportFiles
+from evalpin.report_files import SUMMARY_VARIABLE, ReportFiles, standard_output
 from evalpin.scoring import (
     GatedMetric,
     MetricScore,
@@ -89,10 +79,11 @@ from evalpin.scoring import (
     apply_gate,
     gate_units,
     metric_score,
-    score_metric,
     score_replies,
 )
-from evalpin.stale import Change, find_changes
+from evalpin.stale import find_changes
+from evalpin.styled import PLAIN, Look
+from evalpin.text import count, one_line, path_list
 
 RECORD_HINT = "Run `evalpin record`, then commit the files in .evalpin/."
 INVALID_GRADE_HINT = (
@@ -102,6 +93,9 @@ INVALID_GRADE_HINT = (
     "model, or param."
 )
 WRITE_HINT = "Run `evalpin check --write-scores`, then commit .evalpin/scores.json."
+
+
+# ---------------------------------------------------------------- the recordings and the scores
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,20 +117,10 @@ class PreparedCase:
 
 
 @dataclass(frozen=True, slots=True)
-class EvaluatedCase:
-    """One case and the status of its recording."""
-
-    prepared: PreparedCase
-    status: Status
-
-
-@dataclass(frozen=True, slots=True)
 class PreparedGrade:
     """The request to the judge for one reply, its key, and the path of its recording."""
 
     case: PreparedCase
-    config: LlmRubricGraderConfig
-    provider: ProviderConfig
     grader: LlmRubricGrader
     reply: str
     messages: tuple[Message, ...]
@@ -147,7 +131,12 @@ class PreparedGrade:
     @property
     def name(self) -> str:
         """Return ``<case id>.<grader id>``, the name of the recording."""
-        return grade_name(self.case.case.id, self.config.id)
+        return grade_name(self.case.case.id, self.grader.grader_id)
+
+    @property
+    def metric(self) -> str:
+        """Return ``<suite>/<grader id>``."""
+        return f"{self.case.suite.name}/{self.grader.grader_id}"
 
     @property
     def label(self) -> str:
@@ -156,18 +145,24 @@ class PreparedGrade:
 
 
 @dataclass(frozen=True, slots=True)
+class EvaluatedCase:
+    """One case and the status of its recording."""
+
+    prepared: PreparedCase
+    status: Status
+
+
+@dataclass(frozen=True, slots=True)
 class EvaluatedGrade:
     """The status of the recording of one grade, and the grade if it is valid.
 
-    ``problem`` says why the recorded answer has no valid score, and ``fix`` is the first thing to do.
-    The status is then stale.
+    ``invalid`` says why the recorded answer has no valid score. The status is then stale.
     """
 
     prepared: PreparedGrade
     status: Status
     grade: Grade | None = None
-    problem: str | None = None
-    fix: str = ""
+    invalid: InvalidGradeError | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -187,23 +182,19 @@ class Evaluation:
         return (*self.cases, *self.grades)
 
     @property
-    def stale(self) -> tuple[tuple[PreparedCase | PreparedGrade, Stale], ...]:
-        """Return the stale recordings: the cases in config order, and then the grades."""
-        return tuple(
-            (item.prepared, item.status)
-            for item in self.recordings
-            if isinstance(item.status, Stale)
-        )
-
-    @property
-    def missing(self) -> tuple[PreparedCase | PreparedGrade, ...]:
-        """Return the cases and the grades with no recording, in the same order."""
-        return tuple(i.prepared for i in self.recordings if isinstance(i.status, Missing))
-
-    @property
     def scored_suites(self) -> tuple[str, ...]:
         """Return the names of the suites that have scores, in config order."""
         return tuple(dict.fromkeys(metric.suite for metric in self.metrics))
+
+
+@contextlib.contextmanager
+def _key_of(where: str) -> Iterator[None]:
+    """Name the case or the grade in the error of a request that has no key."""
+    try:
+        yield
+    except KeyMaterialError as exc:
+        what = "the request has no valid key"
+        raise KeyMaterialError(what, where=where, why=exc.what) from exc
 
 
 def prepare(project: Project) -> tuple[PreparedCase, ...]:
@@ -226,15 +217,9 @@ def prepare(project: Project) -> tuple[PreparedCase, ...]:
         suite = files.suite
         provider = project.loaded.config.providers[suite.provider]
         for case, messages in zip(files.cases, suite_messages, strict=True):
-            try:
+            with _key_of(f"{suite.name}/{case.id}"):
                 material = build_key_material(suite, provider, messages)
                 key = request_key(material)
-            except KeyMaterialError as exc:
-                raise KeyMaterialError(
-                    "the request has no valid key",
-                    where=f"{suite.name}/{case.id}",
-                    why=exc.what,
-                ) from exc
             path = paths.recording_path(project.loaded.root, suite.name, case.id)
             prepared.append(PreparedCase(suite, provider, case, messages, material, key, path))
     return tuple(prepared)
@@ -245,26 +230,23 @@ def grade_name(case_id: str, grader_id: str) -> str:
     return f"{case_id}.{grader_id}"
 
 
+def judges_of(project: Project, suite: SuiteConfig) -> list[LlmRubricGrader]:
+    """Return the graders of the suite that need a judge."""
+    providers = project.loaded.config.providers
+    return [LlmRubricGrader(config, providers[config.provider]) for config in suite.judges]
+
+
 def prepare_grades(project: Project, case: PreparedCase, reply: str) -> list[PreparedGrade]:
     """Build the request to each judge of the suite for one reply. Read no recording."""
     prepared: list[PreparedGrade] = []
-    root, suite = project.loaded.root, case.suite
-    for config in suite.judges:
-        provider = project.loaded.config.providers[config.provider]
-        grader = build_judge(config, provider)
-        name = grade_name(case.case.id, config.id)
-        try:
+    for grader in judges_of(project, case.suite):
+        name = grade_name(case.case.id, grader.grader_id)
+        with _key_of(f"{case.suite.name}/{name}"):
             messages = grader.messages(case.case, case.messages, reply)
             material = grader.key_material(messages)
             key = request_key(material)
-        except KeyMaterialError as exc:
-            raise KeyMaterialError(
-                "the request has no valid key", where=f"{suite.name}/{name}", why=exc.what
-            ) from exc
-        path = paths.recording_path(root, suite.name, name)
-        prepared.append(
-            PreparedGrade(case, config, provider, grader, reply, messages, material, key, path)
-        )
+        path = paths.recording_path(project.loaded.root, case.suite.name, name)
+        prepared.append(PreparedGrade(case, grader, reply, messages, material, key, path))
     return prepared
 
 
@@ -273,12 +255,12 @@ def evaluate_grade(prepared: PreparedGrade) -> EvaluatedGrade:
     status = classify(prepared.path, prepared.request_key)
     if not isinstance(status, Fresh):
         return EvaluatedGrade(prepared, status)
+    answer = status.recording.response
     try:
-        answer = status.recording.response
         grade = prepared.grader.grade(answer.text, prepared.reply, answer.finish_reason)
     except InvalidGradeError as exc:
         stale = Stale(f"{NO_VALID_GRADE}: {exc.problem}", status.recording)
-        return EvaluatedGrade(prepared, stale, problem=exc.problem, fix=exc.fix)
+        return EvaluatedGrade(prepared, stale, invalid=exc)
     return EvaluatedGrade(prepared, status, grade)
 
 
@@ -288,68 +270,66 @@ def evaluate(project: Project) -> Evaluation:
     A suite with a stale or missing recording gets no metrics, because partial scores can
     mislead. This function reads recordings and writes nothing.
     """
-    evaluated = tuple(
+    cases = tuple(
         EvaluatedCase(prepared, classify(prepared.path, prepared.request_key))
         for prepared in prepare(project)
     )
-    outputs: dict[str, dict[str, str]] = {files.suite.name: {} for files in project.suites}
-    for item in evaluated:
-        if isinstance(item.status, Fresh):
-            texts = outputs[item.prepared.suite.name]
-            texts[item.prepared.case.id] = item.status.recording.response.text
+    replies = [
+        (x.prepared, x.status.recording.response.text) for x in cases if isinstance(x.status, Fresh)
+    ]
     grades = tuple(
         evaluate_grade(prepared)
-        for item in evaluated
-        if isinstance(item.status, Fresh)
-        for prepared in prepare_grades(project, item.prepared, item.status.recording.response.text)
+        for case, reply in replies
+        for prepared in prepare_grades(project, case, reply)
     )
-    metrics: list[MetricScore] = []
-    for files in project.suites:
-        metrics.extend(_suite_metrics(files, outputs[files.suite.name], grades))
-    return Evaluation(cases=evaluated, metrics=tuple(metrics), grades=grades)
+    metrics = [
+        metric
+        for files in project.suites
+        for metric in _suite_metrics(
+            files,
+            [(case.case, reply) for case, reply in replies if case.suite.name == files.suite.name],
+            [item for item in grades if item.prepared.case.suite.name == files.suite.name],
+        )
+    ]
+    return Evaluation(cases, tuple(metrics), grades)
 
 
 def _suite_metrics(
-    files: SuiteFiles, outputs: Mapping[str, str], grades: Sequence[EvaluatedGrade]
-) -> list[MetricScore]:
-    """Score a suite. The list is empty if a reply or a grade of the suite is not there."""
+    files: SuiteFiles, replies: Sequence[tuple[Case, str]], grades: Sequence[EvaluatedGrade]
+) -> Iterator[MetricScore]:
+    """Score a suite. There is no metric if a reply or a grade of the suite is not there."""
     suite = files.suite
-    own = [item for item in grades if item.prepared.case.suite.name == suite.name]
-    if len(outputs) != len(files.cases) or any(item.grade is None for item in own):
-        return []
-    metrics: list[MetricScore] = []
+    if len(replies) != len(files.cases) or any(item.grade is None for item in grades):
+        return
     for config in suite.graders:
         if isinstance(config, LlmRubricGraderConfig):
-            mine = [item for item in own if item.prepared.config.id == config.id]
-            scores = [(item.prepared.case.case.id, item.grade.score) for item in mine if item.grade]
-            metrics.append(metric_score(suite.name, mine[0].prepared.grader, scores, config.gate))
+            own = [item for item in grades if item.prepared.grader.grader_id == config.id]
+            scores = [(item.prepared.case.case.id, item.grade.score) for item in own if item.grade]
+            yield metric_score(suite.name, own[0].prepared.grader, scores, config.gate)
         else:
             grader = build_grader(config)
-            metrics.append(score_metric(suite.name, grader, files.cases, outputs, config.gate))
-    return metrics
+            found = score_replies(suite.name, grader, replies)
+            ids = [case.id for case, _ in replies]
+            yield metric_score(suite.name, grader, list(zip(ids, found, strict=True)), config.gate)
 
 
-def _recording_names(files: SuiteFiles) -> list[str]:
-    """Return the name of each recording that the suite uses, without ``.json``."""
-    names = [case.id for case in files.cases]
-    names += [grade_name(case.id, j.id) for case in files.cases for j in files.suite.judges]
-    return names
-
-
-_Scores = scorefile.ScoreFile | None
+# ---------------------------------------------------------------- the base branch
 
 
 @dataclass(frozen=True, slots=True)
 class Base:
-    """What ``check`` knows about the base branch. ``ref`` is ``None`` for no base ref."""
+    """What ``check`` knows about the base branch. ``commit`` is ``None`` for no base ref."""
 
-    ref: str | None
+    commit: baseref.BaseCommit | None = None
     path: str = ""
     scores: scorefile.ScoreFile | None = None
     changed: tuple[baseref.ChangedRecording, ...] = ()
-    is_head: bool = False
     changed_cases: tuple[str, ...] = ()
-    commit: baseref.BaseCommit | None = None
+
+    def entry(self, metric: MetricScore) -> scorefile.MetricEntry | None:
+        """Return the metric in the score file of the base."""
+        suite = None if self.scores is None else self.scores.suites.get(metric.suite)
+        return None if suite is None else suite.metrics.get(metric.grader_id)
 
 
 def read_base(project: Project, ref: str | None, suites: Sequence[str] = ()) -> Base:
@@ -361,65 +341,72 @@ def read_base(project: Project, ref: str | None, suites: Sequence[str] = ()) -> 
     file cannot be read. ``scores`` is ``None`` only if the ref resolves and has no such file.
     """
     if ref is None:
-        return Base(ref=None)
+        return Base()
     root = project.loaded.root
     commit = baseref.resolve_commit(root, ref)  # one time: all reads use this commit
     found = baseref.read_base_score_file(root, commit)
     scores = None
     if found.content is not None:
         scores = scorefile.parse_base_score_file(found.content, where=f"{found.path} on {ref}")
-    changed = baseref.changed_recordings(root, commit, suites)
     cases_files = dict.fromkeys(
         name for files in project.suites for name in paths.with_links(root, files.suite.cases)
     )
-    return Base(
-        ref,
-        found.path,
-        scores,
-        _used_first(project, commit.prefix, changed),
-        commit.is_head,
-        baseref.changed_files(root, commit, list(cases_files)),
-        commit,
-    )
-
-
-def _used_first(
-    project: Project, prefix: str, changed: Sequence[baseref.ChangedRecording]
-) -> tuple[baseref.ChangedRecording, ...]:
-    """Sort the changed recordings: first those that a case uses, and of these the old files.
-
-    The printed list is cut. So a pull request that adds many files must not hide an edited reply.
-    """
-    folder = os.fsencode(prefix).decode("utf-8", errors="replace")  # as in the changed paths
+    # First the recordings that a case uses, and of these the old files. The printed list is cut, so
+    # a pull request that adds many files must not hide an edited reply.
     used = {
-        f"{folder}{paths.recording_path(Path(), files.suite.name, name).as_posix()}"
+        paths.recording_path(Path(), files.suite.name, name).as_posix()
         for files in project.suites
         for name in _recording_names(files)
     }
-    return tuple(sorted(changed, key=lambda c: (c.path not in used, c.status == "A", c.path)))
+    changed = sorted(
+        baseref.changed_recordings(root, commit, suites),
+        key=lambda c: (c.project_path not in used, c.status == "A", c.path),
+    )
+    changed_cases = baseref.changed_files(root, commit, list(cases_files))
+    return Base(commit, found.path, scores, tuple(changed), changed_cases)
 
 
 def gate_metrics(metrics: Sequence[MetricScore], base: Base) -> tuple[GatedMetric, ...]:
     """Apply the gate to each metric. ``max_drop`` needs a base score of the same grader."""
-    if base.ref is None:
+    if base.commit is None:
         return tuple(GatedMetric(metric, None, NotCompared.NO_BASE_REF) for metric in metrics)
-    suites = {} if base.scores is None else base.scores.suites
-    gated: list[GatedMetric] = []
-    for metric in metrics:
-        suite = suites.get(metric.suite)
-        entry = None if suite is None else suite.metrics.get(metric.grader_id)
-        gated.append(
-            apply_gate(
-                metric,
-                base_e4=None if entry is None else entry.score_e4,
-                base_fingerprint=None if entry is None else entry.grader_fingerprint,
-            )
+    return tuple(
+        apply_gate(
+            metric,
+            base_e4=None if (entry := base.entry(metric)) is None else entry.score_e4,
+            base_fingerprint=None if entry is None else entry.grader_fingerprint,
         )
-    return tuple(gated)
+        for metric in metrics
+    )
 
 
-# A case, its reply on the base, and its reply now.
-type _ChangedReply = tuple[PreparedCase, str, str]
+@dataclass(frozen=True, slots=True)
+class _ChangedReply:
+    """A case with its reply on the base and its reply now.
+
+    ``change`` has the change of the score for each deterministic grader, and ``points`` for each
+    judge. Above 0 is better. ``unknown``: a grader did not compare the replies.
+    """
+
+    case: PreparedCase
+    before: str
+    after: str
+    points: Mapping[str, int]
+    change: dict[str, Fraction] = field(default_factory=dict)
+
+    def result(self, *, unknown: bool) -> ReplyChange:
+        """Return the first word that applies. A deterministic grader comes before a judge."""
+        worse = [grader for grader, delta in self.change.items() if delta < 0]
+        lower = [grader for grader, delta in self.points.items() if delta < 0]
+        words = (
+            (bool(worse), Move.WORSE),
+            (bool(lower), Move.WORSE_GRADE),
+            (unknown, Move.NOT_COMPARED),  # so a score can be worse
+            (any(delta > 0 for delta in self.change.values()), Move.BETTER),
+            (any(delta > 0 for delta in self.points.values()), Move.BETTER_GRADE),
+        )
+        move = next((move for applies, move in words if applies), Move.OTHER)
+        return ReplyChange(self.case.label, move, self.before, self.after, (*worse, *lower))
 
 
 def _reply_changes(
@@ -436,276 +423,226 @@ def _reply_changes(
     """
     if base.commit is None:
         return (), []
-    folder = os.fsencode(base.commit.prefix).decode("utf-8", errors="replace")
-    old_files = {change.path for change in base.changed if change.status != "A"}
     root = project.loaded.root
-    cases: dict[str, tuple[PreparedCase, str]] = {}
-    for item in evaluation.cases:
-        file = item.prepared.path.relative_to(root).as_posix()
-        if isinstance(item.status, Fresh) and f"{folder}{file}" in old_files:
-            cases[file] = (item.prepared, item.status.recording.response.text)
+    old_files = {change.project_path for change in base.changed if change.status != "A"}
+    cases = {
+        file: (item.prepared, item.status.recording.response.text)
+        for item in evaluation.cases
+        if isinstance(item.status, Fresh)
+        and (file := item.prepared.path.relative_to(root).as_posix()) in old_files
+    }
     try:
         contents = baseref.read_base_files(root, base.commit, cases)
     except BaseRefError as exc:
         return (), [_notice(f"the replies on the base are not known: {exc.what}")]
-    changed: list[_ChangedReply] = []
+    suites: dict[str, list[_ChangedReply]] = {}
     unknown: list[str] = []
-    for file, (prepared, after) in cases.items():
+    for file, (case, after) in cases.items():
         try:
             before = parse_recording(contents[file]).response.text
         except (KeyError, RecordingReadError):
-            unknown.append(prepared.label)
+            unknown.append(case.label)
             continue
         if before != after:
-            changed.append((prepared, before, after))
-    changes, notes = _score_changes(changed, evaluation.metrics, judged)
-    order = list(Move)
-    changes.sort(key=lambda change: order.index(change.move))
+            points = judged.get(case.label, {})
+            reply = _ChangedReply(case, before, after, points)
+            suites.setdefault(case.suite.name, []).append(reply)
+    changes: list[ReplyChange] = []
+    notes: list[Note] = []
+    known = {(x.suite, x.grader_id): dict(x.case_scores) for x in evaluation.metrics}
+    for replies in suites.values():
+        stopped = _score_changes(replies, known, notes)
+        judges = {judge.id for judge in replies[0].case.suite.judges}
+        changes += [x.result(unknown=stopped or not judges <= x.points.keys()) for x in replies]
     if unknown:
         notes.append(_notice(f"the replies on the base are not known {path_list(unknown)}"))
-    return tuple(changes), notes
+    order = list(Move)
+    return tuple(sorted(changes, key=lambda change: order.index(change.move))), notes
 
 
 def _score_changes(
-    changed: Sequence[_ChangedReply],
-    metrics: Sequence[MetricScore],
-    judged: Mapping[str, Mapping[str, int]],
-) -> tuple[list[ReplyChange], list[Note]]:
-    """Compare the score of each reply before and after the change.
+    replies: Sequence[_ChangedReply],
+    known: Mapping[tuple[str, str], Mapping[str, Fraction]],
+    notes: list[Note],
+) -> bool:
+    """Score the old and the new replies of one suite with each grader that is no judge.
 
-    A higher score is better, but not if ``max`` is the only limit of the grader.
-
-    A grader that stops at a limit gives a notice. Then its replies are not compared, and also those
-    of a judge that is not in ``judged``. A suite with a stale recording is not in ``metrics``, so
-    its new replies get their scores here.
+    A higher score is better, but not if ``max`` is the only limit of the grader. A grader that
+    stops at a limit gives a notice. Return whether this occurred. ``known`` has the scores of the new
+    replies, but not for a suite with a stale or missing recording.
     """
-    known = {(metric.suite, metric.grader_id): dict(metric.case_scores) for metric in metrics}
-    notes: list[Note] = []
-    suites: dict[str, list[_ChangedReply]] = {}
-    for item in changed:
-        suites.setdefault(item[0].suite.name, []).append(item)
-    result: list[ReplyChange] = []
-    for name, items in suites.items():
-        lost: list[list[str]] = [[] for _ in items]
-        better = [False] * len(items)
-        judges, unknown = {judge.id for judge in items[0][0].suite.judges}, False
-        for config in items[0][0].suite.graders:
-            if isinstance(config, LlmRubricGraderConfig):
-                continue  # see ``judged``
-            grader, scores = build_grader(config), known.get((name, config.id))
-            gate = gate_units(config.gate)
-            sign = -1 if gate is not None and gate.lower_is_better else 1
-            try:
-                before_scores = score_replies(name, grader, [(p.case, old) for p, old, _ in items])
-                if scores is None:
-                    after_scores = score_replies(
-                        name, grader, [(p.case, new) for p, _, new in items]
-                    )
-                else:
-                    after_scores = [scores[p.case.id] for p, _, _ in items]
-            except UsageError as exc:
-                where = f"{name}/{config.id}"
-                notes.append(
-                    _notice(f"{where}: the replies on the base are not compared: {exc.what}")
-                )
-                unknown = True
-                continue
-            for i, (old, new) in enumerate(zip(before_scores, after_scores, strict=True)):
-                change = sign * (new - old)
-                better[i] = better[i] or change > 0
-                if change < 0:
-                    lost[i].append(config.id)
-        for (prepared, before, after), worse, up in zip(items, lost, better, strict=True):
-            points = judged.get(prepared.label, {})
-            lower = [grader for grader, delta in points.items() if delta < 0]
-            higher = any(delta > 0 for delta in points.values())
-            move = _move(
-                worse=bool(worse),
-                lower=bool(lower),
-                unknown=unknown or not judges <= points.keys(),
-                better=up,
-                higher=higher,
-            )
-            result.append(ReplyChange(prepared.label, move, before, after, (*worse, *lower)))
-    return result, notes
+    suite, stopped = replies[0].case.suite, False
+    before = [(x.case.case, x.before) for x in replies]
+    after = [(x.case.case, x.after) for x in replies]
+    for config in suite.graders:
+        if isinstance(config, LlmRubricGraderConfig):
+            continue  # see ``points``
+        gate = gate_units(config.gate)
+        sign = -1 if gate is not None and gate.lower_is_better else 1
+        try:
+            new = known.get((suite.name, config.id))
+            texts = before if new else before + after
+            scores = score_replies(suite.name, build_grader(config), texts)
+        except UsageError as exc:
+            where = f"{suite.name}/{config.id}"
+            notes.append(_notice(f"{where}: the replies on the base are not compared: {exc.what}"))
+            stopped = True
+            continue
+        if new:
+            scores += [new[case.id] for case, _ in after]
+        for reply, old, now in zip(replies, scores, scores[len(replies) :], strict=False):
+            reply.change[config.id] = sign * (now - old)
+    return stopped
 
 
-def _move(*, worse: bool, lower: bool, unknown: bool, better: bool, higher: bool) -> Move:
-    """Return the first word that applies. A deterministic grader comes before a judge.
+@dataclass(frozen=True, slots=True)
+class _JudgeChange:
+    """What is different in a judge. ``same_judge``: only its ``pass_at`` is different."""
 
-    With ``unknown``, a grader did not compare the replies, so a score can be worse.
-    """
-    if worse:
-        return Move.WORSE
-    if lower:
-        return Move.WORSE_GRADE
-    if unknown:
-        return Move.NOT_COMPARED
-    if better:
-        return Move.BETTER
-    return Move.BETTER_GRADE if higher else Move.OTHER
+    text: str
+    same_judge: bool
 
 
-def _changed_grades(project: Project, evaluation: Evaluation, base: Base) -> list[EvaluatedGrade]:
-    """Return the grades whose files are not the files of the base."""
-    folder = "" if base.commit is None else base.commit.prefix
-    folder = os.fsencode(folder).decode("utf-8", errors="replace")  # as in the changed paths
-    changed = {change.path for change in base.changed}
-    root = project.loaded.root
-    return [
-        item
-        for item in evaluation.grades
-        if f"{folder}{item.prepared.path.relative_to(root).as_posix()}" in changed
-    ]
-
-
-def _new_limits(
+def _judge_changes(
     project: Project,
     gated: Sequence[GatedMetric],
     base: Base,
-    old_judges: Mapping[str, Mapping[str, JsonValue]],
-) -> tuple[dict[str, str], set[str]]:
-    """Return the text about a new ``pass_at`` of each judge, and the judges with no other change.
+    grades: grade_changes.Comparison,
+) -> dict[str, _JudgeChange]:
+    """Explain each judge that is different from the base. The key is the name of the metric.
 
-    The gate can be weaker with a new limit, so a reviewer must see it. The score file of the base
-    has only the fingerprint. The other options come from this run, or from a grade on the base.
+    The gate can be weaker with a new ``pass_at``, so a reviewer must see it. The score file of the
+    base has only the fingerprint. The other options come from this run, or from a grade on the base.
     """
-    providers = project.loaded.config.providers
     judges = {
-        f"{files.suite.name}/{config.id}": build_judge(config, providers[config.provider])
+        f"{files.suite.name}/{judge.grader_id}": judge
         for files in project.suites
-        for config in files.suite.judges
+        for judge in judges_of(project, files.suite)
     }
-    texts: dict[str, str] = {}
-    same_judge: set[str] = set()
+    found: dict[str, _JudgeChange] = {}
     for item in gated:
-        suite, grader = item.metric.suite, item.metric.grader_id
-        label = f"{suite}/{grader}"
-        if (
-            label not in judges
-            or base.scores is None
-            or item.not_compared is not NotCompared.GRADER_CHANGED
-        ):
+        name, entry = item.label, base.entry(item.metric)
+        if name not in judges or item.not_compared is not NotCompared.GRADER_CHANGED or not entry:
             continue
-        fingerprint = base.scores.suites[suite].metrics[grader].grader_fingerprint
-        judge, now = judges[label], Limit(judges[label].pass_at, judges[label].scale)
-        old = find_limit(fingerprint, grader, judge.fingerprint_data())
+        judge, now = judges[name], judges[name].limit
+        fingerprint = entry.grader_fingerprint
+        old = find_limit(fingerprint, judge.grader_id, judge.fingerprint_data())
+        same_judge = old is not None
+        if old is None and name in grades.old_judges:
+            with contextlib.suppress(KeyMaterialError, RecursionError):
+                options = recorded_options(grades.old_judges[name])
+                old = find_limit(fingerprint, judge.grader_id, options)
         if old is not None:
-            same_judge.add(label)
-        elif label in old_judges:
-            try:
-                old = find_limit(fingerprint, grader, recorded_options(old_judges[label]))
-            except (KeyMaterialError, RecursionError):
-                old = None
-        if old is not None:
-            text = now.change_from(old)
+            limit = now.change_from(old)
         else:
-            text = f"now {now.text()}, the old value is not known" if now.pass_at else ""
-        if text:
-            texts[label] = f"pass_at: {text}"
-    return texts, same_judge
+            limit = f"now {now.text()}, the old value is not known" if now.pass_at else ""
+        texts = (grades.changed_parts.get(name), f"pass_at: {limit}" if limit else "")
+        found[name] = _JudgeChange("; ".join(filter(None, texts)), same_judge)
+    return found
 
 
-def _together_notes(
-    project: Project,
+# ---------------------------------------------------------------- notes
+
+
+def _notice(text: str) -> Note:
+    return Note(NoteKind.NOTICE, text)
+
+
+def _warning(text: str) -> Note:
+    return Note(NoteKind.WARNING, text)
+
+
+def _base_notes(
+    base: Base,
     gated: Sequence[GatedMetric],
+    judges: Mapping[str, _JudgeChange],
     replies: Sequence[ReplyChange],
-    same_judge: Collection[str],
-) -> list[Note]:
-    """Return a warning if a judge and the replies that it grades changed together.
-
-    With only a new ``pass_at``, it is the same judge, so its points are comparable.
-    """
-    judges = {(files.suite.name, j.id) for files in project.suites for j in files.suite.judges}
-    notes: list[Note] = []
+) -> Iterator[Note]:
+    """Yield a visible note for each comparison with the base that does not or cannot occur."""
+    if base.commit is None:
+        yield _notice(baseref.NO_BASE_REF_NOTICE)
+        return
+    if base.commit.is_head:
+        yield _notice(baseref.same_commit_notice(base.commit.ref))
+    if base.scores is None:
+        yield _warning(baseref.missing_base_file_warning(base.path, base.commit.ref))
+        return
     for item in gated:
-        suite, grader = item.metric.suite, item.metric.grader_id
-        changed = sum(change.label.startswith(f"{suite}/") for change in replies)
-        if (
-            changed
-            and (suite, grader) in judges
-            and item.not_compared is NotCompared.GRADER_CHANGED
-            and f"{suite}/{grader}" not in same_judge
-        ):
-            what = count(changed, "reply", "replies")
-            text = f"{suite}/{grader}: the grader and {what} changed together; no comparison shows"
-            notes.append(_warning(f"{text} if the replies are worse"))
-    return notes
-
-
-def _stale_recording(prepared: PreparedCase | PreparedGrade, status: Stale) -> StaleRecording:
-    """Return the reason, and for a changed request also the changed fields."""
-    changes: tuple[Change, ...] = ()
-    if status.reason == REQUEST_CHANGED and status.recording is not None:
-        changes = find_changes(status.recording.key_material, prepared.material)
-    stored = None if status.recording is None else status.recording.request_key
-    return StaleRecording(prepared.label, status.reason, changes, stored, prepared.request_key)
-
-
-def _case_facts(item: EvaluatedCase) -> CaseFacts:
-    prepared, recording = item.prepared, None
-    match item.status:
-        case Fresh():
-            state, recording = CaseState.FRESH, item.status.recording
-        case Stale():
-            state, recording = CaseState.STALE, item.status.recording
-        case Missing():
-            state = CaseState.MISSING
-    reply = None if recording is None else recording.response.text
-    return CaseFacts(prepared.case.id, state, prepared.messages, prepared.case.expected, reply)
-
-
-def _suite_results(
-    project: Project, evaluation: Evaluation, gated: Sequence[GatedMetric]
-) -> tuple[SuiteResult, ...]:
-    """Return the selected suites with every metric in config order, also those with no score."""
-    grades: dict[tuple[str, str], dict[str, JudgeGrade]] = {}
-    for judged in evaluation.grades:
-        if (grade := grade_changes.judge_grade(judged)) is not None:
-            of, grader = judged.prepared.case, judged.prepared.config.id
-            grades.setdefault((of.suite.name, grader), {})[of.case.id] = grade
-    replies: dict[str, dict[str, Reply]] = {files.suite.name: {} for files in project.suites}
-    cases: dict[str, list[CaseFacts]] = {files.suite.name: [] for files in project.suites}
-    for item in evaluation.cases:
-        cases[item.prepared.suite.name].append(_case_facts(item))
-        if isinstance(item.status, Fresh):
-            case = item.prepared.case
-            text = item.status.recording.response.text
-            replies[item.prepared.suite.name][case.id] = Reply(
-                item.prepared.messages[-1].content, case.expected, text
+        skipped = "; `max_drop` is not checked" if item.max_drop_skipped else ""
+        if item.not_compared is NotCompared.GRADER_CHANGED:
+            text = judges[item.label].text if item.label in judges else ""
+            parts = f" ({text})" if text else ""
+            yield _warning(
+                f"{item.label}: grader changed{parts}; the scores are not comparable{skipped}"
             )
-    scored = {(item.metric.suite, item.metric.grader_id): item for item in gated}
-    return tuple(
-        SuiteResult(
-            files.suite.name,
-            len(files.cases),
-            tuple(
-                scored.get((files.suite.name, grader.id))
-                or UnscoredMetric(files.suite.name, grader.id, gate_units(grader.gate))
-                for grader in files.suite.graders
-            ),
-            replies[files.suite.name],
-            len(files.suite.judges),
-            {j.id: grades.get((files.suite.name, j.id), {}) for j in files.suite.judges},
-            frozenset(g.id for g in files.suite.graders if g.type == "regex"),
-            tuple(cases[files.suite.name]),
-        )
-        for files in project.suites
-    )
+        elif skipped:
+            yield _warning(f"{item.label}: {item.not_compared}{skipped}")
+    for name, judge in judges.items():
+        # With only a new ``pass_at``, it is the same judge, so its points are comparable.
+        suite = f"{name.partition('/')[0]}/"
+        changed = sum(change.label.startswith(suite) for change in replies)
+        if changed and not judge.same_judge:
+            what = count(changed, "reply", "replies")
+            text = f"{name}: the grader and {what} changed together; no comparison shows"
+            yield _warning(f"{text} if the replies are worse")
 
 
-def _compared_suites(
-    project: Project,
-    evaluation: Evaluation,
-    committed: scorefile.ScoreFile | None,
-    *,
-    all_suites: bool,
-) -> list[str]:
-    """Return the suites to compare: the scored ones, and old ones that left the config."""
-    names = list(evaluation.scored_suites)
-    if all_suites and committed is not None:
-        config_names = {suite.name for suite in project.loaded.config.suites}
-        names.extend(name for name in committed.suites if name not in config_names)
+def _cases_notes(
+    base: Base, gated: Sequence[GatedMetric], weaker: Sequence[WeakerGate]
+) -> Iterator[Note]:
+    """Yield a note for each sign that the cases are not those of the base score.
+
+    Removed cases, easy new cases, and a changed ``expected`` value can all increase a score. There
+    is no note about the number of cases if the removed cases in ``weaker`` explain it completely.
+    With new cases too, the note stays, because ``weaker`` does not show them.
+    """
+    left = {item.suite: item.now for item in weaker if item.kind is WeakerKind.CASES}
+    for metric in (item.metric for item in gated):
+        entry, now = base.entry(metric), metric.case_count
+        if entry is not None and entry.case_count != now != left.get(metric.suite):
+            text = f"{metric.label}: the number of cases changed"
+            yield _warning(f"{text}: base {entry.case_count}, now {now}")
+    # One note for each file. A list with a limit can hide a file behind new files.
+    yield from (_notice(f"cases file changed: {path}") for path in base.changed_cases)
+
+
+def _project_notes(project: Project, not_checked: Sequence[str]) -> Iterator[Note]:
+    """Yield a notice for suites that are not checked, and for each judge that is no model."""
+    config = project.loaded.config
+    if not_checked:
+        checked = f"{len(project.suites)} of {len(config.suites)} suites checked"
+        yield _notice(f"{checked}; not checked {path_list(not_checked)}")
+    for suite in (files.suite for files in project.suites):
+        if isinstance(config.providers[suite.provider], FakeProviderConfig):
+            continue
+        for judge in suite.judges:
+            if isinstance(config.providers[judge.provider], FakeProviderConfig):
+                text = "the judge is a `fake` provider, and not a model"
+                yield _notice(f"{suite.name}/{judge.id}: {text}")
+
+
+def _finish_reason_notes(evaluation: Evaluation) -> Iterator[Note]:
+    """Yield a notice with the replies that did not end in the normal way, for example a cut one.
+
+    ``null`` is not counted, because a provider can leave the reason out.
+    """
+    labels = [
+        item.prepared.label
+        for item in evaluation.cases
+        if isinstance(item.status, Fresh)
+        and item.status.recording.response.finish_reason not in (None, "stop")
+    ]
+    if labels:
+        yield _notice(f"replies with a `finish_reason` that is not `stop` {path_list(labels)}")
+
+
+# ---------------------------------------------------------------- orphans
+
+
+def _recording_names(files: SuiteFiles) -> list[str]:
+    """Return the name of each recording that the suite uses, without ``.json``."""
+    names = [case.id for case in files.cases]
+    names += [grade_name(case.id, j.id) for case in files.cases for j in files.suite.judges]
     return names
 
 
@@ -719,22 +656,10 @@ def removed_suite_dirs(project: Project) -> list[Path]:
     folder = paths.recordings_root(project.loaded.root)
     try:
         with os.scandir(folder) as entries:
-            names = [
-                entry.name
-                for entry in entries
-                if not entry.name.startswith(".") and entry.is_dir(follow_symlinks=False)
-            ]
+            names = [entry.name for entry in entries if entry.is_dir(follow_symlinks=False)]
     except (FileNotFoundError, NotADirectoryError):
         return []
-    return [folder / name for name in sorted(names) if name not in config_names]
-
-
-def _notice(text: str) -> Note:
-    return Note(NoteKind.NOTICE, text)
-
-
-def _warning(text: str) -> Note:
-    return Note(NoteKind.WARNING, text)
+    return [folder / x for x in sorted(names) if x not in config_names and not x.startswith(".")]
 
 
 def orphan_recordings(project: Project, *, all_suites: bool) -> list[Path]:
@@ -749,9 +674,8 @@ def orphan_recordings(project: Project, *, all_suites: bool) -> list[Path]:
         for files in project.suites
         for path in find_orphans(folder / files.suite.name, _recording_names(files))
     ]
-    if all_suites:
-        for removed in removed_suite_dirs(project):
-            orphans.extend(find_orphans(removed, ()))
+    for removed in removed_suite_dirs(project) if all_suites else ():
+        orphans.extend(find_orphans(removed, ()))
     return orphans
 
 
@@ -759,8 +683,7 @@ def _orphans(project: Project, *, all_suites: bool) -> tuple[tuple[str, ...] | N
     """Return the recordings that no case of the config uses, and a notice with them.
 
     Orphans do not change the exit code. So a folder that cannot be listed gives a notice too,
-    and not an error. The list is then ``None``. With ``--suite``, only the folders of the selected
-    suites are listed.
+    and not an error. The list is then ``None``.
     """
     try:
         orphans = orphan_recordings(project, all_suites=all_suites)
@@ -772,155 +695,7 @@ def _orphans(project: Project, *, all_suites: bool) -> tuple[tuple[str, ...] | N
     return names, [_notice(f"orphan recordings {path_list(names)}")] if names else []
 
 
-def _weaker(project: Project, base: Base) -> tuple[tuple[WeakerGate, ...] | None, list[Note]]:
-    """Return what is weaker than on the base, or ``None`` if the base has no score file."""
-    if base.commit is None or base.scores is None:
-        return None, []
-    found = weaker_gate.compare(project, base.commit, base.scores)
-    notes = [_notice(f"removed: {name}") for name in found.removed]
-    if found.problem is not None:
-        notes.append(_notice(f"the removed cases are not known: {found.problem}"))
-    return found.weaker, notes
-
-
-def _base_notes(
-    base: Base, gated: Sequence[GatedMetric], changed_parts: Mapping[str, str]
-) -> list[Note]:
-    """Return a visible note for each comparison with the base that does not or cannot occur.
-
-    ``changed_parts`` says for a judge what is different in the grader.
-    """
-    if base.ref is None:
-        return [_notice(baseref.NO_BASE_REF_NOTICE)]
-    notes = [_notice(baseref.same_commit_notice(base.ref))] if base.is_head else []
-    if base.scores is None:
-        return [*notes, _warning(baseref.missing_base_file_warning(base.path, base.ref))]
-    for item in gated:
-        label = f"{item.metric.suite}/{item.metric.grader_id}"
-        skipped = "; `max_drop` is not checked" if item.max_drop_skipped else ""
-        if item.not_compared is NotCompared.GRADER_CHANGED:
-            parts = f" ({changed_parts[label]})" if label in changed_parts else ""
-            text = f"{label}: grader changed{parts}; the scores are not comparable{skipped}"
-            notes.append(_warning(text))
-        elif skipped:
-            notes.append(_warning(f"{label}: {item.not_compared}{skipped}"))
-    return notes
-
-
-def _cases_notes(
-    base: Base, gated: Sequence[GatedMetric], weaker: Sequence[WeakerGate]
-) -> list[Note]:
-    """Return a note for each sign that the cases are not those of the base score.
-
-    Removed cases, easy new cases, and a changed ``expected`` value can all increase a score. There
-    is no note about the number of cases if the removed cases in ``weaker`` explain it completely.
-    With new cases too, the note stays, because ``weaker`` does not show them.
-    """
-    left = {item.suite: item.now for item in weaker if item.kind is WeakerKind.CASES}
-    notes: list[Note] = []
-    suites = {} if base.scores is None else base.scores.suites
-    for metric in (item.metric for item in gated):
-        suite = suites.get(metric.suite)
-        entry = None if suite is None else suite.metrics.get(metric.grader_id)
-        if entry is None or left.get(metric.suite) == metric.case_count:
-            continue
-        if entry.case_count != metric.case_count:
-            notes.append(
-                _warning(
-                    f"{metric.suite}/{metric.grader_id}: the number of cases changed: "
-                    f"base {entry.case_count}, now {metric.case_count}"
-                )
-            )
-    # One note for each file. A list with a limit can hide a file behind new files.
-    notes.extend(_notice(f"cases file changed: {path}") for path in base.changed_cases)
-    return notes
-
-
-def _not_checked(project: Project) -> tuple[str, ...]:
-    """Return the suites that ``--suite`` leaves out."""
-    selected = {files.suite.name for files in project.suites}
-    names = (suite.name for suite in project.loaded.config.suites)
-    return tuple(name for name in names if name not in selected)
-
-
-def _not_checked_notes(project: Project, not_checked: Sequence[str]) -> list[Note]:
-    if not not_checked:
-        return []
-    count = f"{len(project.suites)} of {len(project.loaded.config.suites)} suites checked"
-    return [_notice(f"{count}; not checked {path_list(not_checked)}")]
-
-
-def _fake_judge_notes(project: Project) -> list[Note]:
-    """Return a notice for each judge that is no model, if the replies are from a live model."""
-    providers = project.loaded.config.providers
-    return [
-        _notice(f"{files.suite.name}/{judge.id}: the judge is a `fake` provider, and not a model")
-        for files in project.suites
-        if not isinstance(providers[files.suite.provider], FakeProviderConfig)
-        for judge in files.suite.judges
-        if isinstance(providers[judge.provider], FakeProviderConfig)
-    ]
-
-
-def _finish_reason_notes(evaluation: Evaluation) -> list[Note]:
-    """Return a notice with the replies that did not end in the normal way, for example a cut one.
-
-    ``null`` is not counted, because a provider can leave the reason out.
-    """
-    labels = [
-        item.prepared.label
-        for item in evaluation.cases
-        if isinstance(item.status, Fresh)
-        and item.status.recording.response.finish_reason not in (None, "stop")
-    ]
-    if not labels:
-        return []
-    return [_notice(f"replies with a `finish_reason` that is not `stop` {path_list(labels)}")]
-
-
-def run_check(
-    *,
-    config: Path,
-    suites: Sequence[str],
-    base_ref: str | None,
-    report_md: Path | None,
-    report_json: Path | None = None,
-    write_scores: bool = False,
-    emit: Callable[[str], None],
-    environ: Mapping[str, str] | None = None,
-    form: Callable[[CheckResult], Iterable[str]] = plain_lines,
-    annotate: Callable[[CheckResult], None] | None = None,
-) -> Findings:
-    """Run ``check`` and print each line of ``form`` with ``emit``. Return what the run found.
-
-    ``annotate`` gets the result after the last line and the last write. An error in it is only a
-    warning.
-
-    The base ref is ``base_ref``, else ``origin/$GITHUB_BASE_REF`` from ``environ`` (default:
-    the process environment). Raise an ``EvalpinError`` with exit code 2 for a problem in the
-    config, the files, the score file, or the base ref.
-
-    The Markdown report goes to ``report_md`` and to the file that ``GITHUB_STEP_SUMMARY`` names.
-    The JSON report goes to ``report_json``. With ``write_scores``, the new scores replace the score
-    file. This is the last write, so a run with exit code 2 does not change the file.
-    A run that stops with an error writes a report with the error. A report file that cannot be
-    written is exit code 2. A bug in the report code is only a warning.
-    """
-    env = os.environ if environ is None else environ
-    summary = env.get(report.SUMMARY_VARIABLE, "")
-    with report.standard_output() as output:
-        files = ReportFiles(config, report_md, report_json, summary, output)
-        try:
-            files.refuse_own_files()
-            ref = baseref.resolve_base_ref(base_ref, env)
-            if write_scores:
-                paths.refuse_link_to_config(config, "write scores")
-            return _check(files, suites, ref, emit, form, annotate, new_scores=write_scores)
-        except Exception as exc:
-            for warning in files.write_error(exc):
-                with contextlib.suppress(Exception):  # the first error can come from emit
-                    emit(warning)
-            raise
+# ---------------------------------------------------------------- the score file
 
 
 def score_file_name(root: Path) -> str:
@@ -936,7 +711,17 @@ def write_scores(root: Path, new: scorefile.ScoreFile) -> bool:
         raise paths.cannot_write(score_file_name(root), exc) from None
 
 
-def _read_scores(project: Project, evaluation: Evaluation, *, replace: bool) -> _Scores:
+def new_score_file(
+    project: Project, metrics: Sequence[MetricScore], old: scorefile.ScoreFile | None
+) -> scorefile.ScoreFile:
+    """Return the score file with these metrics. The other suites of the config keep their entry."""
+    names = [suite.name for suite in project.loaded.config.suites]
+    return scorefile.updated(old, scorefile.from_metrics(metrics), config_suites=names)
+
+
+def _read_scores(
+    project: Project, evaluation: Evaluation, *, replace: bool
+) -> scorefile.ScoreFile | None:
     """Read the score file. With ``replace``, a damaged file is the same as no file.
 
     ``replace`` needs new scores for all suites of the config. If not, the entries that only the
@@ -951,44 +736,97 @@ def _read_scores(project: Project, evaluation: Evaluation, *, replace: bool) -> 
 
 
 def _new_scores(
-    project: Project, evaluation: Evaluation, committed: _Scores
-) -> tuple[_Scores, list[Note]]:
+    project: Project, evaluation: Evaluation, committed: scorefile.ScoreFile | None
+) -> tuple[scorefile.ScoreFile | None, list[Note]]:
     """Return the file that ``--write-scores`` must write, if it changes, and the notices."""
     if committed is None and not evaluation.metrics:
         return None, []
-    new = scorefile.updated(
-        committed,
-        scorefile.from_metrics(evaluation.metrics),
-        config_suites=[suite.name for suite in project.loaded.config.suites],
-    )
-    notes: list[Note] = []
-    scored = set(evaluation.scored_suites)
-    kept = [f.suite.name for f in project.suites if f.suite.name in new.suites.keys() - scored]
-    if kept:
-        reason = "a recording is stale or missing"
-        notes.append(
-            _notice(f"the score file keeps the old scores, because {reason} {path_list(kept)}")
-        )
-    if committed is not None and scorefile.compared_fields(committed) == scorefile.compared_fields(
-        new
-    ):
+    new = new_score_file(project, evaluation.metrics, committed)
+    old = new.suites.keys() - set(evaluation.scored_suites)
+    kept = [files.suite.name for files in project.suites if files.suite.name in old]
+    reason = "the score file keeps the old scores, because a recording is stale or missing"
+    notes = [_notice(f"{reason} {path_list(kept)}")] if kept else []
+    if committed is not None and committed.suites == new.suites:
         return None, notes
     text = "the new scores differ from .evalpin/scores.json"
-    notes.append(_notice(f"{text}. The last step of this run writes the file."))
-    return new, notes
+    return new, [*notes, _notice(f"{text}. The last step of this run writes the file.")]
 
 
-def _fix(
+# ---------------------------------------------------------------- the result
+
+
+def _stale_recording(prepared: PreparedCase | PreparedGrade, status: Stale) -> StaleRecording:
+    """Return the reason, and for a changed request also the changed fields."""
+    old = status.recording
+    changed = old is not None and status.reason == REQUEST_CHANGED
+    return StaleRecording(
+        prepared.label,
+        status.reason,
+        find_changes(old.key_material, prepared.material) if old and changed else (),
+        None if old is None else old.request_key,
+        prepared.request_key,
+    )
+
+
+def _suite_result(
+    files: SuiteFiles, evaluation: Evaluation, gated: Mapping[str, GatedMetric]
+) -> SuiteResult:
+    """Return a selected suite with every metric in config order, also those with no score."""
+    suite = files.suite
+    grades: dict[str, dict[str, JudgeGrade]] = {judge.id: {} for judge in suite.judges}
+    for item in evaluation.grades:
+        of = item.prepared
+        if of.case.suite.name == suite.name and (grade := grade_changes.judge_grade(item)):
+            grades[of.grader.grader_id][of.case.case.id] = grade
+    replies = {
+        x.prepared.case.id: Reply(
+            x.prepared.messages[-1].content,
+            x.prepared.case.expected,
+            x.status.recording.response.text,
+        )
+        for x in evaluation.cases
+        if x.prepared.suite.name == suite.name and isinstance(x.status, Fresh)
+    }
+    return SuiteResult(
+        suite.name,
+        len(files.cases),
+        tuple(
+            gated.get(f"{suite.name}/{grader.id}")
+            or UnscoredMetric(suite.name, grader.id, gate_units(grader.gate))
+            for grader in suite.graders
+        ),
+        replies,
+        len(suite.judges),
+        grades,
+        frozenset(grader.id for grader in suite.graders if grader.type == "regex"),
+    )
+
+
+def _differences(
+    project: Project,
     evaluation: Evaluation,
-    stale: Sequence[StaleRecording],
-    missing: Sequence[str],
-    differences: Sequence[str],
-) -> str | None:
+    committed: scorefile.ScoreFile | None,
+    *,
+    all_suites: bool,
+) -> tuple[str, ...]:
+    """Compare the score file with the scored suites, and with old ones that left the config."""
+    names = list(evaluation.scored_suites)
+    if all_suites and committed is not None:
+        known = {suite.name for suite in project.loaded.config.suites}
+        names += [name for name in committed.suites if name not in known]
+    if not names:
+        return ()
+    return scorefile.differences(
+        committed, scorefile.from_metrics(evaluation.metrics), suites=names
+    )
+
+
+def _fix(evaluation: Evaluation, *, stale: bool, differences: Collection[str]) -> str | None:
     """Return the next step if the recordings or the score file are not up to date."""
-    invalid = [grade.fix for grade in evaluation.grades if grade.problem is not None]
+    invalid = [grade.invalid.fix for grade in evaluation.grades if grade.invalid is not None]
     if invalid:
         return INVALID_GRADE_HINT.format(fix=grade_fix(invalid))
-    if stale or missing:
+    if stale:
         return RECORD_HINT
     return WRITE_HINT if differences else None
 
@@ -1000,108 +838,140 @@ def collect(
 
     With ``new_scores``, the result has the score file to write, and no differences from the old one.
     """
+    all_suites = not suites
     evaluation = evaluate(project)
     committed = _read_scores(project, evaluation, replace=new_scores)
-    new, write_notes = _new_scores(project, evaluation, committed) if new_scores else (None, [])
-    compared = _compared_suites(project, evaluation, committed, all_suites=not suites)
-    differences: tuple[str, ...] = ()
-    if compared and not new_scores:
-        differences = scorefile.differences(
-            committed, scorefile.from_metrics(evaluation.metrics), suites=compared
-        )
+    new, write_notes, differences = None, list[Note](), tuple[str, ...]()
+    if new_scores:
+        new, write_notes = _new_scores(project, evaluation, committed)
+    else:
+        differences = _differences(project, evaluation, committed, all_suites=all_suites)
     base = read_base(project, ref, suites)
     gated = gate_metrics(evaluation.metrics, base)
-    compared_grades = grade_changes.compare(
-        project.loaded.root,
+    changed = {change.project_path for change in base.changed}
+    root = project.loaded.root
+    grades = grade_changes.compare(
+        root,
         base.commit,
         evaluation.grades,
-        _changed_grades(project, evaluation, base),
+        [x for x in evaluation.grades if x.prepared.path.relative_to(root).as_posix() in changed],
     )
-    reply_changes, reply_notes = _reply_changes(
-        project, evaluation, base, compared_grades.new_replies
+    replies, reply_notes = _reply_changes(project, evaluation, base, grades.new_replies)
+    if grades.problem is not None:
+        reply_notes.append(_notice(f"the grades on the base are not known: {grades.problem}"))
+    weaker, weaker_notes = None, list[Note]()
+    if base.commit is not None and base.scores is not None:
+        found = weaker_gate.compare(project, base.commit, base.scores)
+        weaker = found.weaker
+        weaker_notes = [_notice(f"removed: {name}") for name in found.removed]
+        if found.problem is not None:
+            weaker_notes.append(_notice(f"the removed cases are not known: {found.problem}"))
+    orphans, orphan_notes = _orphans(project, all_suites=all_suites)
+    selected = {files.suite.name for files in project.suites}
+    names = [suite.name for suite in project.loaded.config.suites]
+    not_checked = tuple(name for name in names if name not in selected)
+    judges = _judge_changes(project, gated, base, grades)
+    stale = tuple(
+        _stale_recording(item.prepared, item.status)
+        for item in evaluation.recordings
+        if isinstance(item.status, Stale)
     )
-    if compared_grades.problem is not None:
-        text = f"the grades on the base are not known: {compared_grades.problem}"
-        reply_notes.append(_notice(text))
-    stale = tuple(_stale_recording(prepared, status) for prepared, status in evaluation.stale)
-    missing = tuple(prepared.label for prepared in evaluation.missing)
-    orphans, orphan_notes = _orphans(project, all_suites=not suites)
-    not_checked = _not_checked(project)
-    weaker, weaker_notes = _weaker(project, base)
-    changed_parts = dict(compared_grades.changed_parts)
-    limits, same_judge = _new_limits(project, gated, base, compared_grades.old_judges)
-    for label, text in limits.items():
-        changed_parts[label] = "; ".join(filter(None, (changed_parts.get(label), text)))
+    missing = tuple(
+        x.prepared.label for x in evaluation.recordings if isinstance(x.status, Missing)
+    )
+    by_name = {item.label: item for item in gated}
     return CheckResult(
-        suites=_suite_results(project, evaluation, gated),
+        suites=tuple(_suite_result(files, evaluation, by_name) for files in project.suites),
         base_ref=ref,
         stale=stale,
         missing=missing,
         differences=differences,
-        changed=None if base.ref is None else base.changed,
+        changed=None if base.commit is None else base.changed,
         notes=(
-            *_base_notes(base, gated, changed_parts),
-            *_together_notes(project, gated, reply_changes, same_judge),
-            *map(_warning, compared_grades.warnings),
+            *_base_notes(base, gated, judges, replies),
+            *map(_warning, grades.warnings),
             *_cases_notes(base, gated, weaker or ()),
             *reply_notes,
             *weaker_notes,
-            *_not_checked_notes(project, not_checked),
-            *_fake_judge_notes(project),
+            *_project_notes(project, not_checked),
             *_finish_reason_notes(evaluation),
             *orphan_notes,
             *write_notes,
         ),
-        fix=_fix(evaluation, stale, missing, differences),
-        reply_changes=reply_changes,
+        fix=_fix(evaluation, stale=bool(stale or missing), differences=differences),
+        reply_changes=replies,
         orphans=orphans,
         not_checked=not_checked,
         new_scores=new,
-        grades=compared_grades.review,
+        grades=grades.review,
         weaker=weaker,
     )
 
 
-def _check(
-    files: ReportFiles,
-    suites: Sequence[str],
-    ref: str | None,
-    emit: Callable[[str], None],
-    form: Callable[[CheckResult], Iterable[str]],
-    annotate: Callable[[CheckResult], None] | None,
+def run_check(
     *,
-    new_scores: bool,
+    config: Path,
+    suites: Sequence[str],
+    base_ref: str | None,
+    report_md: Path | None,
+    report_json: Path | None = None,
+    write_scores: bool = False,
+    emit: Callable[[str], None],
+    environ: Mapping[str, str] | None = None,
+    look: Look = PLAIN,
+    annotate: Callable[[CheckResult], None] | None = None,
 ) -> Findings:
-    project = load_project(files.config, suites=suites, on_config=files.accept)
-    result = collect(project, suites, ref, new_scores=new_scores)
-    for line in form(result):
+    """Run ``check`` and print each line with ``emit``. Return what the run found.
+
+    ``annotate`` gets the result after the last line and the last write. An error in it is only a
+    warning.
+    The base ref is ``base_ref``, else ``origin/$GITHUB_BASE_REF`` from ``environ`` (default:
+    the process environment). Raise an ``EvalpinError`` with exit code 2 for a problem in the
+    config, the files, the score file, or the base ref.
+    The Markdown report goes to ``report_md`` and to the file that ``GITHUB_STEP_SUMMARY`` names.
+    The JSON report goes to ``report_json``. With ``write_scores``, the new scores replace the score
+    file. This is the last write, so a run with exit code 2 does not change the file.
+    A run that stops with an error writes a report with the error. A report file that cannot be
+    written is exit code 2. A bug in the report code is only a warning.
+    """
+    env = os.environ if environ is None else environ
+    summary = env.get(SUMMARY_VARIABLE, "")
+    with standard_output() as output:
+        files = ReportFiles(config, report_md, report_json, summary, output)
+        try:
+            files.refuse_own_files()
+            ref = baseref.resolve_base_ref(base_ref, env)
+            if write_scores:
+                paths.refuse_link_to_config(config, "write scores")
+            project = load_project(config, suites=suites, on_config=files.accept)
+            result = collect(project, suites, ref, new_scores=write_scores)
+            _deliver(result, files, project.loaded.root, emit, look, annotate)
+        except Exception as exc:
+            for warning in files.write_error(exc):
+                with contextlib.suppress(Exception):  # the first error can come from emit
+                    emit(warning)
+            raise
+    return result.findings
+
+
+def _deliver(
+    result: CheckResult,
+    files: ReportFiles,
+    root: Path,
+    emit: Callable[[str], None],
+    look: Look,
+    annotate: Callable[[CheckResult], None] | None,
+) -> None:
+    for line in check_lines(result, look):
         emit(line)
     # After the console lines, so that a problem with a report does not hide the result.
-    warnings: list[str] = []
-    root = project.loaded.root
-    try:
-        if files.markdown is not None or files.summary:
-            data = report.render(result)
-            warnings += report.deliver(data, files.markdown, files.summary, root, files.output)
-    except UsageError:  # the report file cannot be written
-        raise
-    except Exception as exc:
-        warnings.append(report.bug_warning(exc))
-    try:
-        if files.json is not None:
-            report.write_file(json_report.render(result), files.json, root, output=files.output)
-    except UsageError:
-        raise
-    except Exception as exc:
-        warnings.append(report.bug_warning(exc))
-    for warning in warnings:
+    for warning in files.write(result, root):
         emit(one_line(warning))
     if result.new_scores is not None:
         write_scores(root, result.new_scores)
     if annotate is not None:  # last, because an error above changes the exit code to 2
         try:
             annotate(result)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - only a warning: the result is already known
             reason = internal_error_line(exc)
             emit(one_line(f"warning: the annotation for GitHub Actions is missing: {reason}"))
-    return result.findings

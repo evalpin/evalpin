@@ -155,7 +155,7 @@ def test_a_run_that_finishes_shows_no_key(tmp_path: Path, server: Server) -> Non
     result = record(tmp_path, server)
     assert result.returncode == 0, result.stderr
     assert server.authorization == [f"Bearer {CANARY}"] * 2  # the run used the key
-    assert "score  qa/g  1.0000" in result.stdout
+    assert "  score    qa/g  1.0000" in result.stdout
     assert written(tmp_path) == ["recordings/qa/q-1.json", "recordings/qa/q-2.json", "scores.json"]
     assert_no_canary(tmp_path, result)
 
@@ -321,10 +321,10 @@ def test_check_shows_no_key(tmp_path: Path, server: Server) -> None:
 
     check(0, "result: exit 0 OK")
     prompt.write_text(old_prompt.replace("{{ q }}", "New {{ q }}"))
-    check(3, "STALE  qa/q-1")
+    check(3, "  stale    qa/q-1")
     prompt.write_text(old_prompt)
     cases.write_text(old_cases + '{"id": "q-3", "vars": {"q": "3"}, "expected": "ok"}\n')
-    check(3, "MISSING  qa/q-3")
+    check(3, "  new      qa/q-3")
     cases.write_text(old_cases)
     write_project(tmp_path, server, minimum="0.9")
     check(3, "score file does not match the recordings")

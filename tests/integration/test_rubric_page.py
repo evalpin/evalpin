@@ -77,8 +77,8 @@ def test_the_two_suites_show_the_direction_of_a_wrong_grade(tmp_path: Path) -> N
     # Now a judge that is too strict: it gives no reply the best grade.
     config.write_text(text.replace('"score": 3', '"score": 2'), encoding="utf-8")
     output = run(tmp_path, "judge")
-    assert re.search(r"^FAIL +good/next-step +0\.0000 ", output, re.M)
-    assert re.search(r"^PASS +bad/next-step +0\.0000 ", output, re.M)
+    assert re.search(r"^  ✕ good/next-step +0\.0000 ", output, re.M)
+    assert re.search(r"^  ✓ bad/next-step +0\.0000 ", output, re.M)
 
 
 @pytest.mark.parametrize("seeds", [("", "", ""), ("1", "2", "3")])
@@ -93,4 +93,4 @@ def test_three_equal_judges_ask_three_times(tmp_path: Path, seeds: tuple[str, ..
     output = run(tmp_path, "judge")
     assert "12 of 12 recordings written, 12 calls" in output  # 3 replies, and 3 grades for each
     assert len(list((tmp_path / ".evalpin/recordings/bad").glob("*.next-step*.json"))) == 9
-    assert len(re.findall(r"^FAIL +bad/next-step\S* +0\.3333 ", output, re.M)) == 3
+    assert len(re.findall(r"^  ✕ bad/next-step\S* +0\.3333 ", output, re.M)) == 3

@@ -88,7 +88,7 @@ def test_max_fails_if_one_reply_has_the_text(capsys: pytest.CaptureFixture[str])
     replace("min: 0.7", "min: 0.1")  # only the new gate can fail
     capsys.readouterr()
     assert cli.main(["check", "--write-scores"]) == 1
-    assert "FAIL   qa/no-apology    0.2500" in capsys.readouterr().out
+    assert "  ✕ qa/no-apology    0.2500" in capsys.readouterr().out
 
 
 @pytest.mark.usefixtures("project")
@@ -182,7 +182,7 @@ def test_a_changed_judge_has_no_base_score(
     assert cli.main(["record"]) == 0
     capsys.readouterr()
     assert cli.main(["check", "--base-ref", "main"]) == 0
-    assert "warning: qa/tone: grader changed (" in capsys.readouterr().out
+    assert "  warning  qa/tone: grader changed (" in capsys.readouterr().out
 
 
 @pytest.mark.usefixtures("project")

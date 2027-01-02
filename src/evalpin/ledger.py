@@ -5,12 +5,12 @@ no ``BudgetExceeded`` and knows no provider error class: the caller does both.
 """
 
 import enum
-import json
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from decimal import Decimal
 
 from evalpin.config import ModelPrice
-from evalpin.messages import JsonValue, Message, ProviderRequest, Usage
+from evalpin.messages import JsonValue, Message, ProviderRequest, Usage, json_text
 
 TOKENS_PER_MESSAGE = 16
 TOKENS_PER_REQUEST = 16
@@ -40,8 +40,7 @@ def response_format_tokens(params: Mapping[str, JsonValue]) -> int:
     """
     if "response_format" not in params:
         return 0
-    text = json.dumps(params["response_format"], ensure_ascii=False, separators=(",", ":"))
-    return len(text.encode("utf-8"))
+    return len(json_text(params["response_format"]).encode("utf-8"))
 
 
 def output_token_bound(params: Mapping[str, JsonValue]) -> int | None:
@@ -54,7 +53,7 @@ def output_token_bound(params: Mapping[str, JsonValue]) -> int | None:
         for name in ("max_tokens", "max_completion_tokens")
         if isinstance(value := params.get(name), int) and not isinstance(value, bool) and value >= 1
     ]
-    return max(valid) if valid else None
+    return max(valid, default=None)
 
 
 def cost_usd(input_tokens: int, output_tokens: int, price: ModelPrice) -> Decimal:
@@ -89,62 +88,34 @@ class StopReason(enum.StrEnum):
     SPEND_CAP = "spend_cap"
 
 
+@dataclass(slots=True, kw_only=True)
 class Ledger:
     """Counts attempts and adds costs. Decides if the next attempt may go out."""
 
-    def __init__(self, *, max_calls: int, max_cost_usd: Decimal | None = None) -> None:
-        if max_calls < 1:
-            msg = "max_calls must be at least 1"
-            raise ValueError(msg)
-        if max_cost_usd is not None and not (max_cost_usd.is_finite() and max_cost_usd > 0):
-            msg = "max_cost_usd must be finite and more than 0"
-            raise ValueError(msg)
-        self._max_calls = max_calls
-        self._max_cost_usd = max_cost_usd
-        self._attempts = 0
-        self._spent_usd = Decimal(0)
-
-    @property
-    def attempts(self) -> int:
-        """Number of attempts counted."""
-        return self._attempts
-
-    @property
-    def spent_usd(self) -> Decimal:
-        """Cost added so far."""
-        return self._spent_usd
-
-    @property
-    def max_calls(self) -> int:
-        """The call cap."""
-        return self._max_calls
-
-    @property
-    def max_cost_usd(self) -> Decimal | None:
-        """The spend cap, or ``None`` for no cap."""
-        return self._max_cost_usd
+    max_calls: int
+    max_cost_usd: Decimal | None = None
+    attempts: int = 0
+    spent_usd: Decimal = Decimal(0)
 
     def stop_reason(self, attempt_worst_case_usd: Decimal) -> StopReason | None:
         """Return why the next attempt must not go out, or ``None`` if it can.
 
         The call cap is checked first. A total equal to the spend cap is allowed.
         """
-        if self._attempts >= self._max_calls:
+        if self.attempts >= self.max_calls:
             return StopReason.CALL_CAP
-        if (
-            self._max_cost_usd is not None
-            and self._spent_usd + attempt_worst_case_usd > self._max_cost_usd
-        ):
+        cap = self.max_cost_usd
+        if cap is not None and self.spent_usd + attempt_worst_case_usd > cap:
             return StopReason.SPEND_CAP
         return None
 
     def count_attempt(self) -> None:
         """Count one attempt."""
-        self._attempts += 1
+        self.attempts += 1
 
     def add_cost(self, usd: Decimal) -> None:
         """Add the cost of one finished attempt."""
         if not usd.is_finite() or usd < 0:
             msg = "cost must be finite and not negative"
             raise ValueError(msg)
-        self._spent_usd += usd
+        self.spent_usd += usd

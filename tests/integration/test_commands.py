@@ -91,7 +91,7 @@ def tree(root: Path) -> dict[str, bytes]:
 def test_record_then_check_passes_and_writes_nothing_more(project: Path) -> None:
     first = evalpin(project, "check")
     assert first.returncode == 3
-    assert "\nMISSING  all 2 cases of qa: no recording\n" in first.stdout
+    assert "\n  new      all 2 cases of qa\n           There is no recording.\n" in first.stdout
 
     result_of_record = evalpin(project, "record")
     assert result_of_record.returncode == 0
@@ -106,7 +106,7 @@ def test_record_then_check_passes_and_writes_nothing_more(project: Path) -> None
     passed = evalpin(project, "check")
     assert passed.returncode == 0
     assert passed.stderr == ""
-    assert "PASS   qa/exact-answer  1.0000  0.9000  0.9000  -\n" in passed.stdout
+    assert "  ✓ qa/exact-answer  1.0000  ━━━━━━━━━━━━━━━━━━┃━  needs 0.9000\n" in passed.stdout
     assert evalpin(project, "record").returncode == 0
     assert tree(project) == files
 
@@ -116,7 +116,7 @@ def test_failed_gate_exits_1(project: Path) -> None:
     assert evalpin(project, "record").returncode == 0
     result = evalpin(project, "check")
     assert result.returncode == 1
-    assert "FAIL   qa/exact-answer  0.6667  0.9000  0.9000  -\n" in result.stdout
+    assert "  ✕ qa/exact-answer  0.6667  ━━━━━━━━━━━━━─────┃─  needs 0.9000\n" in result.stdout
 
 
 def test_contains_grader_next_to_an_exact_grader(project: Path) -> None:
@@ -127,11 +127,11 @@ def test_contains_grader_next_to_an_exact_grader(project: Path) -> None:
     (project / "evalpin.yaml").write_text(config, encoding="utf-8")
     result_of_record = evalpin(project, "record")
     assert result_of_record.returncode == 0
-    scores = "score  qa/exact-answer  0.5000\nscore  qa/has-answer    1.0000\n"
+    scores = "  scores   qa/exact-answer  0.5000\n           qa/has-answer    1.0000\n"
     assert scores in result_of_record.stdout
     result = evalpin(project, "check")
     assert result.returncode == 0
-    assert "PASS   qa/has-answer    1.0000  1.0000  1.0000  -\n" in result.stdout
+    assert "  ✓ qa/has-answer    1.0000  ━━━━━━━━━━━━━━━━━━━┃  needs 1.0000\n" in result.stdout
 
     # A new option changes the fingerprint, so the score file is stale. No new call is necessary.
     (project / "evalpin.yaml").write_text(
@@ -156,7 +156,7 @@ def test_changed_prompt_exits_3(recorded: Path) -> None:
     )
     result = evalpin(recorded, "check")
     assert result.returncode == 3
-    assert "\nSTALE  qa/q-001: " in result.stdout
+    assert "\n  stale    qa/q-001\n" in result.stdout
 
 
 def test_call_cap_exits_4(project: Path) -> None:
@@ -217,8 +217,8 @@ def test_recordings_work_with_no_file_numbers(
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
     for command, first_line in (
         ("record", "evalpin record  2 calls"),
-        ("record", "evalpin record  0 calls"),
-        ("check", "evalpin check"),
+        ("record", "✓ DONE  Each recording is fresh."),
+        ("check", "✓ PASS  "),
     ):
         code = cli.main([command])
         out, err = capsys.readouterr()

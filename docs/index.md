@@ -9,7 +9,6 @@ Start with the [quickstart](../README.md#quickstart) in the README. Then read th
 
 first-suite
 first-pull-request
-terminal-app
 how-it-works
 recordings
 gates

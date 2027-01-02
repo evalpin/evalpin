@@ -268,7 +268,7 @@ def test_a_shallow_checkout_gets_the_base_branch(origin: Path, tmp_path: Path) -
     summary = tmp_path / "summary.md"
     result = check(folder, GITHUB_STEP_SUMMARY=str(summary))
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "base origin/main" in result.stdout
+    assert "needs 0.7000  0.0000\n" in result.stdout  # the change from the base
     assert summary.read_text(encoding="utf-8").startswith("## evalpin check: exit 0 OK")
 
 
@@ -305,7 +305,7 @@ def test_base_ref_is_the_base_of_an_event_with_no_base_branch(origin: Path) -> N
     assert "no base ref" in no_base.stdout
     result = check(folder, GITHUB_BASE_REF="", BASE_REF=base)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert f"base {base[:7]}" in result.stdout
+    assert "needs 0.7000  0.0000\n" in result.stdout  # the change from the base
     assert "no base ref" not in result.stdout
     assert check(folder, GITHUB_BASE_REF="", BASE_REF="none; exit 0").returncode == 2
 

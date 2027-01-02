@@ -49,9 +49,9 @@ def test_two_times_429_and_then_a_reply_gives_a_recording(
     assert waits == [2, 4]
     assert len(fake_openai_server.requests) == 3
     assert lines[4:7] == [
-        "RETRY  s1/c001  HTTP 429, retry 1 of 3 in 2 s  $0.00",
-        "RETRY  s1/c001  HTTP 429, retry 2 of 3 in 4 s  $0.00",
-        "DONE   s1/c001  1000 in, 100 out  $0.00015",
+        "  ◷ s1/c001  HTTP 429, retry 1 of 3 in 2 s  $0.00",
+        "  ◷ s1/c001  HTTP 429, retry 2 of 3 in 4 s  $0.00",
+        "  ✓ s1/c001  1000 in, 100 out  $0.00015",
     ]
     assert lines[-1] == "result: exit 0 OK (1 of 1 recording written, 3 calls, $0.00015)"
 
@@ -134,8 +134,8 @@ def test_each_retry_line_has_only_the_cost_of_its_attempt(
     lines: list[str] = []
     go(config, lines)
     assert lines[4:6] == [
-        "RETRY  s1/c001  HTTP 500, retry 1 of 3 in 2 s  $0.0003948",
-        "RETRY  s1/c001  HTTP 500, retry 2 of 3 in 4 s  $0.0003948",
+        "  ◷ s1/c001  HTTP 500, retry 1 of 3 in 2 s  $0.0003948",
+        "  ◷ s1/c001  HTTP 500, retry 2 of 3 in 4 s  $0.0003948",
     ]
 
 
@@ -160,8 +160,8 @@ def test_the_run_stops_after_the_last_retry(
     assert waits == expected
     assert len(fake_openai_server.requests) == attempts
     assert info.value.why == "HTTP 503 from 127.0.0.1: no"
-    assert sum(line.startswith("RETRY ") for line in lines) == len(expected)
-    assert "STOP   s1/c001  no recording  $0.0003948" in lines
+    assert sum(line.startswith("  ◷ s1/") for line in lines) == len(expected)
+    assert "  ✕ s1/c001  no recording  $0.0003948" in lines
     calls = "1 call" if attempts == 1 else f"{attempts} calls"
     assert lines[-1] == (
         "result: exit 5 PROVIDER_ERROR "
